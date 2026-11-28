@@ -386,6 +386,25 @@ describe("send approval", () => {
     expect((await chat())?.awaitingApproval).toBeUndefined();
   });
 
+  test("a request the conversation's route cannot send is refused before it reaches Milad", async () => {
+    const { t, as } = await setup();
+    const email = await t.run(async (ctx) => {
+      const accountId = await ctx.db.insert("comma_accounts", {
+        platform: "gmail", externalId: "milad@example.test", label: "milad@example.test", selfHandles: ["milad@example.test"], health: "ok", createdAt: 1,
+      });
+      return await ctx.db.insert("comma_conversations", {
+        platform: "gmail", accountId, conversationKey: "gm:t1", kind: "emailThread", gmail: { threadId: "t1", subject: "Doors", inInbox: true, bulk: false },
+        displayName: "Doors", isGroup: false, participants: [{ address: "venue@example.test", name: null }],
+        lastMessageAt: 1, isSpam: false, hasGroupPhoto: false, updatedAt: 1,
+      });
+    });
+    const chatId = await as.mutation(api.comma.agent.ask, { conversationId: email, key: "k1", text: "k1", steer: false, model: "claude-opus-5-5", effort: "high" });
+    await expect(t.mutation(internal.comma.agent.agentRequestSend, { chatId, conversationId: email, itemKey: "send-1", text: "See you at 7" }))
+      .rejects.toThrow("An email needs someone to send it to");
+    expect((await as.query(api.comma.agent.listItems, { chatId })).filter((row) => row.entry.kind === "send_request")).toEqual([]);
+    expect((await t.run((ctx) => ctx.db.get(chatId)))?.awaitingApproval).toBeUndefined();
+  });
+
   test("only Milad can decide, and settling the chat rejects what is still waiting", async () => {
     const { t, item, outbox, as, chatId } = await requested();
     await expect(t.mutation(api.comma.agent.decideSend, { itemId: item._id, approve: true })).rejects.toThrow("Unauthorized");

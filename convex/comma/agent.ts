@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
@@ -11,10 +11,12 @@ import {
 
 import { askTitle, chatPreview } from "./agentSummary";
 import { sameSecret } from "./bridgeAuth";
+import { sendRoute } from "./conversationIdentity";
 import { conversationPeople } from "./conversationInfo";
 import { recordedAttachments, writeAgentDraft } from "./drafts";
 import { enqueueCommand } from "./enqueue";
 import { resolveConversationNames } from "./names";
+import { unsupportedReason } from "./routeSupport";
 
 /**
  * The agent pane. The client asks, answers, and stops through the public mutations; the runner on
@@ -461,6 +463,9 @@ export const agentRequestSend = internalMutation({
     if (await itemFor(ctx, chatId, itemKey)) return null;
     const conversation = await ctx.db.get(conversationId);
     if (!conversation) throw new Error("Conversation not found");
+    // Approve enqueues this exact payload, so a route that would refuse it is refused here, before the card.
+    const unsupported = unsupportedReason(sendRoute(conversation), conversation.isGroup, { kind: "send", text });
+    if (unsupported) throw new ConvexError(unsupported);
     const people = (await conversationPeople(ctx, conversation)).map(({ person }) => person);
     const recipient = resolveConversationNames(conversation, people).displayName;
     const now = Date.now();
