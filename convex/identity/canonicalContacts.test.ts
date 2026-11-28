@@ -16,3 +16,13 @@ test("canonical fetch fails closed on errors, malformed rows, and unrequested Hu
   await expect(readCanonicalContacts(Array(101).fill(id))).rejects.toThrow();
   expect(fetcher).not.toHaveBeenCalled();
 });
+test("canonical fetch takes Airtable ids and the Convex ids AUF mints since the cutover", async () => {
+  vi.stubEnv("AUF_CANONICAL_CONTACT_READ_TOKEN", "fixture");
+  vi.stubEnv("AUF_CANONICAL_CONTACT_READ_URL", "https://fixture.convex.site/canonical-contacts/read");
+  const old = "recAAAAAAAAAAAAAA", minted = "k57aw2hj9t5bsq3m8d8r0x1c6n7q9z2a";
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    contacts: [{ humanId: minted, value: "new@example.test", channel: "email", primary: true }],
+    resolutions: [{ humanId: old, canonicalHumanId: old }, { humanId: minted, canonicalHumanId: minted }],
+  })));
+  expect(await readCanonicalContacts([old, minted])).toEqual([{ humanId: minted, value: "new@example.test", channel: "email", primary: true }]);
+});

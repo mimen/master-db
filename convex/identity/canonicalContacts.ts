@@ -2,7 +2,9 @@ import { z } from "zod";
 
 import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
 
-const humanId = z.string().regex(/^rec[A-Za-z0-9]{14}$/);
+/** An AUF record id: Airtable's `rec…`, or the Convex id of a row created since the 2026-11-28 native cutover. */
+export const RECORD_ID = /^(?:rec[A-Za-z0-9]+|[0-9a-z_]{20,40})$/;
+const humanId = z.string().regex(RECORD_ID);
 const contactSchema = z.object({
   humanId,
   channel: z.enum(["email", "sms"]),

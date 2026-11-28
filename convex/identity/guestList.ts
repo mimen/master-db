@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { action } from "../_generated/server";
 
 import { aufCall, aufIdentityQuery } from "./aufConvex";
+import { RECORD_ID } from "./canonicalContacts";
 import { requireIdentityAccess } from "./key";
 
 /**
@@ -16,7 +17,6 @@ import { requireIdentityAccess } from "./key";
 
 /** AUF's global General Admission tier, valid on every event. */
 const GA_TIER_ID = "recJzhaWLggd36A9Z";
-const RECORD_ID = /^rec[A-Za-z0-9]+$/;
 
 export type GuestListEvent = {
   eventId: string;
