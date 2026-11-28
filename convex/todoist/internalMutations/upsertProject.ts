@@ -1,16 +1,22 @@
+import { v } from "convex/values";
+
 import { internalMutation } from "../../_generated/server";
 import { syncProjectSchema } from "../types/syncApi";
 
 export const upsertProject = internalMutation({
-  args: { project: syncProjectSchema },
-  handler: async (ctx, { project }) => {
+  args: {
+    project: syncProjectSchema,
+    // When this snapshot was true (a webhook's triggered_at); defaults to now for API reads.
+    version: v.optional(v.number()),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, { project, version }) => {
     const existing = await ctx.db
       .query("todoist_projects")
       .withIndex("by_todoist_id", (q) => q.eq("todoist_id", project.id))
       .first();
 
-    // Use timestamp as version since Sync API v1 doesn't provide version field
-    const currentVersion = Date.now();
+    const currentVersion = version ?? Date.now();
 
     const projectData = {
       todoist_id: project.id,
@@ -35,12 +41,9 @@ export const upsertProject = internalMutation({
       sync_version: currentVersion,
     };
 
-    if (existing) {
-      if (existing.sync_version < projectData.sync_version) {
-        await ctx.db.patch(existing._id, projectData);
-      }
-    } else {
-      await ctx.db.insert("todoist_projects", projectData);
-    }
+    if (existing && existing.sync_version > projectData.sync_version) return false;
+    if (existing) await ctx.db.patch(existing._id, projectData);
+    else await ctx.db.insert("todoist_projects", projectData);
+    return true;
   },
 });

@@ -1,6 +1,7 @@
 import { internal } from "../_generated/api";
 import { httpAction } from "../_generated/server";
 
+import { syncItemSchema, syncLabelSchema, syncProjectSchema, type SyncItem, type SyncLabel, type SyncProject } from "./types/syncApi";
 import type {
   ItemWebhookEvent,
   LabelWebhookEvent,
@@ -86,6 +87,11 @@ export const handleTodoistWebhook = httpAction(async (ctx, request) => {
       initiatorEmail: event.initiator.email,
     });
 
+    // Todoist redelivers anything but a 200; the failed row does not count as a duplicate.
+    if (result.status === "failed") {
+      return new Response("Processing failed", { status: 500 });
+    }
+
     return new Response("OK", { status: 200 });
   } catch (error) {
     console.error("Error processing webhook:", error);
@@ -145,7 +151,7 @@ async function verifyWebhookSignature(
 }
 
 /**
- * Check if we've already processed this delivery
+ * Check if this delivery was already handled or intentionally skipped (a failed attempt does not count)
  */
 async function checkDuplicateDelivery(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -216,8 +222,9 @@ async function processItemEvent(
   error?: string;
   eventDataSummary: { entity_id: string; entity_type: string };
 }> {
-  const item = event.event_data;
+  const item = declaredFields<SyncItem>(syncItemSchema, event.event_data);
   const eventName = event.event_name;
+  const triggeredAt = Date.parse(event.triggered_at);
 
   // Handle deletion by setting is_deleted flag
   if (eventName === "item:deleted") {
@@ -236,14 +243,15 @@ async function processItemEvent(
     item.completed_at = null;
   }
 
-  // Upsert the item
-  await ctx.runMutation(internal.todoist.internalMutations.upsertItem.upsertItem, {
+  const applied: boolean = await ctx.runMutation(internal.todoist.internalMutations.upsertItem.upsertItem, {
     item,
+    version: triggeredAt,
   });
+  if (!applied) return staleEvent(item.id, "item");
 
   // Check if this is a routine task and handle accordingly
   if (isRoutineTask(item)) {
-    await handleRoutineTaskEvent(ctx, item, eventName);
+    await handleRoutineTaskEvent(ctx, item, eventName, triggeredAt);
   }
 
   // Trigger metadata extraction for items
@@ -275,63 +283,59 @@ async function handleRoutineTaskEvent(
     id: string;
     [key: string]: unknown;
   },
-  eventName: string
+  eventName: string,
+  completedDate: number
 ): Promise<void> {
-  try {
-    const todoistTaskId = item.id as string;
+  const todoistTaskId = item.id as string;
 
-    // Find the routineTask by todoistTaskId
-    const routineTask = await ctx.runQuery(
-      internal.routines.queries.getRoutineTaskByTodoistId.getRoutineTaskByTodoistId,
-      { todoistTaskId }
-    );
+  // Find the routineTask by todoistTaskId
+  const routineTask = await ctx.runQuery(
+    internal.routines.queries.getRoutineTaskByTodoistId.getRoutineTaskByTodoistId,
+    { todoistTaskId }
+  );
 
-    if (!routineTask) {
-      // Task not linked to a routine yet, skip routine handling
-      return;
+  if (!routineTask) {
+    // Task not linked to a routine yet, skip routine handling
+    return;
+  }
+
+  // Handle different event types
+  if (eventName === "item:completed") {
+    // Don't overwrite "missed" status with "completed"
+    // (tasks marked as missed and then completed in Todoist should stay missed)
+    if (routineTask.status !== "missed") {
+      await ctx.runMutation(
+        internal.routines.internalMutations.markRoutineTaskCompleted.markRoutineTaskCompleted,
+        {
+          routineTaskId: routineTask._id,
+          completedDate,
+        }
+      );
     }
-
-    // Handle different event types
-    if (eventName === "item:completed") {
-      // Don't overwrite "missed" status with "completed"
-      // (tasks marked as missed and then completed in Todoist should stay missed)
-      if (routineTask.status !== "missed") {
-        await ctx.runMutation(
-          internal.routines.internalMutations.markRoutineTaskCompleted.markRoutineTaskCompleted,
-          {
-            routineTaskId: routineTask._id,
-            completedDate: Date.now(),
-          }
-        );
+  } else if (eventName === "item:deleted") {
+    await ctx.runMutation(
+      internal.routines.internalMutations.markRoutineTaskSkipped.markRoutineTaskSkipped,
+      {
+        routineTaskId: routineTask._id,
       }
-    } else if (eventName === "item:deleted") {
-      await ctx.runMutation(
-        internal.routines.internalMutations.markRoutineTaskSkipped.markRoutineTaskSkipped,
-        {
-          routineTaskId: routineTask._id,
-        }
-      );
-    } else if (eventName === "item:uncompleted") {
-      await ctx.runMutation(
-        internal.routines.internalMutations.markRoutineTaskPending.markRoutineTaskPending,
-        {
-          routineTaskId: routineTask._id,
-        }
-      );
-    }
+    );
+  } else if (eventName === "item:uncompleted") {
+    await ctx.runMutation(
+      internal.routines.internalMutations.markRoutineTaskPending.markRoutineTaskPending,
+      {
+        routineTaskId: routineTask._id,
+      }
+    );
+  }
 
-    // Recalculate completion rate for the routine
-    if (routineTask.routineId) {
-      await ctx.runMutation(
-        internal.routines.internalMutations.recalculateRoutineCompletionRate.recalculateRoutineCompletionRate,
-        {
-          routineId: routineTask.routineId,
-        }
-      );
-    }
-  } catch (error) {
-    // Log error but don't fail the webhook
-    console.error("Error handling routine task event:", error);
+  // Recalculate completion rate for the routine
+  if (routineTask.routineId) {
+    await ctx.runMutation(
+      internal.routines.internalMutations.recalculateRoutineCompletionRate.recalculateRoutineCompletionRate,
+      {
+        routineId: routineTask.routineId,
+      }
+    );
   }
 }
 
@@ -347,7 +351,7 @@ async function processProjectEvent(
   error?: string;
   eventDataSummary: { entity_id: string; entity_type: string };
 }> {
-  const project = event.event_data;
+  const project = declaredFields<SyncProject>(syncProjectSchema, event.event_data);
   const eventName = event.event_name;
 
   // Handle deletion and archiving by setting is_deleted flag
@@ -364,10 +368,11 @@ async function processProjectEvent(
     project.is_deleted = false;
   }
 
-  // Upsert the project
-  await ctx.runMutation(internal.todoist.internalMutations.upsertProject.upsertProject, {
+  const applied: boolean = await ctx.runMutation(internal.todoist.internalMutations.upsertProject.upsertProject, {
     project,
+    version: Date.parse(event.triggered_at),
   });
+  if (!applied) return staleEvent(project.id, "project");
 
   return {
     status: "success",
@@ -387,27 +392,36 @@ async function processLabelEvent(
   error?: string;
   eventDataSummary: { entity_id: string; entity_type: string };
 }> {
-  const rawLabel = event.event_data;
-  const eventName = event.event_name;
+  const label = declaredFields<SyncLabel>(syncLabelSchema, event.event_data);
+  if (event.event_name === "label:deleted") label.is_deleted = true;
 
-  // Extract only the fields we need (insulates us from new Todoist API fields)
-  const label = {
-    id: rawLabel.id,
-    name: rawLabel.name,
-    color: rawLabel.color,
-    item_order: rawLabel.item_order,
-    is_deleted: eventName === "label:deleted" ? true : rawLabel.is_deleted,
-    is_favorite: rawLabel.is_favorite,
-  };
-
-  // Upsert the label
-  await ctx.runMutation(internal.todoist.internalMutations.upsertLabel.upsertLabel, {
+  const applied: boolean = await ctx.runMutation(internal.todoist.internalMutations.upsertLabel.upsertLabel, {
     label,
+    version: Date.parse(event.triggered_at),
   });
+  if (!applied) return staleEvent(label.id, "label");
 
   return {
     status: "success",
     eventDataSummary: { entity_id: label.id, entity_type: "label" },
+  };
+}
+
+/**
+ * Keep only the fields a validator declares, so a field Todoist adds to its payloads cannot fail the write.
+ */
+function declaredFields<T>(validator: { fields: object }, data: object): T {
+  return Object.fromEntries(Object.entries(data).filter(([key]) => key in validator.fields)) as T;
+}
+
+/**
+ * A delayed or retried event older than the stored state: acknowledge it without writing or side effects.
+ */
+function staleEvent(entityId: string, entityType: string) {
+  return {
+    status: "skipped" as const,
+    error: "Older than the stored version",
+    eventDataSummary: { entity_id: entityId, entity_type: entityType },
   };
 }
 

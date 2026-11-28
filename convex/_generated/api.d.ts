@@ -247,17 +247,23 @@ export declare const api: {
         { conversationId: Id<"comma_conversations"> },
         Array<{
           _id: Id<"comma_agent_chats">;
+          awaitingApproval?: boolean;
           conversationId: Id<"comma_conversations">;
           createdAt: number;
           effort: "low" | "medium" | "high" | "xhigh" | "max";
           lastTurnEndedAt?: number;
           model: string;
           preview?: {
-            kind: "question" | "send" | "draft" | "reply" | "thinking" | "error";
+            kind:
+              | "question"
+              | "send"
+              | "draft"
+              | "reply"
+              | "thinking"
+              | "error";
             text: string;
           };
           seenAt?: number;
-          awaitingApproval?: boolean;
           settledAt?: number;
           state:
             | "idle"
@@ -270,23 +276,35 @@ export declare const api: {
           updatedAt: number;
         }>
       >;
+      decideSend: FunctionReference<
+        "mutation",
+        "public",
+        { approve: boolean; itemId: Id<"comma_agent_items"> },
+        null
+      >;
       listAgentChats: FunctionReference<
         "query",
         "public",
         {},
         Array<{
           _id: Id<"comma_agent_chats">;
+          awaitingApproval?: boolean;
           conversationId: Id<"comma_conversations">;
           createdAt: number;
           effort: "low" | "medium" | "high" | "xhigh" | "max";
           lastTurnEndedAt?: number;
           model: string;
           preview?: {
-            kind: "question" | "send" | "draft" | "reply" | "thinking" | "error";
+            kind:
+              | "question"
+              | "send"
+              | "draft"
+              | "reply"
+              | "thinking"
+              | "error";
             text: string;
           };
           seenAt?: number;
-          awaitingApproval?: boolean;
           settledAt?: number;
           state:
             | "idle"
@@ -470,12 +488,6 @@ export declare const api: {
         "mutation",
         "public",
         { itemId: Id<"comma_agent_items"> },
-        null
-      >;
-      decideSend: FunctionReference<
-        "mutation",
-        "public",
-        { approve: boolean; itemId: Id<"comma_agent_items"> },
         null
       >;
     };
@@ -4957,17 +4969,6 @@ export declare const internal: {
           createdAt: number;
         }>
       >;
-      agentRequestSend: FunctionReference<
-        "mutation",
-        "internal",
-        {
-          chatId: Id<"comma_agent_chats">;
-          conversationId: Id<"comma_conversations">;
-          itemKey: string;
-          text: string;
-        },
-        null
-      >;
       agentDraft: FunctionReference<
         "mutation",
         "internal",
@@ -5074,6 +5075,17 @@ export declare const internal: {
         "internal",
         { now: number },
         { chatIds: Array<Id<"comma_agent_chats">> }
+      >;
+      agentRequestSend: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          chatId: Id<"comma_agent_chats">;
+          conversationId: Id<"comma_conversations">;
+          itemKey: string;
+          text: string;
+        },
+        null
       >;
     };
     agentContext: {
@@ -9383,8 +9395,9 @@ export declare const internal: {
               url?: string;
               user_id?: string | null;
             };
+            version?: number;
           },
-          any
+          boolean
         >;
       };
       upsertLabel: {
@@ -9400,8 +9413,9 @@ export declare const internal: {
               item_order?: number;
               name: string;
             };
+            version?: number;
           },
-          any
+          boolean
         >;
       };
       upsertNote: {
@@ -9463,8 +9477,9 @@ export declare const internal: {
               updated_at?: string;
               view_style?: string;
             };
+            version?: number;
           },
-          any
+          boolean
         >;
       };
       upsertReminder: {

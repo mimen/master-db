@@ -7,15 +7,18 @@ export const upsertItem = internalMutation({
   args: {
     item: syncItemSchema,
     force: v.optional(v.boolean()),
+    // When this snapshot was true, used only if the item has no updated_at.
+    version: v.optional(v.number()),
   },
-  handler: async (ctx, { item, force }) => {
+  returns: v.boolean(),
+  handler: async (ctx, { item, force, version }) => {
     const existing = await ctx.db
       .query("todoist_items")
       .withIndex("by_todoist_id", (q) => q.eq("todoist_id", item.id))
       .first();
 
     // Use updated_at as version since Sync API v1 doesn't provide version field
-    const currentVersion = item.updated_at ? new Date(item.updated_at).getTime() : Date.now();
+    const currentVersion = item.updated_at ? new Date(item.updated_at).getTime() : (version ?? Date.now());
 
     const itemData = {
       todoist_id: item.id,
@@ -45,13 +48,10 @@ export const upsertItem = internalMutation({
       sync_version: currentVersion,
     };
 
-    if (existing) {
-      // Update if: force flag is set, or version is newer
-      if (force || existing.sync_version < itemData.sync_version) {
-        await ctx.db.patch(existing._id, itemData);
-      }
-    } else {
-      await ctx.db.insert("todoist_items", itemData);
-    }
+    // An equal version re-applies, so a retried delivery converges instead of being dropped.
+    if (existing && !force && existing.sync_version > itemData.sync_version) return false;
+    if (existing) await ctx.db.patch(existing._id, itemData);
+    else await ctx.db.insert("todoist_items", itemData);
+    return true;
   },
 });

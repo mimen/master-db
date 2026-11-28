@@ -1,16 +1,22 @@
+import { v } from "convex/values";
+
 import { internalMutation } from "../../_generated/server";
 import { syncLabelSchema } from "../types/syncApi";
 
 export const upsertLabel = internalMutation({
-  args: { label: syncLabelSchema },
-  handler: async (ctx, { label }) => {
+  args: {
+    label: syncLabelSchema,
+    // When this snapshot was true (a webhook's triggered_at); defaults to now for API reads.
+    version: v.optional(v.number()),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, { label, version }) => {
     const existing = await ctx.db
       .query("todoist_labels")
       .withIndex("by_todoist_id", (q) => q.eq("todoist_id", label.id))
       .first();
 
-    // Use timestamp as version since Sync API v1 doesn't provide version field
-    const currentVersion = Date.now();
+    const currentVersion = version ?? Date.now();
 
     const labelData = {
       todoist_id: label.id,
@@ -22,12 +28,9 @@ export const upsertLabel = internalMutation({
       sync_version: currentVersion,
     };
 
-    if (existing) {
-      if (existing.sync_version < labelData.sync_version) {
-        await ctx.db.patch(existing._id, labelData);
-      }
-    } else {
-      await ctx.db.insert("todoist_labels", labelData);
-    }
+    if (existing && existing.sync_version > labelData.sync_version) return false;
+    if (existing) await ctx.db.patch(existing._id, labelData);
+    else await ctx.db.insert("todoist_labels", labelData);
+    return true;
   },
 });
