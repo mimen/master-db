@@ -149,6 +149,14 @@ describe("addToGuestList", () => {
     expect(await t.action(addToGuestListRef, guest)).toEqual({ outcome: "rejected", reason: "The guest list deadline has passed." });
   });
 
+  test("adds to an event AUF created since the cutover, under its Convex id", async () => {
+    const calls = stubAufCalls({});
+    const t = convexTest(schema, modules);
+    const eventId = "k57aw2hj9t5bsq3m8d8r0x1c6n7q9z2a";
+    expect(await t.action(addToGuestListRef, { ...guest, eventId })).toEqual({ outcome: "confirmed" });
+    expect(calls[1].args).toMatchObject({ eventId });
+  });
+
   test("refuses an event id that is not a record id before calling AUF", async () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
