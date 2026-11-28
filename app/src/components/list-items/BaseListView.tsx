@@ -10,7 +10,7 @@ import { useCountRegistry } from "@/contexts/CountContext"
 import { useHeaderSlotContent } from "@/contexts/HeaderSlotContext"
 import { useListViewSettings } from "@/hooks/list-items/useListViewSettings"
 import { cn } from "@/lib/utils"
-import { applyGroupingAndSorting } from "@/lib/views/sortAndGroup"
+import { applyGroupingAndSorting, type GroupedEntities } from "@/lib/views/sortAndGroup"
 import type { ListInstance, ListSupportData, SortOption, GroupOption, GroupData, ViewParams } from "@/lib/views/types"
 
 /**
@@ -344,7 +344,7 @@ export function BaseListView<T>({
 
   // Determine if data is grouped (array of GroupedEntities) vs flat (array of entities)
   const isGrouped = Array.isArray(processedData) && processedData.length > 0 && "groupKey" in (processedData[0] as object)
-  const groupedData = isGrouped ? (processedData as any[]) : null
+  const groupedData = isGrouped ? (processedData as GroupedEntities<T>[]) : null
 
   // Build flat array of visible entities (excluding collapsed groups) for focus management
   const visibleEntities: T[] = useMemo(() => {

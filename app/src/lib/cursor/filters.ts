@@ -60,7 +60,7 @@ export function matchesViewFilter(
           // Upcoming = next 7 days (excluding today)
           return matchesNext7DaysFilter(entity, query.timezoneOffsetMinutes ?? 0)
 
-        case "overdue":
+        case "overdue": {
           // Overdue tasks have due date before today
           if (!entity.due?.date) return false
           const offsetMs = (query.timezoneOffsetMinutes ?? 0) * 60 * 1000
@@ -74,6 +74,7 @@ export function matchesViewFilter(
             ? entity.due.date.split("T")[0]
             : entity.due.date
           return dueDate < todayLocalDate
+        }
 
         case "no-date":
           // No date means no due field

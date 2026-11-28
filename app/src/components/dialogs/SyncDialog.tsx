@@ -85,7 +85,7 @@ export function SyncDialog({ isOpen, onClose }: SyncDialogProps) {
       } else {
         toast.error(result?.error || "Failed to clear routine tasks", { id: toastId })
       }
-    } catch (error) {
+    } catch {
       toast.error("Failed to clear routine tasks", { id: toastId })
     } finally {
       setIsClearingRoutines(false)

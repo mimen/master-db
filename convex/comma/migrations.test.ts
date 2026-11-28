@@ -8,7 +8,6 @@ import schema from "../schema";
 import { ensureAccount } from "./accounts";
 import { IMESSAGE_ACCOUNT } from "./conversationIdentity";
 import { messageKey } from "./reactions";
-
 import { commaModules } from "./testModules.vitest";
 
 function conversation(key: string, isGroup: boolean) {

@@ -39,7 +39,7 @@ export type GroupOption<T> = {
  * Container for lookup data needed by group options
  * Example: { projects: [...], labels: [...] }
  */
-export type GroupData = Record<string, any>
+export type GroupData = Record<string, unknown>
 
 /**
  * Persisted settings for a list view (sort, group, collapsed groups)

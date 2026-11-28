@@ -14,7 +14,7 @@ import { resolveGenerator } from "./generators"
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { SidebarGroup, SidebarGroupLabel, SidebarMenu } from "@/components/ui/sidebar"
-import type { ViewBuildContext, ViewKey, ViewSelection } from "@/lib/views/types"
+import type { ProjectTreeNode, ViewBuildContext, ViewKey, ViewSelection } from "@/lib/views/types"
 
 /**
  * Common props needed for rendering sections and items
@@ -173,7 +173,7 @@ function getProjectChildren(projectId: string, viewContext: ViewBuildContext): V
   const projectTree = viewContext.projectTree || []
 
   // Find the project in the tree (could be at any level)
-  function findProject(nodes: any[]): any {
+  function findProject(nodes: ProjectTreeNode[]): ProjectTreeNode | null {
     for (const node of nodes) {
       if (node.todoist_id === projectId) {
         return node
@@ -188,7 +188,7 @@ function getProjectChildren(projectId: string, viewContext: ViewBuildContext): V
 
   const project = findProject(projectTree)
   if (project && project.children && project.children.length > 0) {
-    return project.children.map((child: any) => `view:project:${child.todoist_id}` as ViewKey)
+    return project.children.map((child: ProjectTreeNode) => `view:project:${child.todoist_id}` as ViewKey)
   }
 
   return []

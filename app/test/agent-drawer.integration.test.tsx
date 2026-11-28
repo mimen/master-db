@@ -68,6 +68,8 @@ vi.mock("@/convex/_generated/api", () => ({
 
 const { AgentDrawer } = await import("@/components/agent/AgentDrawer")
 const { AgentDrawerProvider, useAgentDrawer } = await import("@/contexts/AgentDrawerContext")
+// The drawer lazy-loads the surface; load it first so the lazy import resolves inside waitFor's timeout.
+await import("@/components/agent/AgentSurface")
 
 function Harness() {
   const { open } = useAgentDrawer()

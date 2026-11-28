@@ -19,5 +19,17 @@ export default defineConfig([
       ecmaVersion: 2020,
       globals: globals.browser,
     },
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      // Context hooks and shadcn variant helpers live beside their provider or component by design.
+      'react-refresh/only-export-components': ['error', {
+        allowConstantExport: true,
+        allowExportNames: [
+          'badgeVariants', 'buttonVariants', 'useSidebar', 'useSidebarHover', 'useAgentComposerHandle',
+          'useRegisterComposer', 'useAgentDrawer', 'useCountRegistry', 'useDialogContext', 'useHeaderSlots',
+          'useHeaderSlotContent', 'useOptimisticUpdates',
+        ],
+      }],
+    },
   },
 ])

@@ -65,7 +65,7 @@ All code must pass these checks without errors:
 
 1. **TypeScript Compilation**: `bun tsc` must pass with zero errors
 2. **Linting**: `bun run lint` must pass with zero errors
-3. **Tests**: `bun test` must pass all test suites
+3. **Tests**: `bun run test` must pass all test suites
 
 ### Type Safety Requirements
 

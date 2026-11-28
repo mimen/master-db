@@ -8,10 +8,10 @@ import type { QueryCtx } from "../_generated/server";
 import { ALLOWED_EMAIL } from "../_lib/authed";
 import schema from "../schema";
 
-import { messageKey } from "./reactions";
-import { IMESSAGE_ACCOUNT } from "./conversationIdentity";
 import { ensureAccount } from "./accounts";
+import { IMESSAGE_ACCOUNT } from "./conversationIdentity";
 import { listConversations, type searchMessages } from "./queries";
+import { messageKey } from "./reactions";
 import { commaModules } from "./testModules.vitest";
 
 const paginationOpts = { numItems: 2, cursor: null };

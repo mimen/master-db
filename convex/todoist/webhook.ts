@@ -103,7 +103,7 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
     binary += String.fromCharCode(bytes[i]);
   }
   // btoa is available in Convex runtime (Web API)
-  // eslint-disable-next-line no-undef
+
   return btoa(binary);
 }
 

@@ -30,7 +30,7 @@ export const moveProject = authedAction({
         name: existingProject.name,
         parentId: parentId === undefined ? null : parentId,
         childOrder: childOrder,
-      } as any);
+      } as Parameters<typeof client.updateProject>[1]);
 
       // Store in Convex using existing mutation
       await ctx.runMutation(internal.todoist.internalMutations.upsertProject.upsertProject, {

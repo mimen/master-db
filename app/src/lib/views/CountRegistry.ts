@@ -1,4 +1,4 @@
-import type { ViewBuildContext, ViewKey } from "./types"
+import type { ProjectTreeNode, ViewBuildContext, ViewKey } from "./types"
 import { resolveView } from "./viewDefinitions"
 
 /**
@@ -77,7 +77,7 @@ export class CountRegistry {
     const projectTree = context.projectTree || []
 
     // Find project in tree (could be at any level)
-    const findProject = (nodes: any[]): any => {
+    const findProject = (nodes: ProjectTreeNode[]): ProjectTreeNode | null => {
       for (const node of nodes) {
         if (node.todoist_id === projectId) {
           return node

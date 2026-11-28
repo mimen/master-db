@@ -121,7 +121,7 @@ export function createOptimisticRoutineHook<TParams extends unknown[], TArgs ext
 }) {
   return function useOptimisticRoutineUpdate() {
     const { addRoutineUpdate, removeRoutineUpdate } = useOptimisticUpdates()
-    const mutation = useMutation(config.mutationPath as any)
+    const mutation = useMutation(config.mutationPath as unknown as FunctionReference<"mutation">)
 
     return async (routineId: string, ...params: TParams) => {
       const toastId = toast.loading(config.messages.loading)

@@ -27,7 +27,7 @@ export interface SubviewDefinition {
   sortOptions?: SortOption[] // Sortable children with multiple sort modes
   type?: "generator" // Dynamic children (legacy, use sortOptions instead)
   source?: string // Generator source name (legacy)
-  params?: Record<string, any> // Generator parameters (legacy)
+  params?: Record<string, unknown> // Generator parameters (legacy)
 }
 
 /**

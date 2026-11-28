@@ -8,6 +8,7 @@ import { slackMessage, slackRef, slackUser } from "../schema/comma/validators";
 
 import { isGroupKind, slack, type SlackConversationRef } from "./conversationIdentity";
 import { findByKey, findMessage } from "./conversationLookup";
+import { resurfaceOnMessages } from "./later";
 import { MODEL_TEXT_UNSET } from "./messageShape";
 import { landEcho, refreshLastMessage } from "./pendingSends";
 import { schedulePersonSummaries } from "./personSummaries";
@@ -17,7 +18,6 @@ import { mentions, parseSlackMessage, parseSlackUser, selfUserId, type SlackMess
 import { slackAttachmentGuid, writeSlackFiles } from "./slackFiles";
 import { slackNames, unknownSlackUsers, upsertSlackUsers } from "./slackPeople";
 import { slackDisplayText, slackModelText } from "./slackText";
-import { resurfaceOnMessages } from "./later";
 import { logReplies } from "./triage";
 
 /**

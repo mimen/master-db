@@ -163,7 +163,7 @@ export interface BaseListItemProps<T> {
   className?: string
 }
 
-export const BaseListItem = forwardRef<HTMLDivElement, BaseListItemProps<any> & Record<string, any>>(
+export const BaseListItem = forwardRef<HTMLDivElement, BaseListItemProps<unknown>>(
   function BaseListItem(
     {
       entity,
@@ -180,7 +180,7 @@ export const BaseListItem = forwardRef<HTMLDivElement, BaseListItemProps<any> & 
       onSave,
       onClick,
       onElementRef,
-      contentDisplayMode = "wrap",
+      contentDisplayMode: _contentDisplayMode,
       archivedClass,
       className,
       ...restProps
@@ -235,8 +235,9 @@ export const BaseListItem = forwardRef<HTMLDivElement, BaseListItemProps<any> & 
 
       // Expose editing methods on element for keyboard shortcuts
       if (element) {
-        ;(element as any).startEditing = editing.startEditing
-        ;(element as any).startEditingDescription = editing.startEditingSecondary
+        const editable = element as HTMLDivElement & { startEditing?: () => void; startEditingDescription?: () => void }
+        editable.startEditing = editing.startEditing
+        editable.startEditingDescription = editing.startEditingSecondary
       }
     }
 

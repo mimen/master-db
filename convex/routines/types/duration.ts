@@ -38,9 +38,10 @@ export function durationToHours(duration: DurationType): number {
       return 3;
     case Duration.FourHours:
       return 4;
-    default:
+    default: {
       const _exhaustive: never = duration;
       throw new Error(`Unknown duration: ${_exhaustive}`);
+    }
   }
 }
 

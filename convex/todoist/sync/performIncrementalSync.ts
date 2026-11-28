@@ -1,4 +1,4 @@
-import { api, internal } from "../../_generated/api";
+import { internal } from "../../_generated/api";
 import { internalAction } from "../../_generated/server";
 import type { SyncItem, SyncProject, SyncSection, SyncLabel, SyncNote, SyncReminder } from "../types/syncApi";
 

@@ -52,9 +52,10 @@ export function getStatusDisplay(status: RoutineTaskStatusType): string {
       return "Skipped";
     case RoutineTaskStatus.Deferred:
       return "Deferred";
-    default:
+    default: {
       const _exhaustive: never = status;
       throw new Error(`Unknown status: ${_exhaustive}`);
+    }
   }
 }
 
@@ -75,8 +76,9 @@ export function getStatusColor(
       return "gray";
     case RoutineTaskStatus.Pending:
       return "blue";
-    default:
+    default: {
       const _exhaustive: never = status;
       throw new Error(`Unknown status: ${_exhaustive}`);
+    }
   }
 }

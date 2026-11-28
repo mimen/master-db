@@ -6,10 +6,10 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { ALLOWED_EMAIL } from "../_lib/authed";
 import schema from "../schema";
 
-import { messageKey } from "./reactions";
-import { IMESSAGE_ACCOUNT } from "./conversationIdentity";
 import { ensureAccount } from "./accounts";
+import { IMESSAGE_ACCOUNT } from "./conversationIdentity";
 import type { messageWindow } from "./history";
+import { messageKey } from "./reactions";
 import { commaModules } from "./testModules.vitest";
 
 const windowRef = makeFunctionReference("comma/history:messageWindow") as ApiFromModules<{ history: { messageWindow: typeof messageWindow } }>["history"]["messageWindow"];

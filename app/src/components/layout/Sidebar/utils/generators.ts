@@ -12,13 +12,13 @@ import type { TodoistProjectWithMetadata } from "@/types/convex/todoist"
  */
 export function resolveGenerator(
   source: string,
-  params: Record<string, any>,
+  params: Record<string, unknown>,
   viewContext: ViewBuildContext,
   getCountForView?: (viewKey: ViewKey, ctx: ViewBuildContext) => number
 ): ViewKey[] {
   switch (source) {
     case "projectsByPriority":
-      return generateProjectsByPriority(params.priority, viewContext)
+      return generateProjectsByPriority(params.priority as number, viewContext)
 
     case "projectsByHierarchy":
       return generateProjectsByHierarchy(viewContext)

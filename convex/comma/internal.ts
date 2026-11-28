@@ -18,13 +18,13 @@ import {
 import { ingestAccount, isSelf } from "./accounts";
 import { imessage, isGroupKind, PLATFORM_IDENTITY } from "./conversationIdentity";
 import { findAlias, findAttachment, findByChatGuid, findByKey, findMessage } from "./conversationLookup";
+import { resurfaceOnMessages } from "./later";
 import { FLAT_ATTACHMENT_UNSET, FLAT_MESSAGE_UNSET, inScope, MODEL_TEXT_UNSET, postedAttachment, postedMessage, type AccountScope } from "./messageShape";
 import { landEcho, refreshLastMessage } from "./pendingSends";
 import { schedulePersonSummaries } from "./personSummaries";
 import { fromTapback } from "./reactions";
 import { applyReaction } from "./reactionStore";
 import { schedulePrecompute } from "./suggestions";
-import { resurfaceOnMessages } from "./later";
 import { logReplies } from "./triage";
 
 /**

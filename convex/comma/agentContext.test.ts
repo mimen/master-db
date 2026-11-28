@@ -5,9 +5,9 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import schema from "../schema";
 
-import { messageKey } from "./reactions";
-import { IMESSAGE_ACCOUNT } from "./conversationIdentity";
 import { ensureAccount } from "./accounts";
+import { IMESSAGE_ACCOUNT } from "./conversationIdentity";
+import { messageKey } from "./reactions";
 import { commaModules } from "./testModules.vitest";
 
 const modules = { ...commaModules, "../../comma/agentContext.ts": () => import("./agentContext") };

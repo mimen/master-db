@@ -44,10 +44,11 @@ export function frequencyToDays(frequency: FrequencyType): number {
       return 365;
     case Frequency.EveryOtherYear:
       return 730;
-    default:
+    default: {
       // Type guard ensures this never happens, but TypeScript requires it
       const _exhaustive: never = frequency;
       throw new Error(`Unknown frequency: ${_exhaustive}`);
+    }
   }
 }
 

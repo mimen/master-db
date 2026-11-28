@@ -91,7 +91,7 @@ export const taskGroupOptions: GroupOption<TodoistTaskWithProject>[] = [
       if (projectId === "inbox") {
         return "Inbox"
       }
-      const projects = groupData.projects as any[]
+      const projects = groupData.projects as Array<{ id?: string; todoist_id?: string; name?: string }> | undefined
       const project = projects?.find((p) => p.todoist_id === projectId || p.id === projectId)
       // Note: If project not found, it's likely archived. Show a helpful message.
       return project?.name ?? `${projectId} (archived or deleted)`
@@ -123,7 +123,7 @@ export const taskGroupOptions: GroupOption<TodoistTaskWithProject>[] = [
       if (labelId === "no-label") {
         return "No Label"
       }
-      const labels = groupData.labels as any[]
+      const labels = groupData.labels as Array<{ id?: string; todoist_id?: string; name?: string }> | undefined
       const label = labels?.find((l) => l.id === labelId || l.todoist_id === labelId)
       return label?.name ?? "Unknown Label"
     },

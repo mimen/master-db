@@ -6,8 +6,8 @@ import { internalAction, internalMutation, type ActionCtx, type MutationCtx } fr
 import { gmailMessageValue, type CommandResult } from "../schema/comma/validators";
 
 import { gmail } from "./conversationIdentity";
-import { EMAIL_FILES_LIMIT, MAX_EMAIL_FILES_BYTES } from "./enqueue";
 import { findByKey } from "./conversationLookup";
+import { EMAIL_FILES_LIMIT, MAX_EMAIL_FILES_BYTES } from "./enqueue";
 import { GMAIL_API, GMAIL_UPLOAD, googleApi, GoogleApiError } from "./gmailApi";
 import { parseAddresses, parseGmailMessage, type EmailAddress, type RawGmailMessage } from "./gmailMessage";
 import { gmailAccount, insertGmailMessages, writeGmailThread } from "./gmailSync";

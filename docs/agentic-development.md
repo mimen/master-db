@@ -10,7 +10,7 @@ This project is optimized for agentic development patterns where AI agents can v
 ```bash
 # 1. Make changes
 # 2. Run validation loop
-bun tsc && bun run lint && bun test
+bun tsc && bun run lint && bun run test
 
 # 3. Test with real data
 bunx convex run todoist:sync.performIncrementalSync
@@ -43,7 +43,7 @@ bun run lint      # Must pass with zero errors
 
 ### 3. Unit Test Validation
 ```bash
-bun test  # All tests must pass
+bun run test  # All tests must pass
 ```
 - Validates business logic
 - Tests data transformations
@@ -92,7 +92,7 @@ bunx convex run todoist:sync.runInitialSync
 # Check data appears correctly
 
 # 6. Run full validation
-bun run lint && bun test
+bun run lint && bun run test
 ```
 
 **Note**: Usually don't need to manually update types - Convex auto-generates them.
@@ -118,7 +118,7 @@ bunx convex run todoist:actions.clearAllData
 bunx convex run todoist:sync.runInitialSync
 
 # Validate fix
-bun tsc && bun run lint && bun test
+bun tsc && bun run lint && bun run test
 ```
 
 ## Agent Development Best Practices
@@ -131,7 +131,7 @@ bun tsc && bun run lint && bun test
 ### Validation Before Commit
 ```bash
 # Complete validation before any commit
-bun tsc && bun run lint && bun test && bunx convex run todoist:queries.getSyncStatus
+bun tsc && bun run lint && bun run test && bunx convex run todoist:queries.getSyncStatus
 ```
 
 ### Testing Changes
