@@ -22,16 +22,17 @@ interface UseChatsResult {
   refresh: () => void;
 }
 
-const CONVERSATION_PAGE = 10;
+/** Fills the tallest list on first paint; a smaller first page grows the list visibly as it loads. */
+const CONVERSATION_PAGE = 25;
 
 /**
  * Every conversation from Convex, live. Pages load one after another until the list is complete.
  * Only ChatDirectoryProvider calls this; everything else reads useChatDirectory.
  */
 export function useConvexChats(): { chats: ChatSummary[] | null } {
-  // A new message re-runs every row of the page holding its conversation, and the busiest
-  // conversations sit in the first page, so small pages keep each re-run cheap. Convex splits a
-  // page longer than twice initialNumItems, re-reading its rows, so loadMore never asks for more.
+  // A new message re-runs the page holding its conversation, and the busiest conversations sit
+  // in the first page. Convex splits a page longer than twice initialNumItems and reads its rows
+  // again for the halves, so loadMore asks for no more than that.
   const { results, status, loadMore } = usePaginatedQuery(
     commaApi.listConversations,
     {},
