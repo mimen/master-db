@@ -22,20 +22,23 @@ interface UseChatsResult {
   refresh: () => void;
 }
 
+const CONVERSATION_PAGE = 10;
+
 /**
  * Every conversation from Convex, live. Pages load one after another until the list is complete.
  * Only ChatDirectoryProvider calls this; everything else reads useChatDirectory.
  */
 export function useConvexChats(): { chats: ChatSummary[] | null } {
-  // A new message re-runs the page holding its conversation, and the busiest conversations sit
-  // in the first page. At 200 rows that re-run took 1-4.5s server-side before the sidebar moved.
+  // A new message re-runs every row of the page holding its conversation, and the busiest
+  // conversations sit in the first page, so small pages keep each re-run cheap. Convex splits a
+  // page longer than twice initialNumItems, re-reading its rows, so loadMore never asks for more.
   const { results, status, loadMore } = usePaginatedQuery(
     commaApi.listConversations,
     {},
-    { initialNumItems: 25 },
+    { initialNumItems: CONVERSATION_PAGE },
   );
   useEffect(() => {
-    if (status === "CanLoadMore") loadMore(100);
+    if (status === "CanLoadMore") loadMore(CONVERSATION_PAGE * 2);
   }, [status, loadMore]);
   // An optimistic update hands back the untouched rows themselves, so they keep their summaries and rows skip rendering.
   const summaries = useRef(new WeakMap<(typeof results)[number], ChatSummary>());

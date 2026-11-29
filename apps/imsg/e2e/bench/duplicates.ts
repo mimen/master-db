@@ -14,8 +14,8 @@ const args = new Map<string, string>();
 for (let i = 2; i < Bun.argv.length; i += 2) args.set(Bun.argv[i].replace(/^--/, ""), Bun.argv[i + 1]);
 const url = args.get("url") ?? "https://milads-mac-mini.taild31e9a.ts.net:8447";
 const seconds = Number(args.get("seconds") ?? 12);
-/** About 1,100 conversations at 100 per page, plus splits and the first page. */
-const MAX_SUBSCRIPTIONS = 80;
+/** About 1,100 conversations at 20 per page: 105 subscriptions on 2026-11-29. */
+const MAX_SUBSCRIPTIONS = 150;
 
 const browser = await chromium.launch({ executablePath: cachedChromium() });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
