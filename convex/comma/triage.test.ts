@@ -133,6 +133,17 @@ describe("pin, mute and mark unread", () => {
     await as.mutation(api.comma.triage.setPinned, { conversationId: c, pinned: false });
     expect((await row(as, c)).flags.pinned).toBe(false);
   });
+
+  test("a muted conversation stays out of the unresponded queue through new messages until unmuted", async () => {
+    const { t, as, c } = await setup();
+    await ingest(t, c, { guid: "in-1", at: 10, fromMe: false });
+    await as.mutation(api.comma.triage.setMuted, { conversationId: c, muted: true });
+    expect((await row(as, c)).flags).toMatchObject({ unresponded: false, mutedUnresponded: true });
+    await ingest(t, c, { guid: "in-2", at: 20, fromMe: false });
+    expect((await row(as, c)).flags).toMatchObject({ unresponded: false, mutedUnresponded: true });
+    await as.mutation(api.comma.triage.setMuted, { conversationId: c, muted: false });
+    expect((await row(as, c)).flags).toMatchObject({ unresponded: true, mutedUnresponded: false });
+  });
 });
 
 describe("markRead", () => {
@@ -307,7 +318,7 @@ describe("enqueue from a client before comma/triage", () => {
     const mute = await as.mutation(api.comma.outbox.enqueue, { clientKey: "old-3", conversationId: c, payload: { kind: "mute", value: true } });
     expect(await as.query(api.comma.outbox.getCommand, { commandId: unsettle })).toMatchObject({ status: "sent", result: { kind: "unsettle", ok: true } });
     expect(await as.query(api.comma.outbox.getCommand, { commandId: mute })).toMatchObject({ status: "sent", result: { kind: "mute", ok: true } });
-    expect((await row(as, c)).flags.unresponded).toBe(true);
+    expect((await row(as, c)).flags).toMatchObject({ unresponded: false, mutedUnresponded: true });
     expect(await t.run((ctx) => ctx.db.query("comma_conversation_state").unique())).toMatchObject({ mutedUnresponded: true });
     expect(await claimable(t)).toEqual([]);
   });

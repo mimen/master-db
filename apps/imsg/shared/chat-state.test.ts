@@ -129,10 +129,17 @@ describe("computeFlags", () => {
     expect(flags.waiting).toBe(true);
   });
 
-  test("legacy mutedUnresponded values no longer suppress inbound triage", () => {
-    const flags = computeFlags(IMESSAGE_DM, makeState({ mutedUnresponded: true }), makeLast({ isFromMe: false }), 0);
-    expect(flags.unresponded).toBe(true);
-    expect(flags.mutedUnresponded).toBe(false);
+  test("a muted conversation is never unresponded, and says it is muted while it would be owed", () => {
+    const muted = makeState({ mutedUnresponded: true });
+    expect(computeFlags(IMESSAGE_DM, muted, makeLast({ guid: "m1", isFromMe: false }), 1)).toMatchObject({ unresponded: false, mutedUnresponded: true, unread: true });
+    expect(computeFlags(IMESSAGE_DM, muted, makeLast({ guid: "m2", isFromMe: false }), 1), "a newer inbound message").toMatchObject({ unresponded: false, mutedUnresponded: true });
+    expect(computeFlags(IMESSAGE_DM, muted, makeLast({ isFromMe: true }), 0)).toMatchObject({ waiting: true, mutedUnresponded: false });
+    expect(computeFlags(IMESSAGE_DM, makeState({ mutedUnresponded: true, dismissedUnrespondedGuid: "m1" }), makeLast({ guid: "m1" }), 0).mutedUnresponded).toBe(false);
+  });
+
+  test("a follow-up that comes due needs the user even when muted", () => {
+    const flags = computeFlags(IMESSAGE_DM, makeState({ mutedUnresponded: true, followUp: { at: 1, since: 0, due: true } }), makeLast(), 0);
+    expect(flags).toMatchObject({ unresponded: true, mutedUnresponded: false });
   });
 
   test("markedUnread sets unread even with zero unread count", () => {
@@ -273,6 +280,12 @@ describe("settleActionFor", () => {
     expect(settleActionFor(channel)).toBe("none");
     const mentioned = { ...channel, lastMessage: { ...channel.lastMessage!, mentionsMe: true } };
     expect(isSettled(mentioned), "a settled mention is settled").toBe(true);
+  });
+
+  test("a muted conversation is not settled, since it was never owed", () => {
+    const muted = makeChat({ flags: makeFlags({ mutedUnresponded: true }) });
+    expect(isSettled(muted)).toBe(false);
+    expect(settleActionFor(muted)).toBe("none");
   });
 
   test("a conversation with no messages has nothing to toggle either way", () => {

@@ -14,7 +14,7 @@ export interface ChatState {
   dismissedUnrespondedGuid?: string;
   /** Last-message GUID at the moment "waiting on them" was dismissed. */
   dismissedWaitingGuid?: string;
-  /** Recorded, but To review no longer honors it. */
+  /** Muted: never owed a reply. New messages leave it muted. */
   mutedUnresponded: boolean;
   pinned: boolean;
   /** Epoch ms of the last read in Comma. Apple never back-fills dateRead on
@@ -48,7 +48,7 @@ export interface RuledConversation {
 /**
  * Unresponded and Waiting are the platform's attention for the last message, until that message is dismissed. A
  * snoozed conversation is in no queue. One back from a snooze, or with a follow-up due, needs the user whatever its
- * last message is.
+ * last message is. A muted one is never owed by its messages: it reports mutedUnresponded instead.
  */
 export function computeFlags(
   conversation: RuledConversation,
@@ -59,13 +59,14 @@ export function computeFlags(
   if (state?.snooze) return { unresponded: false, waiting: false, unread: false, mutedUnresponded: false, pinned: state.pinned };
   const attention = attentionOf(conversation, last);
   const resurfaced = state?.snoozeReturn !== undefined || state?.followUp?.due === true;
-  const unresponded = resurfaced || (last !== null && attention === "needsYou" && state?.dismissedUnrespondedGuid !== last.guid);
+  const owed = last !== null && attention === "needsYou" && state?.dismissedUnrespondedGuid !== last.guid;
+  const muted = state?.mutedUnresponded === true;
   const waiting = !resurfaced && last !== null && attention === "waiting" && state?.dismissedWaitingGuid !== last.guid;
   return {
-    unresponded,
+    unresponded: resurfaced || (owed && !muted),
     waiting,
     unread: unreadCount > 0 || state?.markedUnread === true,
-    mutedUnresponded: false,
+    mutedUnresponded: !resurfaced && owed && muted,
     pinned: state?.pinned === true,
   };
 }
@@ -174,7 +175,7 @@ export function matchesFilters(chat: ChatSummary, state: StateFilter, type: Type
  * dismissed.
  */
 export function isSettled(chat: ChatSummary): boolean {
-  if (chat.lastMessage === null || chat.flags.unresponded || chat.flags.waiting || chat.agent !== undefined || isSnoozed(chat)) return false;
+  if (chat.lastMessage === null || chat.flags.unresponded || chat.flags.mutedUnresponded || chat.flags.waiting || chat.agent !== undefined || isSnoozed(chat)) return false;
   // A Slack thread the user doesn't follow is never listed, so `following` is not needed here.
   return attentionOf({ platform: chat.route.platform, kind: chat.kind }, chat.lastMessage) !== "none";
 }
