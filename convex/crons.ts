@@ -14,10 +14,12 @@ crons.interval(
 );
 
 // Airtable Humans -> identity graph. Full refresh; the table's small enough
-// that incremental sync isn't worth the complexity.
+// that incremental sync isn't worth the complexity. Every 4 hours: each run reads
+// every AUF Human and its contacts, about 1.2 GiB a day of AUF's Convex I/O when
+// hourly, and Milad chose a graph up to 4 hours behind (AUF cost round, 2026-11-29).
 crons.interval(
   "airtable-humans-sync",
-  { hours: 1 },
+  { hours: 4 },
   internal.identity.airtableSync.syncAirtableHumans
 );
 
