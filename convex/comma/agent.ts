@@ -448,10 +448,6 @@ export const agentHeartbeat = internalMutation({
   },
 });
 
-/**
- * The agent's draft lands in the composer unless the user has typed there; then it waits in the
- * pane for useDraft. Idempotent on itemKey, so a retried post keeps its first placement.
- */
 /** send_message: records the agent's request for the user to approve. It sends nothing. */
 export const agentRequestSend = internalMutation({
   args: { chatId: v.id("comma_agent_chats"), conversationId: v.id("comma_conversations"), itemKey: v.string(), text: v.string() },
@@ -475,6 +471,10 @@ export const agentRequestSend = internalMutation({
   },
 });
 
+/**
+ * The agent's draft lands in the composer unless the user has typed there; then it waits in the
+ * pane for useDraft. Idempotent on itemKey, so a retried post keeps its first placement.
+ */
 export const agentDraft = internalMutation({
   args: {
     chatId: v.id("comma_agent_chats"), conversationId: v.id("comma_conversations"), itemKey: v.string(), text: v.string(),
