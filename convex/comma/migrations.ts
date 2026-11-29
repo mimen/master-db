@@ -7,8 +7,8 @@ import type { CommaPlatform } from "../schema/comma/validators";
 
 import { ensureAccount, soleAccountScope } from "./accounts";
 import { conversationKind, IMESSAGE_ACCOUNT, slack } from "./conversationIdentity";
-import { findByKey } from "./conversationLookup";
-import { attachmentBackfill, messageBackfill } from "./messageShape";
+import { findByKey, findMessage } from "./conversationLookup";
+import { attachmentBackfill, messageBackfill, scopeOf } from "./messageShape";
 import { refreshLastMessage } from "./pendingSends";
 import { currentKey, messageKey, sameReaction } from "./reactions";
 import { countReplies, inChannel } from "./slackSync";
@@ -327,8 +327,8 @@ export const runReactionKeysBackfill = internalAction({
 
 /**
  * The mention anchors backfill, for threads from before the mention rule: stamps each Slack thread's `inChannel` the way
- * ingest does, and sets a channel thread's mention anchor from its stored messages. `anchored` counts the channel
- * threads owed a reply under the rule. Idempotent and paged. Run the dry run first:
+ * ingest does, and sets a channel thread's mention anchor from its stored messages. A settle from before the rule on a
+ * message at or after the mention carries onto it. `anchored` counts the channel threads owed a reply under the rule. Idempotent and paged. Run the dry run first:
  *
  *   bunx convex run comma/migrations:runMentionAnchorsBackfill '{"dryRun":true}'
  *   bunx convex run comma/migrations:runMentionAnchorsBackfill '{"dryRun":false}'
@@ -346,8 +346,8 @@ export const backfillMentionAnchorsPage = internalMutation({
       const parents = await Promise.all(slack.parentKeys(row.slack.channel).map((key) => findByKey(ctx, scope, key)));
       const stamped = { ...row, slack: { ...row.slack, inChannel: inChannel(parents.find((parent) => parent !== null)) } };
       const anchor = await mentionAnchorOf(ctx, stamped);
-      if (anchor) anchored++;
-      if (row.slack.inChannel === stamped.slack.inChannel && (await stateOf(ctx, row._id))?.mentionAnchor === anchor) continue;
+      if (anchor && (await stateOf(ctx, row._id))?.dismissedUnrespondedGuid !== anchor.guid && !await settledAfter(ctx, row, anchor)) anchored++;
+      if (row.slack.inChannel === stamped.slack.inChannel && (await stateOf(ctx, row._id))?.mentionAnchor === anchor?.guid) continue;
       changed++;
       if (dryRun) continue;
       await ctx.db.patch(row._id, { slack: stamped.slack });
@@ -356,6 +356,13 @@ export const backfillMentionAnchorsPage = internalMutation({
     return { scanned: page.page.length, changed, anchored, cursor: page.continueCursor, isDone: page.isDone };
   },
 });
+
+/** A settle taken on a message at or after the mention, which the backfill carries onto the mention. */
+async function settledAfter(ctx: MutationCtx, row: Doc<"comma_conversations">, anchor: Doc<"comma_messages">): Promise<boolean> {
+  const guid = (await stateOf(ctx, row._id))?.dismissedUnrespondedGuid;
+  const dismissed = guid ? await findMessage(ctx, scopeOf(row), guid) : null;
+  return dismissed !== null && dismissed.dateCreated >= anchor.dateCreated;
+}
 
 const mentionAnchorsPageRef = makeFunctionReference<"mutation", { cursor: string | null; limit?: number; dryRun: boolean }, {
   scanned: number; changed: number; anchored: number; cursor: string; isDone: boolean;

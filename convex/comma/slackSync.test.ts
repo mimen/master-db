@@ -297,6 +297,26 @@ describe("threads", () => {
       expect(await flags(as, _id)).toMatchObject({ unresponded: true });
     });
 
+    test("a thread settled before the rule stays settled once the backfill finds its mention", async () => {
+      const { t, as, root, reply } = await opsThread("van's here");
+      await reply(`<@${MILAD}> can you sign?`, SAM, 19);
+      await reply("thanks all", DANA, 18);
+      const { _id, slack: thread } = (await byKey(t, `th:C2:${root}`))!;
+      await t.run(async (ctx) => {
+        await ctx.db.patch(_id, { slack: { ...thread!, inChannel: undefined } });
+        const state = await ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", _id)).unique();
+        await ctx.db.patch(state!._id, { mentionAnchor: undefined });
+      });
+      await as.mutation(api.comma.triage.settle, { conversationId: _id });
+      expect(await t.mutation(internal.comma.migrations.backfillMentionAnchorsPage, { cursor: null, limit: 100, dryRun: false }))
+        .toMatchObject({ changed: 1, anchored: 0 });
+      expect(await flags(as, _id)).toMatchObject({ unresponded: false });
+      await reply("one more thing", SAM, 17);
+      expect(await flags(as, _id), "later chatter").toMatchObject({ unresponded: false });
+      await reply(`<@${MILAD}> and this?`, SAM, 16);
+      expect(await flags(as, _id), "a new mention").toMatchObject({ unresponded: true });
+    });
+
     test("the backfill stamps a followed thread from before the rule and finds the mention in its root", async () => {
       const { t, as, root, reply } = await opsThread(`<@${MILAD}> is the site visit still on?`);
       await reply("probably", DANA, 19);
