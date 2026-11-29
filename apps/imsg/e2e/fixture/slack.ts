@@ -97,7 +97,7 @@ export function createSlackFixture(receipts: Map<string, Receipt>) {
     const lastMessageAt = last?.dateCreated ?? 0;
     const { ref } = conversation;
     const kind = slack.kind(ref);
-    const { flags, unreadCount } = conversationFlags({ platform: "slack", kind, following: conversation.following }, undefined, lastMessage ?? null, lastMessageAt, 0);
+    const { flags, unreadCount } = conversationFlags({ platform: "slack", kind, following: conversation.following, participants: [] }, undefined, lastMessage ?? null, lastMessageAt, 0);
     const people = ref.type === "channel" ? [] : [...new Map(conversation.rows.filter((row) => !row.isFromMe).map((row) => [(row.sender ?? SAM).address, row.sender ?? SAM])).values()];
     const parent = ref.type === "thread" ? conversations.get(keyOf({ type: "channel", channel: ref.channel })) : undefined;
     const root = ref.type === "thread" && parent ? parent.rows.find((row) => tsOf(row.guid) === ref.threadTs) : undefined;

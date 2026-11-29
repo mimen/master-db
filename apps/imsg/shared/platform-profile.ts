@@ -67,10 +67,17 @@ export interface LastForAttention {
   mentionsMe?: boolean;
 }
 
+/** What attention reads of a conversation. `following`: false on a thread that isn't the user's. */
+export interface AttentionConversation {
+  kind: ConversationKind;
+  following?: boolean;
+  participants?: readonly { address: string }[];
+}
+
 /** The rules core logic asks a platform, beyond what its routes can do. */
 export interface PlatformRules {
-  /** `last.mentionsMe`: the last message names the user, set at ingest. `following`: false on a thread that isn't the user's. */
-  attention(conversation: { kind: ConversationKind; following?: boolean }, last: LastForAttention | null): Attention;
+  /** `last.mentionsMe`: the last message names the user, set at ingest. */
+  attention(conversation: AttentionConversation, last: LastForAttention | null): Attention;
   screening(conversation: Screened): Screening;
   /** A sender keeps one live reaction per message, and a new one replaces theirs. Otherwise each key stands alone. */
   oneReactionPerSender: boolean;
@@ -104,6 +111,12 @@ export interface PlatformProfile extends PlatformRules {
   features: Record<Feature, FeatureRule>;
 }
 
+/** An SMS short code ("22395", maybe with a service suffix) or an RCS business agent: a sender nobody replies to. */
+const isAutomatedAddress = (address: string): boolean => /^\d{5,6}(?!\d)/.test(address.trim()) || /@rbm\.goog$/i.test(address.trim());
+
+const isAutomated = ({ participants = [] }: AttentionConversation): boolean =>
+  participants.length > 0 && participants.every((participant) => isAutomatedAddress(participant.address));
+
 const IMESSAGE_BADGE: PlatformBadge = { label: "iMessage", color: "accent", glyph: "bubble" };
 // RCS draws as SMS: BlueBubbles reports its messages as SMS.
 const SMS_BADGE: PlatformBadge = { label: "SMS", color: "sms", glyph: "bubble" };
@@ -119,9 +132,12 @@ export const IMESSAGE_PROFILE = {
     enterSends: true,
     services: ["iMessage", "SMS"],
   },
-  /** Every inbound last message is owed a reply, and every outbound one waits on theirs, in a dm or a group alike. */
-  attention: (_conversation: { kind: ConversationKind }, last: LastForAttention | null): Attention =>
-    last === null ? "none" : last.isFromMe ? "waiting" : "needsYou",
+  /**
+   * Every inbound last message is owed a reply, and every outbound one waits on theirs, in a dm or a group alike. A
+   * conversation with only automated senders wants nothing.
+   */
+  attention: (conversation: AttentionConversation, last: LastForAttention | null): Attention =>
+    last === null || isAutomated(conversation) ? "none" : last.isFromMe ? "waiting" : "needsYou",
   /** Apple's junk flag screens; otherwise a participant who resolves to a named person makes the conversation known. */
   screening: (conversation: Screened): Screening =>
     conversation.isSpam ? "spam" : conversation.known ? "known" : "stranger",
@@ -244,7 +260,7 @@ export function keyEmoji(key: string): string | null {
 export const PROFILES: Readonly<Record<Platform, PlatformProfile>> = { imessage: IMESSAGE_PROFILE, slack: SLACK_PROFILE, gmail: GMAIL_PROFILE };
 
 /** What the conversation's platform says it wants from the user. */
-export function attentionOf(conversation: { platform: Platform; kind: ConversationKind; following?: boolean }, last: LastForAttention | null): Attention {
+export function attentionOf(conversation: AttentionConversation & { platform: Platform }, last: LastForAttention | null): Attention {
   return PROFILES[conversation.platform].attention(conversation, last);
 }
 

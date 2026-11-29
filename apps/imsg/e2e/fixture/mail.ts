@@ -166,7 +166,7 @@ function conversation(thread: Thread) {
   const last = thread.mail[thread.mail.length - 1]!;
   const lastMessageAt = dateOf(last);
   const lastMessage = { guid: message(thread, last).guid, text: last.text, dateCreated: lastMessageAt, isFromMe: last.fromMe === true, senderName: last.from.name, hasAttachments: false };
-  const { flags, unreadCount } = conversationFlags({ platform: "gmail", kind: "emailThread" }, thread.state, lastMessage, lastMessageAt, thread.unread ?? 0);
+  const { flags, unreadCount } = conversationFlags({ platform: "gmail", kind: "emailThread", participants: [thread.participant] }, thread.state, lastMessage, lastMessageAt, thread.unread ?? 0);
   return {
     _id: fixtureConversationId(guidOf(thread)), _creationTime: FIXTURE_NOW, platform: "gmail" as const, accountId: thread.personal ? PERSONAL : ACCOUNT,
     conversationKey: gmail.conversationKey(thread.key), kind: "emailThread" as const, isGroup: true,
