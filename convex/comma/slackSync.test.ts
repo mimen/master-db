@@ -199,7 +199,7 @@ describe("the Events webhook", () => {
     await post(t, eventCallback("Ev1", messageEvent("C1", "channel", { user: SAM, text: "<@U066UCP4FS6> can you confirm?", ts: ago(1), thread_ts: root })));
     await settle(t);
     expect((await messages(t)).map((message) => [message.text, message.mentionsMe])).toEqual([["@Milad can you confirm?", true]]);
-    expect(await conversations(t)).toEqual([expect.objectContaining({ conversationKey: `th:C1:${root}`, slack: { channel: "C1", threadTs: root, following: true } })]);
+    expect(await conversations(t)).toEqual([expect.objectContaining({ conversationKey: `th:C1:${root}`, slack: { channel: "C1", threadTs: root, following: true, inChannel: true } })]);
   });
 });
 
@@ -246,6 +246,72 @@ describe("threads", () => {
     expect((await messages(t)).find((message) => message.text === "van's here")!.replyCount).toBe(3);
   });
 
+  describe("a thread in a channel is owed for its unanswered mention of Milad, not for whoever wrote last", () => {
+    const flags = async (as: Awaited<ReturnType<typeof connected>>["as"], conversationId: Id<"comma_conversations">) =>
+      (await as.query(api.comma.queries.getConversation, { conversationId }))!.flags;
+    const opsThread = async (rootText: string, rootUser = SAM) => {
+      const context = await connected(["C2"]);
+      slack.channel({ id: "C2", type: "channel", name: "ops" });
+      const root = ago(20);
+      await say(context.t, "C2", "channel", { ts: root, user: rootUser, text: rootText });
+      return { ...context, root, reply: (text: string, user: string, minutes: number) => say(context.t, "C2", "channel", { ts: ago(minutes), user, text, thread_ts: root }) };
+    };
+
+    test("a mention with no reply from Milad stays owed through other people's replies", async () => {
+      const { t, as, root, reply } = await opsThread("site visit Saturday");
+      await reply(`<@${MILAD}> is it still on?`, SAM, 19);
+      await reply("I think so", DANA, 18);
+      await reply("Dana, can you check the van too?", SAM, 17);
+      const conversation = (await byKey(t, `th:C2:${root}`))!;
+      expect(conversation.slack).toMatchObject({ following: true, inChannel: true });
+      expect(await flags(as, conversation._id)).toMatchObject({ unresponded: true, waiting: false });
+    });
+
+    test("an acknowledgement after Milad's reply doesn't reopen it, and a new mention does", async () => {
+      const { t, as, root, reply } = await opsThread("van's here");
+      await reply(`<@${MILAD}> can you sign?`, SAM, 19);
+      await reply("signed", MILAD, 18);
+      await reply("thanks!", SAM, 17);
+      const conversation = (await byKey(t, `th:C2:${root}`))!;
+      expect(await flags(as, conversation._id)).toMatchObject({ unresponded: false, waiting: false });
+      expect((await list(as)).map((row) => row.conversationKey)).toEqual(["ch:C2"]);
+      await reply(`<@${MILAD}> one more form`, DANA, 16);
+      expect(await flags(as, conversation._id)).toMatchObject({ unresponded: true });
+    });
+
+    test("teammates answering each other in Milad's thread owe him nothing", async () => {
+      const { t, as, root, reply } = await opsThread("who has the van keys?", MILAD);
+      await reply("I do", SAM, 19);
+      await reply("cool, bring them at 6", DANA, 18);
+      expect(await flags(as, (await byKey(t, `th:C2:${root}`))!._id)).toMatchObject({ unresponded: false, waiting: false });
+    });
+
+    test("a settle dismisses the mention, so later replies keep it settled until an unsettle", async () => {
+      const { t, as, root, reply } = await opsThread("load-in?");
+      await reply(`<@${MILAD}> load-in time?`, SAM, 19);
+      const { _id } = (await byKey(t, `th:C2:${root}`))!;
+      await as.mutation(api.comma.triage.settle, { conversationId: _id });
+      await reply("never mind, found it", SAM, 18);
+      expect(await flags(as, _id)).toMatchObject({ unresponded: false });
+      await as.mutation(api.comma.triage.unsettle, { conversationId: _id });
+      expect(await flags(as, _id)).toMatchObject({ unresponded: true });
+    });
+
+    test("the backfill stamps a followed thread from before the rule and finds the mention in its root", async () => {
+      const { t, as, root, reply } = await opsThread(`<@${MILAD}> is the site visit still on?`);
+      await reply("probably", DANA, 19);
+      const { _id, slack: thread } = (await byKey(t, `th:C2:${root}`))!;
+      // As #uw-26-directors is stored: followed, its mention in the root, which lives in the channel.
+      await t.run((ctx) => ctx.db.patch(_id, { slack: { ...thread!, following: true, inChannel: undefined }, unlisted: undefined }));
+      const run = (dryRun: boolean) => t.mutation(internal.comma.migrations.backfillMentionAnchorsPage, { cursor: null, limit: 100, dryRun });
+      expect(await run(true)).toMatchObject({ changed: 1, anchored: 1 });
+      expect((await byKey(t, `th:C2:${root}`))!.slack?.inChannel).toBeUndefined();
+      expect(await run(false)).toMatchObject({ changed: 1, anchored: 1 });
+      expect(await run(false)).toMatchObject({ changed: 0, anchored: 1 });
+      expect(await flags(as, _id)).toMatchObject({ unresponded: true });
+    });
+  });
+
   test("a reply in a DM is its own followed thread beside the DM, listed while it needs Milad", async () => {
     const { t, as } = await connected();
     slack.channel({ id: "D1", type: "im", user: SAM });
@@ -254,7 +320,7 @@ describe("threads", () => {
     await say(t, "D1", "im", { ts: ago(9), user: SAM, text: "9 to 11", thread_ts: root });
     const dm = (await byKey(t, "im:D1"))!;
     const reply = (await byKey(t, `th:D1:${root}`))!;
-    expect(reply).toMatchObject({ kind: "thread", slack: { following: true }, participants: [{ address: `slack:${SAM}` }] });
+    expect(reply).toMatchObject({ kind: "thread", slack: { following: true, inChannel: false }, participants: [{ address: `slack:${SAM}` }] });
     expect((await messages(t)).map((message) => [message.text, message.conversationId === dm._id])).toEqual([["set times?", true], ["9 to 11", false]]);
     const [first, second] = await list(as);
     expect(first).toMatchObject({ _id: reply._id, displayName: "Sam Lee", flags: { unresponded: true }, thread: { parentId: dm._id, replyCount: 1 } });

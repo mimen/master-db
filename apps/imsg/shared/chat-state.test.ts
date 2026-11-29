@@ -137,6 +137,17 @@ describe("computeFlags", () => {
     expect(computeFlags(IMESSAGE_DM, makeState({ mutedUnresponded: true, dismissedUnrespondedGuid: "m1" }), makeLast({ guid: "m1" }), 0).mutedUnresponded).toBe(false);
   });
 
+  test("a channel thread reads its unanswered mention, not its last message, and never waits", () => {
+    const thread = { platform: "slack", kind: "thread", following: true, inChannel: true, participants: [] } as const;
+    expect(computeFlags(thread, undefined, makeLast({ isFromMe: false }), 0), "an ack with no mention").toMatchObject({ unresponded: false, waiting: false });
+    expect(computeFlags(thread, undefined, makeLast({ isFromMe: true }), 0).waiting, "Milad wrote last").toBe(false);
+    expect(computeFlags(thread, makeState({ mentionAnchor: "m0" }), makeLast({ guid: "m1" }), 0).unresponded, "a mention, then chatter").toBe(true);
+    expect(computeFlags(thread, makeState({ mentionAnchor: "m0", dismissedUnrespondedGuid: "m0" }), makeLast({ guid: "m1" }), 0).unresponded, "settled").toBe(false);
+    expect(computeFlags(thread, makeState({ mentionAnchor: "m2", dismissedUnrespondedGuid: "m0" }), makeLast({ guid: "m2" }), 0).unresponded, "a new mention").toBe(true);
+    const dmThread = { ...thread, inChannel: false };
+    expect(computeFlags(dmThread, undefined, makeLast({ isFromMe: false }), 0).unresponded, "a DM thread keeps the iMessage rule").toBe(true);
+  });
+
   test("a follow-up that comes due needs the user even when muted", () => {
     const flags = computeFlags(IMESSAGE_DM, makeState({ mutedUnresponded: true, followUp: { at: 1, since: 0, due: true } }), makeLast(), 0);
     expect(flags).toMatchObject({ unresponded: true, mutedUnresponded: false });

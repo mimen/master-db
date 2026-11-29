@@ -11,7 +11,8 @@ import { findByKey } from "./conversationLookup";
 import { attachmentBackfill, messageBackfill } from "./messageShape";
 import { refreshLastMessage } from "./pendingSends";
 import { currentKey, messageKey, sameReaction } from "./reactions";
-import { countReplies } from "./slackSync";
+import { countReplies, inChannel } from "./slackSync";
+import { mentionAnchorOf, refreshMentionAnchor, stateOf } from "./triage";
 
 /**
  * The accounts backfill: stamps every iMessage row from before accounts with the iMessage account and nests
@@ -318,6 +319,61 @@ export const runReactionKeysBackfill = internalAction({
         await ctx.runMutation(reactionKeysPageRef, { cursor, limit, dryRun });
       totals.scanned += page.scanned;
       totals.changed += page.changed;
+      if (page.isDone) return totals;
+      cursor = page.cursor;
+    }
+  },
+});
+
+/**
+ * The mention anchors backfill, for threads from before the mention rule: stamps each Slack thread's `inChannel` the way
+ * ingest does, and sets a channel thread's mention anchor from its stored messages. `anchored` counts the channel
+ * threads owed a reply under the rule. Idempotent and paged. Run the dry run first:
+ *
+ *   bunx convex run comma/migrations:runMentionAnchorsBackfill '{"dryRun":true}'
+ *   bunx convex run comma/migrations:runMentionAnchorsBackfill '{"dryRun":false}'
+ */
+export const backfillMentionAnchorsPage = internalMutation({
+  args: { cursor: v.union(v.string(), v.null()), limit: v.optional(v.number()), dryRun: v.boolean() },
+  returns: v.object({ ...pageResult.fields, anchored: v.number() }),
+  handler: async (ctx, { cursor, limit, dryRun }) => {
+    const page = await ctx.db.query("comma_conversations").paginate({ cursor, numItems: Math.min(limit ?? 25, 100) });
+    let changed = 0;
+    let anchored = 0;
+    for (const row of page.page) {
+      if (row.platform !== "slack" || !row.slack?.threadTs || !row.accountId) continue;
+      const scope = { platform: "slack" as const, accountId: row.accountId };
+      const parents = await Promise.all(slack.parentKeys(row.slack.channel).map((key) => findByKey(ctx, scope, key)));
+      const stamped = { ...row, slack: { ...row.slack, inChannel: inChannel(parents.find((parent) => parent !== null)) } };
+      const anchor = await mentionAnchorOf(ctx, stamped);
+      if (anchor) anchored++;
+      if (row.slack.inChannel === stamped.slack.inChannel && (await stateOf(ctx, row._id))?.mentionAnchor === anchor) continue;
+      changed++;
+      if (dryRun) continue;
+      await ctx.db.patch(row._id, { slack: stamped.slack });
+      await refreshMentionAnchor(ctx, stamped);
+    }
+    return { scanned: page.page.length, changed, anchored, cursor: page.continueCursor, isDone: page.isDone };
+  },
+});
+
+const mentionAnchorsPageRef = makeFunctionReference<"mutation", { cursor: string | null; limit?: number; dryRun: boolean }, {
+  scanned: number; changed: number; anchored: number; cursor: string; isDone: boolean;
+}>("comma/migrations:backfillMentionAnchorsPage");
+
+/** Runs every page and reports what changed, or with dryRun what would. */
+export const runMentionAnchorsBackfill = internalAction({
+  args: { dryRun: v.boolean(), limit: v.optional(v.number()) },
+  returns: v.object({ scanned: v.number(), changed: v.number(), anchored: v.number() }),
+  handler: async (ctx, { dryRun, limit }) => {
+    const totals = { scanned: 0, changed: 0, anchored: 0 };
+    let cursor: string | null = null;
+    for (;;) {
+      const page: { scanned: number; changed: number; anchored: number; cursor: string; isDone: boolean } =
+        await ctx.runMutation(mentionAnchorsPageRef, { cursor, limit, dryRun });
+      totals.scanned += page.scanned;
+      totals.changed += page.changed;
+      totals.anchored += page.anchored;
       if (page.isDone) return totals;
       cursor = page.cursor;
     }

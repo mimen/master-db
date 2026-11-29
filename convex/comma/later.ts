@@ -6,7 +6,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 
-import { conversationKind } from "./conversationIdentity";
+import { ruledOf } from "./conversationIdentity";
 import { conversationView, withConversationState, listReader } from "./queries";
 import { conversationOf, stateOf, writeState } from "./triage";
 
@@ -71,14 +71,14 @@ export async function resurfaceOnMessages(ctx: MutationCtx, ingested: readonly I
     if (!row?.snooze && !row?.snoozeReturn && !row?.followUp) continue;
     const conversation = await ctx.db.get(conversationId);
     if (!conversation) continue;
-    const ruled = { platform: conversation.platform ?? "imessage", kind: conversationKind(conversation), following: conversation.slack?.following,
-      participants: conversation.participants };
+    const ruled = ruledOf(conversation);
     const mine = ingested.filter((message) => message.conversationId === conversationId);
     const inbound = newest(mine.filter((message) => !message.isFromMe));
     const outbound = newest(mine.filter((message) => message.isFromMe));
     let { snooze, snoozeReturn, followUp } = row;
     const setAt = snooze?.setAt ?? Infinity;
-    const waker = newest(mine.filter((message) => !message.isFromMe && message.dateCreated >= setAt && attentionOf(ruled, message) === "needsYou"));
+    const waker = newest(mine.filter((message) => !message.isFromMe && message.dateCreated >= setAt && attentionOf(ruled, message) === "needsYou"
+      && (!ruled.inChannel || message.mentionsMe === true)));
     if (snooze && waker) {
       await ctx.scheduler.cancel(snooze.job);
       snoozeReturn = { reason: "message", until: snooze.until, at: waker.dateCreated };

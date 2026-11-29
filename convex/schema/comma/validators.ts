@@ -148,8 +148,9 @@ export const conversationFields = {
   /**
    * Slack's: the channel, DM or group DM, and the root of the thread when the conversation is one thread. `following`
    * is false on a thread kept only because its channel is opted in; absent on threads from before S3, which Milad follows.
+   * `inChannel` is true on a thread in a channel, which is owed only for its unanswered mention of Milad.
    */
-  slack: v.optional(v.object({ channel: v.string(), threadTs: v.optional(v.string()), following: v.optional(v.boolean()) })),
+  slack: v.optional(v.object({ channel: v.string(), threadTs: v.optional(v.string()), following: v.optional(v.boolean()), inChannel: v.optional(v.boolean()) })),
   /** Gmail's: the thread, its subject, whether its newest message is in the inbox, and whether it is bulk mail. */
   gmail: v.optional(gmailThreadFields),
   displayName: v.string(),
@@ -400,6 +401,8 @@ export const conversationStateFields = {
   conversationId: v.id("comma_conversations"),
   dismissedUnrespondedGuid: v.optional(v.string()),
   dismissedWaitingGuid: v.optional(v.string()),
+  /** A channel thread's newest mention of Milad by someone else with no reply from him after it. */
+  mentionAnchor: v.optional(v.string()),
   mutedUnresponded: v.boolean(),
   markedUnread: v.boolean(),
   pinned: v.boolean(),

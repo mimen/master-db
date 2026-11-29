@@ -29,7 +29,7 @@ import {
 } from "../schema/comma/validators";
 
 import { soleAccountScope } from "./accounts";
-import { conversationKind, slack } from "./conversationIdentity";
+import { ruledOf, slack } from "./conversationIdentity";
 import { findByChatGuid, findByKey, findMessage, shownInThread } from "./conversationLookup";
 import { attachmentRead, messageRead as readMessage, scopeOf } from "./messageShape";
 import { resolveConversationNames } from "./names";
@@ -131,8 +131,7 @@ export async function withConversationState(
     .query("comma_conversation_state")
     .withIndex("by_conversationId", (q) => q.eq("conversationId", conversation._id))
     .unique();
-  const ruled = { platform: conversation.platform ?? "imessage", kind: conversationKind(conversation), following: conversation.slack?.following,
-    participants: conversation.participants };
+  const ruled = ruledOf(conversation);
   // A mark-read in Comma lands here before chat.db catches up.
   const { flags, unreadCount } = conversationFlags(ruled, state ?? undefined, conversation.lastMessage ?? null,
     conversation.lastMessageAt, unreadOf(conversation));
@@ -180,8 +179,7 @@ async function listed(ctx: QueryCtx, conversation: CommaConversationDoc): Promis
   if (conversation.slack.following === false) return false;
   const state = await ctx.db.query("comma_conversation_state")
     .withIndex("by_conversationId", (q) => q.eq("conversationId", conversation._id)).unique();
-  const { flags } = conversationFlags({ platform: "slack", kind: "thread", following: conversation.slack.following,
-    participants: conversation.participants }, state ?? undefined,
+  const { flags } = conversationFlags(ruledOf(conversation), state ?? undefined,
     conversation.lastMessage ?? null, conversation.lastMessageAt, unreadOf(conversation));
   return flags.unresponded || flags.unread || flags.pinned;
 }

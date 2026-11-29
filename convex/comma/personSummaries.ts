@@ -10,7 +10,7 @@ import { conversationKind as conversationKindValidator, personSummary, platform 
 import { people } from "../schema/identity/people";
 
 import { aiExecutorStatus } from "./bridgeState";
-import { conversationKind } from "./conversationIdentity";
+import { conversationKind, ruledOf } from "./conversationIdentity";
 import { enqueueCommand } from "./enqueue";
 import { personContext, personConversations, personLine } from "./personContext";
 import { personForAddress } from "./photos";
@@ -173,8 +173,7 @@ export const get = query({
     const open = [];
     for (const row of rows) {
       const state = await ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", row._id)).unique();
-      const ruled = { platform: row.platform ?? "imessage", kind: conversationKind(row), following: row.slack?.following, participants: row.participants };
-      const { flags } = conversationFlags(ruled, state ?? undefined, row.lastMessage ?? null, row.lastMessageAt, unreadOf(row));
+      const { flags } = conversationFlags(ruledOf(row), state ?? undefined, row.lastMessage ?? null, row.lastMessageAt, unreadOf(row));
       if (flags.unresponded || flags.waiting) open.push({ row, state: flags.unresponded ? "needsYou" as const : "waiting" as const });
     }
     open.sort((a, b) => b.row.lastMessageAt - a.row.lastMessageAt);

@@ -9,7 +9,7 @@ import { assertAllowed } from "../_lib/authed";
 import { todayCandidate, todayMode, todayQueue, todayRun, todayView, type TodayCandidate, type TodayMode, type TodayRun } from "../schema/comma/validators";
 
 import { sameSecret } from "./bridgeAuth";
-import { conversationKind } from "./conversationIdentity";
+import { ruledOf } from "./conversationIdentity";
 import { listReader, withConversationState } from "./queries";
 
 /**
@@ -187,8 +187,7 @@ async function mayBeCandidate(ctx: QueryCtx, conversation: Doc<"comma_conversati
   const state = await ctx.db.query("comma_conversation_state")
     .withIndex("by_conversationId", (q) => q.eq("conversationId", conversation._id)).unique();
   const platform = conversation.platform ?? "imessage";
-  const { flags } = conversationFlags({ platform, kind: conversationKind(conversation), following: conversation.slack?.following,
-    participants: conversation.participants },
+  const { flags } = conversationFlags(ruledOf(conversation),
     state ?? undefined, conversation.lastMessage ?? null, conversation.lastMessageAt, 0);
   return todayCandidateState({ platform, flags, known: true, isSpam: conversation.isSpam, bulk: conversation.gmail?.bulk,
     lastMessageAt: conversation.lastMessageAt }, now) !== null;
