@@ -2,10 +2,11 @@ import { ConvexError, v } from "convex/values";
 
 import { isPendingGuid, pendingClientKey } from "../../apps/imsg/shared/pending-send";
 import type { Doc, Id } from "../_generated/dataModel";
-import { mutation, type MutationCtx } from "../_generated/server";
+import { mutation, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 
 import { reopenConversationChats, settleConversationChats } from "./agent";
+import { slack } from "./conversationIdentity";
 import { findMessage } from "./conversationLookup";
 import { enqueueCommand } from "./enqueue";
 import { isAssociated, scopeOf } from "./messageShape";
@@ -84,8 +85,35 @@ async function handledDeferrals(ctx: MutationCtx, conversationId: ConversationId
 }
 
 /**
+ * A channel thread's newest mention of Milad by someone else that he hasn't replied after, reading back from the
+ * newest message to the thread's root, which lives in its channel. Undefined on any other conversation.
+ */
+export async function mentionAnchorOf(ctx: QueryCtx, conversation: Doc<"comma_conversations">): Promise<string | undefined> {
+  if (!conversation.slack?.inChannel || conversation.slack.following === false) return undefined;
+  const { channel, threadTs } = conversation.slack;
+  const answers = (message: Doc<"comma_messages">) => message.isFromMe ? null : message.mentionsMe ? message.guid : undefined;
+  for await (const message of ctx.db.query("comma_messages")
+    .withIndex("by_conversation_date", (q) => q.eq("conversationId", conversation._id)).order("desc")) {
+    if (isAssociated(message) || message.retracted || isPendingGuid(message.guid)) continue;
+    const found = answers(message);
+    if (found !== undefined) return found ?? undefined;
+  }
+  const root = await findMessage(ctx, scopeOf(conversation), slack.messageGuid(channel, threadTs!));
+  return root && !root.retracted ? answers(root) ?? undefined : undefined;
+}
+
+/** Keeps a channel thread's mention anchor in step with its messages. Every write that changes them calls this. */
+export async function refreshMentionAnchor(ctx: MutationCtx, conversation: Doc<"comma_conversations">): Promise<void> {
+  if (!conversation.slack?.inChannel) return;
+  const anchor = await mentionAnchorOf(ctx, conversation);
+  const row = await stateOf(ctx, conversation._id);
+  if (row?.mentionAnchor !== anchor && (row || anchor)) await writeState(ctx, conversation._id, { mentionAnchor: anchor });
+}
+
+/**
  * Settles the conversation on its last message, the one every client shows and computeFlags compares. With an
- * anchor, a different last message rejects the settle, so a message the user has not seen is never dismissed.
+ * anchor, a different last message rejects the settle, so a message the user has not seen is never dismissed. A
+ * channel thread's settle dismisses its mention, which is what its flags read.
  * Returns the archive an email thread's settle queued for Gmail, which the client watches for a refusal.
  */
 export async function settleConversation(ctx: MutationCtx, conversationId: ConversationId, anchor?: string, source = USER): Promise<Id<"comma_outbox"> | null> {
@@ -93,8 +121,9 @@ export async function settleConversation(ctx: MutationCtx, conversationId: Conve
   const last = conversation.lastMessage;
   if (!last) throw new ConvexError("chat has no last message");
   if (anchor !== undefined && anchor !== last.guid && !(await sameSend(ctx, conversation, anchor, last.guid))) throw new ConvexError("latest message changed");
+  const mention = (await stateOf(ctx, conversationId))?.mentionAnchor;
   await writeState(ctx, conversationId, {
-    ...(last.isFromMe ? { dismissedWaitingGuid: last.guid } : { dismissedUnrespondedGuid: last.guid }),
+    ...(last.isFromMe ? { dismissedWaitingGuid: last.guid } : { dismissedUnrespondedGuid: mention ?? last.guid }),
     ...await handledDeferrals(ctx, conversationId),
   });
   if (source.by === "user" || !source.quiet) await logClear(ctx, conversationId, last.guid, "dismiss", Date.now());

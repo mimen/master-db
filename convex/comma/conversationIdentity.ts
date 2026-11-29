@@ -1,6 +1,7 @@
 import { isValidPhoneNumber } from "libphonenumber-js";
 
 import { normalizePhone, parseHandle, stripServiceSuffix } from "../../apps/imsg/shared/address";
+import type { RuledConversation } from "../../apps/imsg/shared/chat-state";
 import type { Participant } from "../../apps/imsg/shared/types";
 import type { CommaConversationKind, CommaPlatform, CommaRoute } from "../schema/comma/validators";
 
@@ -122,6 +123,16 @@ export function conversationKind(conversation: {
 }): CommaConversationKind {
   if (conversation.slack?.threadTs) return "thread";
   return conversation.kind ?? (conversation.isGroup ? "group" : "dm");
+}
+
+/** What a stored conversation's platform rules read of it. */
+export function ruledOf(conversation: Parameters<typeof conversationKind>[0] & {
+  platform?: CommaPlatform; participants: readonly { address: string }[]; slack?: { threadTs?: string; following?: boolean; inChannel?: boolean };
+}): RuledConversation {
+  return {
+    platform: conversation.platform ?? "imessage", kind: conversationKind(conversation), following: conversation.slack?.following,
+    inChannel: conversation.slack?.inChannel, participants: conversation.participants,
+  };
 }
 
 /** `isGroup` as kinds define it: every kind but a dm has more than one other side. */

@@ -1,5 +1,5 @@
 import { WANTS_YOU } from "./agent-attention";
-import { attentionOf, screeningOf, type AttentionConversation } from "./platform-profile";
+import { attentionOf, screeningOf, type AttentionConversation, type LastForAttention } from "./platform-profile";
 import type { ChatFlags, ChatLater, ChatSummary, Platform, SnoozeReturnReason, StateCounts, StateFilter, TypeFilter } from "./types";
 
 /**
@@ -14,6 +14,8 @@ export interface ChatState {
   dismissedUnrespondedGuid?: string;
   /** Last-message GUID at the moment "waiting on them" was dismissed. */
   dismissedWaitingGuid?: string;
+  /** A channel thread's unanswered mention of the user, which its flags read instead of its last message. */
+  mentionAnchor?: string;
   /** Muted: never owed a reply. New messages leave it muted. */
   mutedUnresponded: boolean;
   pinned: boolean;
@@ -41,12 +43,15 @@ interface LastMessageLike {
 export interface RuledConversation extends AttentionConversation {
   platform: Platform;
   participants: readonly { address: string }[];
+  /** A Slack thread in a channel: owed for its unanswered mention, never waiting. */
+  inChannel?: boolean;
 }
 
 /**
  * Unresponded and Waiting are the platform's attention for the last message, until that message is dismissed. A
  * snoozed conversation is in no queue. One back from a snooze, or with a follow-up due, needs the user whatever its
- * last message is. A muted one is never owed by its messages: it reports mutedUnresponded instead.
+ * last message is. A muted one is never owed by its messages: it reports mutedUnresponded instead. A thread in a
+ * channel reads its unanswered mention instead of its last message, so replies after the user's own don't reopen it.
  */
 export function computeFlags(
   conversation: RuledConversation,
@@ -55,11 +60,13 @@ export function computeFlags(
   unreadCount: number,
 ): ChatFlags {
   if (state?.snooze) return { unresponded: false, waiting: false, unread: false, mutedUnresponded: false, pinned: state.pinned };
-  const attention = attentionOf(conversation, last);
+  const subject: (LastForAttention & { guid: string }) | null = !conversation.inChannel ? last
+    : state?.mentionAnchor ? { guid: state.mentionAnchor, isFromMe: false, mentionsMe: true } : null;
+  const attention = attentionOf(conversation, subject);
   const resurfaced = state?.snoozeReturn !== undefined || state?.followUp?.due === true;
-  const owed = last !== null && attention === "needsYou" && state?.dismissedUnrespondedGuid !== last.guid;
+  const owed = subject !== null && attention === "needsYou" && state?.dismissedUnrespondedGuid !== subject.guid;
   const muted = state?.mutedUnresponded === true;
-  const waiting = !resurfaced && last !== null && attention === "waiting" && state?.dismissedWaitingGuid !== last.guid;
+  const waiting = !resurfaced && subject !== null && attention === "waiting" && state?.dismissedWaitingGuid !== subject.guid;
   return {
     unresponded: resurfaced || (owed && !muted),
     waiting,

@@ -817,7 +817,12 @@ export declare const api: {
           primaryChatGuid?: string;
           rawDisplayName?: string;
           searchNames: Array<string>;
-          slack?: { channel: string; following?: boolean; threadTs?: string };
+          slack?: {
+            channel: string;
+            following?: boolean;
+            inChannel?: boolean;
+            threadTs?: string;
+          };
           thread?: { parentId?: Id<"comma_conversations">; replyCount: number };
           unlisted?: true;
           unread?: { count: number; firstAt: number };
@@ -2359,7 +2364,12 @@ export declare const api: {
           primaryChatGuid?: string;
           rawDisplayName?: string;
           searchNames: Array<string>;
-          slack?: { channel: string; following?: boolean; threadTs?: string };
+          slack?: {
+            channel: string;
+            following?: boolean;
+            inChannel?: boolean;
+            threadTs?: string;
+          };
           thread?: { parentId?: Id<"comma_conversations">; replyCount: number };
           unlisted?: true;
           unread?: { count: number; firstAt: number };
@@ -2508,7 +2518,12 @@ export declare const api: {
             primaryChatGuid?: string;
             rawDisplayName?: string;
             searchNames: Array<string>;
-            slack?: { channel: string; following?: boolean; threadTs?: string };
+            slack?: {
+              channel: string;
+              following?: boolean;
+              inChannel?: boolean;
+              threadTs?: string;
+            };
             thread?: {
               parentId?: Id<"comma_conversations">;
               replyCount: number;
@@ -2616,7 +2631,12 @@ export declare const api: {
             primaryChatGuid?: string;
             rawDisplayName?: string;
             searchNames: Array<string>;
-            slack?: { channel: string; following?: boolean; threadTs?: string };
+            slack?: {
+              channel: string;
+              following?: boolean;
+              inChannel?: boolean;
+              threadTs?: string;
+            };
             thread?: {
               parentId?: Id<"comma_conversations">;
               replyCount: number;
@@ -2894,7 +2914,12 @@ export declare const api: {
           primaryChatGuid?: string;
           rawDisplayName?: string;
           searchNames: Array<string>;
-          slack?: { channel: string; following?: boolean; threadTs?: string };
+          slack?: {
+            channel: string;
+            following?: boolean;
+            inChannel?: boolean;
+            threadTs?: string;
+          };
           thread?: { parentId?: Id<"comma_conversations">; replyCount: number };
           unlisted?: true;
           unread?: { count: number; firstAt: number };
@@ -6089,6 +6114,18 @@ export declare const internal: {
         { cursor: string | null; dryRun: boolean; limit?: number },
         { changed: number; cursor: string; isDone: boolean; scanned: number }
       >;
+      backfillMentionAnchorsPage: FunctionReference<
+        "mutation",
+        "internal",
+        { cursor: string | null; dryRun: boolean; limit?: number },
+        {
+          anchored: number;
+          changed: number;
+          cursor: string;
+          isDone: boolean;
+          scanned: number;
+        }
+      >;
       backfillReactionKeysPage: FunctionReference<
         "mutation",
         "internal",
@@ -6127,6 +6164,12 @@ export declare const internal: {
         "internal",
         { dryRun: boolean; limit?: number },
         { changed: number; scanned: number }
+      >;
+      runMentionAnchorsBackfill: FunctionReference<
+        "action",
+        "internal",
+        { dryRun: boolean; limit?: number },
+        { anchored: number; changed: number; scanned: number }
       >;
       runReactionKeysBackfill: FunctionReference<
         "action",

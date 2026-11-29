@@ -80,8 +80,8 @@ describe("channel opt-ins", () => {
     const rows = await t.run((ctx) => ctx.db.query("comma_conversations").collect());
     const key = (conversationKey: string) => rows.find((row) => row.conversationKey === conversationKey)!;
     expect(key("ch:C1")).toMatchObject({ kind: "channel", rawDisplayName: "#bookings" });
-    expect(key(`th:C1:${mine}`).slack).toEqual({ channel: "C1", threadTs: mine, following: true });
-    expect(key(`th:C1:${theirs}`).slack).toEqual({ channel: "C1", threadTs: theirs, following: false });
+    expect(key(`th:C1:${mine}`).slack).toEqual({ channel: "C1", threadTs: mine, following: true, inChannel: true });
+    expect(key(`th:C1:${theirs}`).slack).toEqual({ channel: "C1", threadTs: theirs, following: false, inChannel: true });
     const channelMessages = await as.query(api.comma.queries.listMessages, { conversationId: key("ch:C1")._id, paginationOpts: { numItems: 20, cursor: null } });
     expect(channelMessages.page.map((message) => [message.text, message.thread?.replyCount])).toEqual([
       ["doors at 8", undefined], ["parking?", 1], ["who's on doors?", 1],

@@ -43,9 +43,12 @@ type Conversation = Doc<"comma_conversations">;
 /** One conversation's share of a batch, and for a thread the DM, group DM or channel Comma holds it in. */
 type Home = ConversationBatch & { parent?: Conversation | null };
 
+/** A thread whose DM or group DM Comma doesn't hold is a channel's, as `follows` reads it. */
+export const inChannel = (parent: Conversation | null | undefined): boolean => !(parent && parent.kind !== "channel");
+
 /** A thread Milad follows: one in a DM or group DM, or one he wrote in or is mentioned in. */
 function follows(home: Home, self: string, existing: Conversation | null): boolean {
-  if (home.parent && home.parent.kind !== "channel") return true;
+  if (!inChannel(home.parent)) return true;
   if (existing && existing.slack?.following !== false) return true;
   return home.messages.some((message) => message.user === self || mentions(message.text, self));
 }
@@ -69,13 +72,14 @@ async function upsertConversation(ctx: MutationCtx, account: Doc<"comma_accounts
   const following = ref.type === "thread" ? follows(home, self, existing) : undefined;
   const fields = {
     platform: "slack" as const, accountId: account._id, conversationKey, kind, isGroup: isGroupKind(kind),
-    slack: { channel: ref.channel, ...(ref.type === "thread" ? { threadTs: ref.threadTs, following } : {}) },
+    slack: { channel: ref.channel, ...(ref.type === "thread" ? { threadTs: ref.threadTs, following, inChannel: inChannel(parent) } : {}) },
     unlisted: following === false ? true as const : undefined,
     displayName: rawDisplayName || "Slack", ...(rawDisplayName !== undefined ? { rawDisplayName } : {}), participants, isSpam: false,
   };
   if (!existing) return await ctx.db.insert("comma_conversations", { ...fields, lastMessageAt: 0, updatedAt: Date.now() });
   const same = existing.displayName === fields.displayName && existing.rawDisplayName === fields.rawDisplayName && existing.kind === kind &&
-    JSON.stringify(existing.participants) === JSON.stringify(participants) && existing.slack?.following === fields.slack.following && existing.unlisted === fields.unlisted;
+    JSON.stringify(existing.participants) === JSON.stringify(participants) && existing.slack?.following === fields.slack.following &&
+    existing.slack?.inChannel === fields.slack.inChannel && existing.unlisted === fields.unlisted;
   if (!same) await ctx.db.patch(existing._id, { ...fields, updatedAt: Date.now() });
   return existing._id;
 }

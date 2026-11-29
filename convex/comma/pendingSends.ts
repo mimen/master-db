@@ -9,7 +9,7 @@ import type { CommaPendingSendState } from "../schema/comma/validators";
 import { findMessage } from "./conversationLookup";
 import { EXPIRING_KINDS, enqueueCommand } from "./enqueue";
 import { FLAT_MESSAGE_UNSET, isAssociated, messageImessage, scopeOf } from "./messageShape";
-import { carryTempAnchor } from "./triage";
+import { carryTempAnchor, refreshMentionAnchor } from "./triage";
 
 /**
  * The lifecycle of a message the user sent that has not landed yet, for any platform. Its pending row in
@@ -92,10 +92,11 @@ export async function completePendingSend(ctx: MutationCtx, clientKey: string, s
   await refreshLastMessage(ctx, pending.conversationId);
 }
 
-/** A conversation's preview: its newest in-flight send, else its newest real message. */
+/** A conversation's preview: its newest in-flight send, else its newest real message. A channel thread's mention anchor follows. */
 export async function refreshLastMessage(ctx: MutationCtx, conversationId: Id<"comma_conversations">): Promise<void> {
   const conversation = await ctx.db.get(conversationId);
   if (!conversation) return;
+  await refreshMentionAnchor(ctx, conversation);
   // A send lands with the time the Mac sent it, later than the sends still queued behind it.
   let newest = await newestInFlight(ctx, conversationId);
   if (!newest) {
