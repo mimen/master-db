@@ -88,10 +88,10 @@ async function handledDeferrals(ctx: MutationCtx, conversationId: ConversationId
  * A channel thread's newest mention of Milad by someone else that he hasn't replied after, reading back from the
  * newest message to the thread's root, which lives in its channel. Undefined on any other conversation.
  */
-export async function mentionAnchorOf(ctx: QueryCtx, conversation: Doc<"comma_conversations">): Promise<string | undefined> {
+export async function mentionAnchorOf(ctx: QueryCtx, conversation: Doc<"comma_conversations">): Promise<Doc<"comma_messages"> | undefined> {
   if (!conversation.slack?.inChannel || conversation.slack.following === false) return undefined;
   const { channel, threadTs } = conversation.slack;
-  const answers = (message: Doc<"comma_messages">) => message.isFromMe ? null : message.mentionsMe ? message.guid : undefined;
+  const answers = (message: Doc<"comma_messages">) => message.isFromMe ? null : message.mentionsMe ? message : undefined;
   for await (const message of ctx.db.query("comma_messages")
     .withIndex("by_conversation_date", (q) => q.eq("conversationId", conversation._id)).order("desc")) {
     if (isAssociated(message) || message.retracted || isPendingGuid(message.guid)) continue;
@@ -102,12 +102,19 @@ export async function mentionAnchorOf(ctx: QueryCtx, conversation: Doc<"comma_co
   return root && !root.retracted ? answers(root) ?? undefined : undefined;
 }
 
-/** Keeps a channel thread's mention anchor in step with its messages. Every write that changes them calls this. */
+/**
+ * Keeps a channel thread's mention anchor in step with its messages. Every write that changes them calls this. A
+ * settle of a message at or after the mention, such as one taken before the mention rule, dismisses the mention.
+ */
 export async function refreshMentionAnchor(ctx: MutationCtx, conversation: Doc<"comma_conversations">): Promise<void> {
   if (!conversation.slack?.inChannel) return;
   const anchor = await mentionAnchorOf(ctx, conversation);
   const row = await stateOf(ctx, conversation._id);
-  if (row?.mentionAnchor !== anchor && (row || anchor)) await writeState(ctx, conversation._id, { mentionAnchor: anchor });
+  const dismissed = anchor && row?.dismissedUnrespondedGuid && row.dismissedUnrespondedGuid !== anchor.guid
+    ? await findMessage(ctx, scopeOf(conversation), row.dismissedUnrespondedGuid) : null;
+  const covers = !!dismissed && dismissed.dateCreated >= anchor!.dateCreated;
+  if ((row?.mentionAnchor === anchor?.guid && !covers) || (!row && !anchor)) return;
+  await writeState(ctx, conversation._id, { mentionAnchor: anchor?.guid, ...(covers ? { dismissedUnrespondedGuid: anchor!.guid } : {}) });
 }
 
 /**
