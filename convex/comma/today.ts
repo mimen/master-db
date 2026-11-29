@@ -187,7 +187,8 @@ async function mayBeCandidate(ctx: QueryCtx, conversation: Doc<"comma_conversati
   const state = await ctx.db.query("comma_conversation_state")
     .withIndex("by_conversationId", (q) => q.eq("conversationId", conversation._id)).unique();
   const platform = conversation.platform ?? "imessage";
-  const { flags } = conversationFlags({ platform, kind: conversationKind(conversation), following: conversation.slack?.following },
+  const { flags } = conversationFlags({ platform, kind: conversationKind(conversation), following: conversation.slack?.following,
+    participants: conversation.participants },
     state ?? undefined, conversation.lastMessage ?? null, conversation.lastMessageAt, 0);
   return todayCandidateState({ platform, flags, known: true, isSpam: conversation.isSpam, bulk: conversation.gmail?.bulk,
     lastMessageAt: conversation.lastMessageAt }, now) !== null;

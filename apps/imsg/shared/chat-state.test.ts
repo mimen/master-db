@@ -45,7 +45,7 @@ function makeFlags(overrides: Partial<ChatFlags> = {}): ChatFlags {
   };
 }
 
-const IMESSAGE_DM = { platform: "imessage", kind: "dm" } as const;
+const IMESSAGE_DM = { platform: "imessage", kind: "dm", participants: [{ address: "+15551234567" }] } as const;
 
 function makeChat(overrides: Partial<ChatSummary> = {}): ChatSummary {
   return {
@@ -140,6 +140,19 @@ describe("computeFlags", () => {
   test("a follow-up that comes due needs the user even when muted", () => {
     const flags = computeFlags(IMESSAGE_DM, makeState({ mutedUnresponded: true, followUp: { at: 1, since: 0, due: true } }), makeLast(), 0);
     expect(flags).toMatchObject({ unresponded: true, mutedUnresponded: false });
+  });
+
+  test("an SMS short code or an RCS business agent is never owed a reply, though it can be unread", () => {
+    for (const address of ["22395", "938763", "83356 (smsfp)", "fedex_delivery_manager_qb0izrvv_agent@rbm.goog"]) {
+      const automated = { platform: "imessage", kind: "dm", participants: [{ address }] } as const;
+      expect(computeFlags(automated, undefined, makeLast({ isFromMe: false }), 2), address).toMatchObject({ unresponded: false, waiting: false, unread: true });
+      expect(computeFlags(automated, undefined, makeLast({ isFromMe: true }), 0).waiting, address).toBe(false);
+    }
+    for (const address of ["+15551234567", "5551234567", "1234", "1234567", "friend@gmail.com"]) {
+      expect(computeFlags({ platform: "imessage", kind: "dm", participants: [{ address }] }, undefined, makeLast(), 0).unresponded, address).toBe(true);
+    }
+    const mixed = { platform: "imessage", kind: "group", participants: [{ address: "22395" }, { address: "+15551234567" }] } as const;
+    expect(computeFlags(mixed, undefined, makeLast(), 0).unresponded).toBe(true);
   });
 
   test("markedUnread sets unread even with zero unread count", () => {
@@ -282,10 +295,11 @@ describe("settleActionFor", () => {
     expect(isSettled(mentioned), "a settled mention is settled").toBe(true);
   });
 
-  test("a muted conversation is not settled, since it was never owed", () => {
+  test("a muted or automated conversation is not settled, since it was never owed", () => {
     const muted = makeChat({ flags: makeFlags({ mutedUnresponded: true }) });
     expect(isSettled(muted)).toBe(false);
     expect(settleActionFor(muted)).toBe("none");
+    expect(isSettled(makeChat({ participants: [{ address: "22395", name: null }], flags: makeFlags() }))).toBe(false);
   });
 
   test("a conversation with no messages has nothing to toggle either way", () => {

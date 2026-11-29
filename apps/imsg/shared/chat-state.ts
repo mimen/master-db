@@ -1,6 +1,6 @@
 import { WANTS_YOU } from "./agent-attention";
-import { attentionOf, screeningOf } from "./platform-profile";
-import type { ChatFlags, ChatLater, ChatSummary, ConversationKind, Platform, SnoozeReturnReason, StateCounts, StateFilter, TypeFilter } from "./types";
+import { attentionOf, screeningOf, type AttentionConversation } from "./platform-profile";
+import type { ChatFlags, ChatLater, ChatSummary, Platform, SnoozeReturnReason, StateCounts, StateFilter, TypeFilter } from "./types";
 
 /**
  * Chat State — the pure rules for a chat's flags: how Unresponded / Waiting /
@@ -37,12 +37,10 @@ interface LastMessageLike {
   isFromMe: boolean;
 }
 
-/** What core logic knows of a conversation to ask its platform's rules. */
-export interface RuledConversation {
+/** What core logic knows of a conversation to ask its platform's rules. Participants decide an automated sender. */
+export interface RuledConversation extends AttentionConversation {
   platform: Platform;
-  kind: ConversationKind;
-  /** False on a Slack thread the user doesn't follow. */
-  following?: boolean;
+  participants: readonly { address: string }[];
 }
 
 /**
@@ -177,7 +175,7 @@ export function matchesFilters(chat: ChatSummary, state: StateFilter, type: Type
 export function isSettled(chat: ChatSummary): boolean {
   if (chat.lastMessage === null || chat.flags.unresponded || chat.flags.mutedUnresponded || chat.flags.waiting || chat.agent !== undefined || isSnoozed(chat)) return false;
   // A Slack thread the user doesn't follow is never listed, so `following` is not needed here.
-  return attentionOf({ platform: chat.route.platform, kind: chat.kind }, chat.lastMessage) !== "none";
+  return attentionOf({ platform: chat.route.platform, kind: chat.kind, participants: chat.participants }, chat.lastMessage) !== "none";
 }
 
 /** What the one triage gesture does to a conversation in its current state. */

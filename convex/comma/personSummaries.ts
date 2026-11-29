@@ -173,7 +173,7 @@ export const get = query({
     const open = [];
     for (const row of rows) {
       const state = await ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", row._id)).unique();
-      const ruled = { platform: row.platform ?? "imessage", kind: conversationKind(row), following: row.slack?.following };
+      const ruled = { platform: row.platform ?? "imessage", kind: conversationKind(row), following: row.slack?.following, participants: row.participants };
       const { flags } = conversationFlags(ruled, state ?? undefined, row.lastMessage ?? null, row.lastMessageAt, unreadOf(row));
       if (flags.unresponded || flags.waiting) open.push({ row, state: flags.unresponded ? "needsYou" as const : "waiting" as const });
     }

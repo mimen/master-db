@@ -100,7 +100,7 @@ export function createTriageFixture(deps: {
   /** A directory row as listConversations shows it, with the flags and unread count Convex derives. */
   function flagged(chat: MappedChat): ChatSummary {
     const kind = imessage.kind(chat);
-    const { flags, unreadCount } = conversationFlags({ platform: imessage.platform, kind }, states.get(chat.guid), chat.lastMessage,
+    const { flags, unreadCount } = conversationFlags({ platform: imessage.platform, kind, participants: chat.participants }, states.get(chat.guid), chat.lastMessage,
       chat.lastMessage?.dateCreated ?? 0, chat.unreadCount);
     const later = laterOf(states.get(chat.guid));
     return { ...chat, route: { platform: imessage.platform, accountId: null, imessage: { chatGuid: chat.guid } }, kind, flags, unreadCount, ...(later ? { later } : {}) };

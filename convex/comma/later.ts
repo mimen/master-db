@@ -71,7 +71,8 @@ export async function resurfaceOnMessages(ctx: MutationCtx, ingested: readonly I
     if (!row?.snooze && !row?.snoozeReturn && !row?.followUp) continue;
     const conversation = await ctx.db.get(conversationId);
     if (!conversation) continue;
-    const ruled = { platform: conversation.platform ?? "imessage", kind: conversationKind(conversation), following: conversation.slack?.following };
+    const ruled = { platform: conversation.platform ?? "imessage", kind: conversationKind(conversation), following: conversation.slack?.following,
+      participants: conversation.participants };
     const mine = ingested.filter((message) => message.conversationId === conversationId);
     const inbound = newest(mine.filter((message) => !message.isFromMe));
     const outbound = newest(mine.filter((message) => message.isFromMe));
