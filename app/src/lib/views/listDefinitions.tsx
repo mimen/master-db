@@ -122,7 +122,7 @@ const inboxDefinition: ListDefinition = {
   buildQuery: (): ListQueryDefinition => ({ type: "inbox" }),
   getHeader: ({ taskCount }) => ({
     title: "Inbox",
-    description: `${taskCount} tasks to process`,
+    description: `${taskCountLabel(taskCount)} to process`,
     icon: <Inbox className="h-6 w-6 mr-3" />,
   }),
   getEmptyState: () => ({
@@ -224,7 +224,7 @@ const projectDefinition: ListDefinition<{ projectId: string }> = {
       (p: TodoistProjectWithMetadata) => p.todoist_id === params.projectId
     )
     const title = projectWithMetadata?.name ?? "Project"
-    const description = `${taskCount} tasks in this project`
+    const description = `${taskCountLabel(taskCount)} in this project`
 
     const projectIcon = projectWithMetadata ? (
       <div
@@ -287,7 +287,7 @@ const priorityDefinition: ListDefinition<{ level: 1 | 2 | 3 | 4 }> = {
 
     return {
       title: label,
-      description: `${taskCount} tasks with ${label} priority`,
+      description: `${taskCountLabel(taskCount)} with ${label} priority`,
       icon: (
         <Flag className={cn("h-6 w-6 mr-3", colorClass)} fill="currentColor" />
       ),
@@ -318,7 +318,7 @@ const labelDefinition: ListDefinition<{ label: string }> = {
 
     return {
       title: `@${params.label}`,
-      description: `${taskCount} tasks with @${params.label} label`,
+      description: `${taskCountLabel(taskCount)} with @${params.label} label`,
       icon: labelDoc ? (
         <Tag
           className="h-6 w-6 mr-3"
@@ -565,6 +565,10 @@ const routineTaskDefinition: ListDefinition<{ filter: RoutineTaskFilter }> = {
         }
     }
   },
+}
+
+export function taskCountLabel(count: number): string {
+  return `${count} task${count === 1 ? "" : "s"}`
 }
 
 export const listDefinitions = {

@@ -2,7 +2,7 @@ import { getProjectColor } from "../colors"
 import { getProjectIcon, getViewIcon } from "../icons/viewIcons"
 import { BUILT_IN_MULTI_LISTS } from "../multi-list/defaults"
 
-import { instantiateList, listDefinitions } from "./listDefinitions"
+import { instantiateList, listDefinitions, taskCountLabel } from "./listDefinitions"
 import type {
   ListInstance,
   ListInstanceOverrides,
@@ -565,7 +565,7 @@ const viewPatterns: ViewPattern[] = [
 
               return {
                 title: "Tasks",
-                description: `${ctx.taskCount} tasks in this project`,
+                description: `${taskCountLabel(ctx.taskCount)} in this project`,
                 icon: projectIcon,
               }
             }
