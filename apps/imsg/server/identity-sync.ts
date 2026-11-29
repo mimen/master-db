@@ -3,6 +3,13 @@ import type { BlueBubbles } from "./bluebubbles";
 import type { Config } from "./config";
 
 const REFRESH_MS = 10 * 60 * 1000; // piggybacks ContactBook's own refresh cadence
+// An unchanged address book is re-sent once a day, so the graph still converges if a row is edited or removed server-side.
+const RESEND_UNCHANGED_MS = 24 * 60 * 60 * 1000;
+
+/** Order-insensitive: a reshuffled export of the same cards is not a change. */
+function contactsFingerprint(contacts: readonly ReturnType<typeof toContactCard>[]): string {
+  return contacts.map((c) => JSON.stringify(c)).sort().join("\n");
+}
 
 /**
  * Pushes Apple Contacts to the identity graph in master-db, so imsg's person
@@ -19,6 +26,7 @@ const REFRESH_MS = 10 * 60 * 1000; // piggybacks ContactBook's own refresh caden
 export class IdentitySync {
   private timer: ReturnType<typeof setInterval> | null = null;
   private warned = false;
+  private pushed: { fingerprint: string; at: number } | null = null;
 
   constructor(
     private client: BlueBubbles,
@@ -26,6 +34,7 @@ export class IdentitySync {
     /** Fired after a successful push, so the Identity Mirror can shorten its
      * lag on Apple-side changes instead of waiting for its own 5-minute tick. */
     private onSynced?: () => void,
+    private now: () => number = Date.now,
   ) {}
 
   start(): void {
@@ -54,6 +63,11 @@ export class IdentitySync {
 
     const contacts = result.value.map(toContactCard).filter((c) => c.phones.length > 0 || c.emails.length > 0);
     if (contacts.length === 0) return { ok: true, peopleCreated: 0, peopleReused: 0 };
+    // Every push re-reads each card's identities and person in Convex: about 7.7 MB of database I/O for ~1,500 cards.
+    const fingerprint = contactsFingerprint(contacts);
+    if (this.pushed?.fingerprint === fingerprint && this.now() - this.pushed.at < RESEND_UNCHANGED_MS) {
+      return { ok: true, peopleCreated: 0, peopleReused: 0 };
+    }
 
     try {
       const res = await fetch(`${convexSiteUrl}/identity/ingest-contacts`, {
@@ -72,6 +86,7 @@ export class IdentitySync {
       console.log(
         `identity-sync: synced ${contacts.length} contacts (${body.peopleCreated} new, ${body.peopleReused} reused)`,
       );
+      this.pushed = { fingerprint, at: this.now() };
       this.onSynced?.();
       return { ok: true, ...body };
     } catch (err) {
