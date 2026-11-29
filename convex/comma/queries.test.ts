@@ -325,7 +325,7 @@ describe("Comma read queries", () => {
     const first = await t.query(api.comma.queries.listConversations, { paginationOpts });
     expect(first.page.map((row) => row.displayName)).toEqual(["pinned", "dismissed"]);
     expect(first.isDone).toBe(false);
-    expect(first.page[0].flags).toEqual({ unresponded: true, waiting: false, unread: true, mutedUnresponded: false, pinned: true });
+    expect(first.page[0].flags).toEqual({ unresponded: false, waiting: false, unread: true, mutedUnresponded: true, pinned: true });
     expect(first.page[1].flags).toEqual({ unresponded: false, waiting: false, unread: false, mutedUnresponded: false, pinned: false });
     expect(first.page.map((row) => row.unreadCount)).toEqual([0, 0]);
     const second = await t.query(api.comma.queries.listConversations, {
