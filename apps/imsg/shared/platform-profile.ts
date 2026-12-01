@@ -1,3 +1,4 @@
+import { stripServiceSuffix } from "./address";
 import type { ConversationKind, Platform, TapbackType } from "./types";
 
 /**
@@ -112,7 +113,10 @@ export interface PlatformProfile extends PlatformRules {
 }
 
 /** An SMS short code ("22395", maybe with a service suffix) or an RCS business agent: a sender nobody replies to. */
-const isAutomatedAddress = (address: string): boolean => /^\d{5,6}(?!\d)/.test(address.trim()) || /@rbm\.goog$/i.test(address.trim());
+const isAutomatedAddress = (raw: string): boolean => {
+  const address = stripServiceSuffix(raw);
+  return /^\d{5,6}$/.test(address) || /@rbm\.goog$/i.test(address);
+};
 
 const isAutomated = ({ participants = [] }: AttentionConversation): boolean =>
   participants.length > 0 && participants.every((participant) => isAutomatedAddress(participant.address));

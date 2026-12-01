@@ -154,12 +154,13 @@ describe("computeFlags", () => {
   });
 
   test("an SMS short code or an RCS business agent is never owed a reply, though it can be unread", () => {
-    for (const address of ["22395", "938763", "83356 (smsfp)", "fedex_delivery_manager_qb0izrvv_agent@rbm.goog"]) {
+    for (const address of ["22395", "938763", "83356 (smsfp)", "fedex_delivery_manager_qb0izrvv_agent@rbm.goog",
+      "store_brand_agent@rbm.goog(smsfp)"]) {
       const automated = { platform: "imessage", kind: "dm", participants: [{ address }] } as const;
       expect(computeFlags(automated, undefined, makeLast({ isFromMe: false }), 2), address).toMatchObject({ unresponded: false, waiting: false, unread: true });
       expect(computeFlags(automated, undefined, makeLast({ isFromMe: true }), 0).waiting, address).toBe(false);
     }
-    for (const address of ["+15551234567", "5551234567", "1234", "1234567", "friend@gmail.com"]) {
+    for (const address of ["+15551234567", "5551234567", "1234", "1234567", "friend@gmail.com", "90210fan@icloud.com"]) {
       expect(computeFlags({ platform: "imessage", kind: "dm", participants: [{ address }] }, undefined, makeLast(), 0).unresponded, address).toBe(true);
     }
     const mixed = { platform: "imessage", kind: "group", participants: [{ address: "22395" }, { address: "+15551234567" }] } as const;
