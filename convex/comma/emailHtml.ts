@@ -46,10 +46,12 @@ const attr = (element: Element, name: string) => element.attrs.find((candidate) 
 
 /** A 1×1 or hidden image, the shape tracking pixels take. */
 function isPixel(element: Element): boolean {
-  const tiny = (value: string | undefined) => value !== undefined && /^\s*[0-2](px)?\s*$/.test(value);
-  const style = (attr(element, "style") ?? "").toLowerCase().replace(/\s/g, "");
+  const tiny = (value: string | undefined) => value !== undefined && /^\s*0*[0-2](\.\d+)?(px|em|%)?\s*$/.test(value);
+  // `!important` sits where the declaration boundary was, so width:1px !important used to load.
+  const style = (attr(element, "style") ?? "").toLowerCase().replace(/\s|!important/g, "");
   return tiny(attr(element, "width")) || tiny(attr(element, "height")) ||
-    /(^|;)(width|height|max-width|max-height):[0-2](px)?(;|$)/.test(style) || /display:none|visibility:hidden|opacity:0(;|$)/.test(style);
+    /(^|;)(width|height|max-width|max-height):0*[0-2](\.\d+)?(px|em|%)?(;|$)/.test(style) ||
+    /display:none|visibility:hidden|opacity:0(\.0+)?(;|$)|(^|;)(left|top):-\d{4,}(px)?(;|$)/.test(style);
 }
 
 type Counts = { blockedImages: number };

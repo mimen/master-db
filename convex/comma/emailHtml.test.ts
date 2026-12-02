@@ -31,6 +31,15 @@ describe("cleanEmailHtml", () => {
     expect(html).not.toMatch(/onload|onclick|javascript:|<iframe|<form|<input|<button|<base|<meta|<svg|<math|<object|<title|<!--/i);
   });
 
+  test("a 1px image hidden with !important or parked off-screen is a tracking pixel and goes", () => {
+    const { html, blockedImages } = cleanEmailHtml(
+      `<img src="https://track.test/p.gif" style="width:1px !important;height:1px !important">` +
+      `<img src="https://track.test/q.gif" style="position:absolute;left:-9999px">`,
+    );
+    expect(html).not.toContain("track.test");
+    expect(blockedImages).toBe(0);
+  });
+
   test("remote images wait behind data-comma-src; inline data images stay; cid images go", () => {
     expect(blockedImages).toBe(1);
     expect(html).toContain('<img width="600" alt="Venue" data-comma-src="https://cdn.test/photo.jpg">');
