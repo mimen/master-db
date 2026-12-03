@@ -58,6 +58,14 @@ export function isAssociated(row: StoredMessage): boolean {
   return messageImessage(row)?.isAssociatedMessage ?? false;
 }
 
+/**
+ * A message a conversation's preview can show, and so its owed and waiting flags can read: not associated, not unsent,
+ * and not a group event (a member added or leaving), which nobody answers.
+ */
+export function isPreviewable(row: StoredMessage & Pick<CommaMessageDoc, "retracted" | "isGroupEvent">): boolean {
+  return !isAssociated(row) && !row.retracted && !row.isGroupEvent;
+}
+
 /** Unsets a row's flat iMessage fields when a write nests them; `reactions` and `tapbackTargetGuid` stay, unread. */
 export const FLAT_MESSAGE_UNSET = {
   chatGuid: undefined, service: undefined, error: undefined, isSpam: undefined, special: undefined,

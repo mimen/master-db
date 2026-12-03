@@ -8,7 +8,7 @@ import type { CommaPendingSendState } from "../schema/comma/validators";
 
 import { findMessage } from "./conversationLookup";
 import { EXPIRING_KINDS, enqueueCommand } from "./enqueue";
-import { FLAT_MESSAGE_UNSET, isAssociated, messageImessage, scopeOf } from "./messageShape";
+import { FLAT_MESSAGE_UNSET, isPreviewable, messageImessage, scopeOf } from "./messageShape";
 import { carryTempAnchor, refreshMentionAnchor } from "./triage";
 
 /**
@@ -92,7 +92,7 @@ export async function completePendingSend(ctx: MutationCtx, clientKey: string, s
   await refreshLastMessage(ctx, pending.conversationId);
 }
 
-/** A conversation's preview: its newest in-flight send, else its newest real message. A channel thread's mention anchor follows. */
+/** A conversation's preview: its newest in-flight send, else its newest previewable message. A channel thread's mention anchor follows. */
 export async function refreshLastMessage(ctx: MutationCtx, conversationId: Id<"comma_conversations">): Promise<void> {
   const conversation = await ctx.db.get(conversationId);
   if (!conversation) return;
@@ -104,7 +104,7 @@ export async function refreshLastMessage(ctx: MutationCtx, conversationId: Id<"c
       .query("comma_messages")
       .withIndex("by_conversation_date", (q) => q.eq("conversationId", conversationId))
       .order("desc")) {
-      if (!isAssociated(message) && !message.retracted) {
+      if (isPreviewable(message)) {
         newest = message;
         break;
       }

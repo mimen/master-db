@@ -33,11 +33,12 @@ async function setup() {
   return { t, as: t.withIdentity({ subject: `${userId}|session` }), c };
 }
 
-function ingest(t: T, c: ConversationId, ...messages: { guid: string; at: number; fromMe: boolean; clientKey?: string; retracted?: boolean }[]) {
+function ingest(t: T, c: ConversationId,
+  ...messages: { guid: string; at: number; fromMe: boolean; clientKey?: string; retracted?: boolean; groupEvent?: boolean }[]) {
   return t.mutation(internal.comma.internal.upsertMessages, {
-    messages: messages.map(({ guid, at, fromMe, clientKey, retracted = false }) => ({
-      guid, conversationId: c, chatGuid: CHAT, dateCreated: at, isFromMe: fromMe, text: guid, service: "iMessage" as const,
-      error: 0, edited: false, retracted, isTapback: false, reactions: [], isGroupEvent: false, mentions: [],
+    messages: messages.map(({ guid, at, fromMe, clientKey, retracted = false, groupEvent = false }) => ({
+      guid, conversationId: c, chatGuid: CHAT, dateCreated: at, isFromMe: fromMe, text: groupEvent ? "" : guid, service: "iMessage" as const,
+      error: 0, edited: false, retracted, isTapback: false, reactions: [], isGroupEvent: groupEvent, mentions: [],
       attachmentGuids: [], ...(clientKey ? { clientKey } : {}), sourceVersion: 1,
     })),
   });
@@ -63,6 +64,30 @@ describe("settle", () => {
     await as.mutation(api.comma.triage.settle, { conversationId: c, anchor: "in-1" });
     expect((await row(as, c)).flags).toMatchObject({ unresponded: false, waiting: false });
     expect(await events(t)).toEqual([expect.objectContaining({ messageGuid: "in-1", reason: "dismiss" })]);
+  });
+
+  test("group events after Milad's message neither owe a reply nor become the preview", async () => {
+    const { t, as, c } = await setup();
+    await ingest(t, c, { guid: "out-1", at: 10, fromMe: true },
+      { guid: "event-1", at: 20, fromMe: false, groupEvent: true }, { guid: "event-2", at: 30, fromMe: false, groupEvent: true });
+    const conversation = await row(as, c);
+    expect(conversation.lastMessage?.guid).toBe("out-1");
+    expect(conversation.flags).toMatchObject({ unresponded: false, waiting: true });
+  });
+
+  test("the backfill moves a group-event preview back and keeps the settle taken on it", async () => {
+    const { t, as, c } = await setup();
+    await ingest(t, c, { guid: "in-1", at: 10, fromMe: false }, { guid: "event-1", at: 20, fromMe: false, groupEvent: true });
+    // As ingest stored it before group events were skipped: the event is the preview, and Milad settled it.
+    await t.run((ctx) => ctx.db.patch(c, { lastMessage: { guid: "event-1", text: "", dateCreated: 20, isFromMe: false, senderName: null, hasAttachments: false } }));
+    await as.mutation(api.comma.triage.settle, { conversationId: c, anchor: "event-1" });
+
+    expect(await t.action(internal.comma.migrations.runGroupEventPreviewsBackfill, { dryRun: true })).toEqual({ scanned: 1, changed: 1 });
+    expect(await t.action(internal.comma.migrations.runGroupEventPreviewsBackfill, { dryRun: false })).toEqual({ scanned: 1, changed: 1 });
+    const conversation = await row(as, c);
+    expect(conversation.lastMessage?.guid).toBe("in-1");
+    expect(conversation.flags.unresponded).toBe(false);
+    expect(await t.action(internal.comma.migrations.runGroupEventPreviewsBackfill, { dryRun: false })).toEqual({ scanned: 1, changed: 0 });
   });
 
   test("clears Waiting on an outbound last message", async () => {
