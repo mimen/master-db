@@ -26,8 +26,7 @@ deployment_targets:
     detail: Comma.app installed in ~/Applications; Mini publishes immutable shell releases for laptop staging and activation
   - component: Agentic Engine
     where: mac-mini
-    detail: launchd com.milad.agentic-engine runs ~/.agentic-engine/engine/deploy/start-with-secrets.sh
-    url: https://milads-mac-mini.taild31e9a.ts.net:10000
+    detail: Parked 2026-12-03. launchd com.milad.agentic-engine is unloaded and its plist archived; engine/ and convex/agentic/ are deleted in stage 2
 ---
 
 # Master DB deployment

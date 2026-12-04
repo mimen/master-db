@@ -25,8 +25,8 @@ export default defineConfig([
       'react-refresh/only-export-components': ['error', {
         allowConstantExport: true,
         allowExportNames: [
-          'badgeVariants', 'buttonVariants', 'useSidebar', 'useSidebarHover', 'useAgentComposerHandle',
-          'useRegisterComposer', 'useAgentDrawer', 'useCountRegistry', 'useDialogContext', 'useHeaderSlots',
+          'badgeVariants', 'buttonVariants', 'useSidebar', 'useSidebarHover',
+          'useCountRegistry', 'useDialogContext', 'useHeaderSlots',
           'useHeaderSlotContent', 'useOptimisticUpdates',
         ],
       }],

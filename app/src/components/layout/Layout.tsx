@@ -339,10 +339,10 @@ export function Layout() {
               {totalTaskCount}
             </Badge>
           )}
-          {/* Caller-supplied header actions + view settings, registered by
-              BaseListView for single-list views. Isolated in a leaf outlet so
-              slot registration doesn't re-render Layout (would loop). */}
-          <HeaderSlotOutlet ids={["agent-mode-toggle", "header-action", "view-settings"]} />
+          {/* View settings, registered by BaseListView for single-list views.
+              Isolated in a leaf outlet so slot registration doesn't re-render
+              Layout (would loop). */}
+          <HeaderSlotOutlet ids={["view-settings"]} />
           {/* Archive button for project views (not for Inbox which can't be archived) */}
           {currentProject && !currentProject.is_archived && !currentProject.is_inbox_project && (
             <Button
@@ -430,15 +430,11 @@ export function Layout() {
                 )
               }
 
-              // Render TaskListView for all other query types. The agent-queue
-              // view renders through TaskListView in agentMode (two-pane layout),
-              // which is h-full and therefore needs a bounded-height wrapper.
-              const isAgentQueue = list.query.type === "agent-queue"
-              const taskListView = (
+              // Render TaskListView for all other query types
+              return (
                 <TaskListView
                   key={list.id}
                   list={list}
-                  agentMode={isAgentQueue}
                   onTaskCountChange={handleTaskCountChangeWithUpdate}
                   onTaskClick={handleEntityClick}
                   focusedEntityId={selection.listId === list.id ? selection.entityId : null}
@@ -450,16 +446,6 @@ export function Layout() {
                   isMultiListView={isMultiListView}
                 />
               )
-
-              if (isAgentQueue) {
-                return (
-                  <div key={list.id} className="h-[calc(100vh-7rem)]">
-                    {taskListView}
-                  </div>
-                )
-              }
-
-              return taskListView
             })}
           </main>
         </ScrollArea>

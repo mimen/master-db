@@ -125,24 +125,8 @@ export declare const api: {
       };
     };
     queries: {
-      agentOverlayByEntityRefs: {
-        default: FunctionReference<
-          "query",
-          "public",
-          { entity_refs: Array<string> },
-          any
-        >;
-      };
       getActivities: {
         default: FunctionReference<"query", "public", { run_id: string }, any>;
-      };
-      getQueueEntityMeta: {
-        default: FunctionReference<
-          "query",
-          "public",
-          { entity_ref: string },
-          any
-        >;
       };
       getRun: {
         default: FunctionReference<
@@ -157,19 +141,6 @@ export declare const api: {
           "query",
           "public",
           { entity_ref: string },
-          any
-        >;
-      };
-      listAwaitingDecision: {
-        default: FunctionReference<
-          "query",
-          "public",
-          {
-            closed?: boolean;
-            limit?: number;
-            sort?: string;
-            statuses?: Array<string>;
-          },
           any
         >;
       };
@@ -4451,11 +4422,6 @@ export declare const api: {
                     | "get-ahead";
                   timezoneOffsetMinutes?: number;
                   type: "routine-tasks";
-                  view: string;
-                }
-              | {
-                  timezoneOffsetMinutes?: number;
-                  type: "agent-queue";
                   view: string;
                 };
             now?: number;
