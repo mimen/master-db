@@ -172,7 +172,7 @@ export const upsertMessages = internalMutation({
       else await ctx.db.insert("comma_messages", message);
       await landEcho(ctx, message);
       written++;
-      if (!isPendingGuid(message.guid) && !imessage.isAssociatedMessage && !message.retracted) real.push(message);
+      if (!isPendingGuid(message.guid) && !imessage.isAssociatedMessage && !message.retracted && !message.isGroupEvent) real.push(message);
       touchedConversations.add(message.conversationId);
     }
     for (const conversationId of touchedConversations) await refreshLastMessage(ctx, conversationId);

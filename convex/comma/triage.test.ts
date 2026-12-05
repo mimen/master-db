@@ -263,6 +263,14 @@ describe("reply clears", () => {
     await ingest(t, c, { guid: "in-1", at: 10, fromMe: false }, { guid: "out-1", at: 10, fromMe: true });
     expect(await events(t)).toEqual([{ messageGuid: "in-1", reason: "reply", clearedAt: 10 }]);
   });
+
+  test("a group event is not a reply, and a real reply skips one to find the message it answered", async () => {
+    const { t, c } = await setup();
+    await ingest(t, c, { guid: "in-1", at: 10, fromMe: false }, { guid: "event-1", at: 15, fromMe: true, groupEvent: true });
+    expect(await events(t)).toEqual([]);
+    await ingest(t, c, { guid: "event-2", at: 16, fromMe: false, groupEvent: true }, { guid: "out-1", at: 20, fromMe: true });
+    expect(await events(t)).toEqual([{ messageGuid: "in-1", reason: "reply", clearedAt: 20 }]);
+  });
 });
 
 describe("a settle on a send still in flight", () => {

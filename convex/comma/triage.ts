@@ -175,7 +175,7 @@ export async function carryTempAnchor(ctx: MutationCtx, conversationId: Conversa
 
 type Ingested = Pick<Doc<"comma_messages">, "conversationId" | "guid" | "dateCreated" | "isFromMe">;
 
-/** How many rows a neighbour search reads past tapbacks, unsent messages and temps before it gives up. */
+/** How many rows a neighbour search reads past tapbacks, group events, unsent messages and temps before it gives up. */
 const NEIGHBOR_SCAN = 10;
 
 /** The real message just before or after `message`. A shared timestamp still counts: strict inequality dropped a reply sent in the same millisecond. */
@@ -187,7 +187,7 @@ async function neighbor(ctx: MutationCtx, message: Ingested, side: "before" | "a
     .order(side === "before" ? "desc" : "asc")
     .take(limit);
   const real = (rows: Doc<"comma_messages">[]) =>
-    rows.find((row) => row.guid !== message.guid && !isAssociated(row) && !row.retracted && !isPendingGuid(row.guid)) ?? null;
+    rows.find((row) => row.guid !== message.guid && !isAssociated(row) && !row.retracted && !row.isGroupEvent && !isPendingGuid(row.guid)) ?? null;
   // Two rows (the message itself and its neighbour) almost always settle it. An email row runs to ~90KB, so reading
   // the full scan for every message of a long thread passed Convex's 16MB read limit on the first Gmail backfill.
   return real(await scan(2)) ?? real(await scan(NEIGHBOR_SCAN + 1));
