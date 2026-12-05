@@ -6074,6 +6074,12 @@ export declare const internal: {
         },
         { changed: number; cursor: string; isDone: boolean; scanned: number }
       >;
+      backfillGroupEventPreviewsPage: FunctionReference<
+        "mutation",
+        "internal",
+        { cursor: string | null; dryRun: boolean; limit?: number },
+        { changed: number; cursor: string; isDone: boolean; scanned: number }
+      >;
       backfillKindsPage: FunctionReference<
         "mutation",
         "internal",
@@ -6124,6 +6130,12 @@ export declare const internal: {
             | "comma_attachments"
             | "comma_scheduled";
         }>
+      >;
+      runGroupEventPreviewsBackfill: FunctionReference<
+        "action",
+        "internal",
+        { dryRun: boolean; limit?: number },
+        { changed: number; scanned: number }
       >;
       runKindsBackfill: FunctionReference<
         "action",

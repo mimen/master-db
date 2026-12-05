@@ -12,7 +12,7 @@ import { attachmentBackfill, messageBackfill, scopeOf } from "./messageShape";
 import { refreshLastMessage } from "./pendingSends";
 import { currentKey, messageKey, sameReaction } from "./reactions";
 import { countReplies, inChannel } from "./slackSync";
-import { mentionAnchorOf, refreshMentionAnchor, stateOf } from "./triage";
+import { mentionAnchorOf, refreshMentionAnchor, stateOf, writeState } from "./triage";
 
 /**
  * The accounts backfill: stamps every iMessage row from before accounts with the iMessage account and nests
@@ -381,6 +381,58 @@ export const runMentionAnchorsBackfill = internalAction({
       totals.scanned += page.scanned;
       totals.changed += page.changed;
       totals.anchored += page.anchored;
+      if (page.isDone) return totals;
+      cursor = page.cursor;
+    }
+  },
+});
+
+/**
+ * The group-event previews backfill: moves a preview that stands on a group event (a member added or leaving) back to
+ * the newest message the conversation can show, as ingest now does, so a group event no longer owes Milad a reply. A
+ * settle taken on the group event carries onto the new preview. Idempotent and paged. Run the dry run first:
+ *
+ *   bunx convex run comma/migrations:runGroupEventPreviewsBackfill '{"dryRun":true}'
+ *   bunx convex run comma/migrations:runGroupEventPreviewsBackfill '{"dryRun":false}'
+ */
+export const backfillGroupEventPreviewsPage = internalMutation({
+  args: { cursor: v.union(v.string(), v.null()), limit: v.optional(v.number()), dryRun: v.boolean() },
+  returns: pageResult,
+  handler: async (ctx, { cursor, limit, dryRun }) => {
+    const page = await ctx.db.query("comma_conversations").paginate({ cursor, numItems: Math.min(limit ?? 25, 100) });
+    let changed = 0;
+    for (const row of page.page) {
+      const preview = row.lastMessage && await findMessage(ctx, scopeOf(row), row.lastMessage.guid);
+      if (!preview?.isGroupEvent) continue;
+      changed++;
+      if (dryRun) continue;
+      await ctx.db.patch(row._id, { lastMessage: undefined });
+      await refreshLastMessage(ctx, row._id);
+      const state = await stateOf(ctx, row._id);
+      const last = (await ctx.db.get(row._id))?.lastMessage;
+      if (!last || (state?.dismissedUnrespondedGuid !== preview.guid && state?.dismissedWaitingGuid !== preview.guid)) continue;
+      await writeState(ctx, row._id, last.isFromMe ? { dismissedWaitingGuid: last.guid } : { dismissedUnrespondedGuid: last.guid });
+    }
+    return { scanned: page.page.length, changed, cursor: page.continueCursor, isDone: page.isDone };
+  },
+});
+
+const groupEventPreviewsPageRef = makeFunctionReference<"mutation", { cursor: string | null; limit?: number; dryRun: boolean }, {
+  scanned: number; changed: number; cursor: string; isDone: boolean;
+}>("comma/migrations:backfillGroupEventPreviewsPage");
+
+/** Runs every page and reports what changed, or with dryRun what would. */
+export const runGroupEventPreviewsBackfill = internalAction({
+  args: { dryRun: v.boolean(), limit: v.optional(v.number()) },
+  returns: v.object({ scanned: v.number(), changed: v.number() }),
+  handler: async (ctx, { dryRun, limit }) => {
+    const totals = { scanned: 0, changed: 0 };
+    let cursor: string | null = null;
+    for (;;) {
+      const page: { scanned: number; changed: number; cursor: string; isDone: boolean } =
+        await ctx.runMutation(groupEventPreviewsPageRef, { cursor, limit, dryRun });
+      totals.scanned += page.scanned;
+      totals.changed += page.changed;
       if (page.isDone) return totals;
       cursor = page.cursor;
     }
