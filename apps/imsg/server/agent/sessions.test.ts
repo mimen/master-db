@@ -85,7 +85,7 @@ describe("Sessions", () => {
     expect(calls).toEqual([{ route: "agentRecover", body: { now: 1_000_000 } }]);
   });
 
-  test("a new chat reserves a ccs session and starts with the Comma identity, addendum and packet", async () => {
+  test("a new chat reserves a session and starts with the Comma identity, addendum and packet", async () => {
     const { ask, reserved, options, calls, queries } = harness();
     await ask("chat-a", "add them to the guest list");
     expect(reserved).toEqual(["Comma · Jesse Brennan"]);
@@ -300,9 +300,9 @@ describe("Sessions", () => {
 
   test("a chat whose session cannot be reserved ends as failed", async () => {
     const h = harness();
-    h.hooks.reserve = () => { throw new Error("ccs session new failed (1)"); };
+    h.hooks.reserve = () => { throw new Error("session reserve failed"); };
     await h.ask("a", "hello");
-    expect(failures(h, "a")).toEqual({ state: "failed", ends: [{ kind: "turn_end", outcome: "failed", error: "ccs session new failed (1)" }] });
+    expect(failures(h, "a")).toEqual({ state: "failed", ends: [{ kind: "turn_end", outcome: "failed", error: "session reserve failed" }] });
   });
 
   const turnEnds = (h: ReturnType<typeof harness>) => failures(h, "a").ends;

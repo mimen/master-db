@@ -1,14 +1,10 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { agentEnabled, childEnv, loadAgentConfig, queryOptions, reserveSession, type AgentConfig } from "./main";
+import { agentEnabled, childEnv, loadAgentConfig, queryOptions } from "./main";
 import { fakeId } from "./query-fake";
 import { commaServer } from "./tools";
 
 const env = { CONVEX_CLOUD_URL: "https://x.convex.cloud/", CONVEX_SITE_URL: "https://x.convex.site", COMMA_BRIDGE_SECRET: "secret", HOME: "/Users/test" };
-const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("comma agent main", () => {
   test("is enabled only by an explicit COMMA_AGENT_ENABLED", () => {
@@ -42,7 +38,6 @@ describe("comma agent main", () => {
       addendumPath: "/Users/mimen/Documents/milad-vault/ClaudeConfig/references/comma-agent.md",
       scratchRoot: "/Users/test/.local/share/comma-agent",
       gatewayUrl: "http://127.0.0.1:8317",
-      ccsBin: "ccs",
     });
   });
 
@@ -97,19 +92,5 @@ describe("comma agent main", () => {
       ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-6.1-sol", ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-6-luna(low)", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1050000",
       CLAUDE_CODE_ENABLE_TODO_TOOLS: "1", CLAUDE_CODE_ENABLE_TASKS: "0",
     });
-  });
-
-  test("reserves a ccs session as the comma-agent automation and reads the id from the last line", async () => {
-    const root = mkdtempSync(join(tmpdir(), "comma-agent-ccs-"));
-    roots.push(root);
-    const bin = join(root, "ccs");
-    writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > "${root}/args"\necho "$CCS_CREATOR_KIND/$CCS_CREATOR_REF" > "${root}/creator"\necho "reserving"\necho "0f8c1d2e-session"\n`);
-    chmodSync(bin, 0o755);
-    const config = { ...loadAgentConfig(env, "k"), ccsBin: bin } satisfies AgentConfig;
-    expect(await reserveSession(config, "/tmp/chat", "Comma · Jesse Brennan")).toBe("0f8c1d2e-session");
-    expect(await Bun.file(join(root, "args")).text()).toBe(
-      ["session", "new", "--top-level", "--print-id", "--cwd", "/tmp/chat", "--title", "Comma · Jesse Brennan", "--category", "personal-apps", ""].join("\n"),
-    );
-    expect((await Bun.file(join(root, "creator")).text()).trim()).toBe("automation/comma-agent");
   });
 });

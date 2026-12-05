@@ -84,7 +84,6 @@ The server processes read `apps/imsg/.env` (copy `.env.example`). It is gitignor
 | `COMMA_AGENT_ENABLED` | off | `1` starts the agent pane's sessions |
 | `COMMA_AGENT_ADDENDUM` | the vault's `ClaudeConfig/references/comma-agent.md` | instructions added to every agent session |
 | `COMMA_AGENT_SCRATCH` | `~/.local/share/comma-agent` | the agent sessions' working directories |
-| `AI_CCS_BIN` | `ccs` | the session catalogue CLI the agent registers sessions with |
 | `WHISPER_BINARY_PATH` | none | optional local `whisper-cli` binary |
 | `WHISPER_MODEL_PATH` | none | optional local multilingual ggml model |
 | `WHISPER_WORK_DIR` | `.cache/whisper` | ephemeral conversion files |

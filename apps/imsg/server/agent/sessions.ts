@@ -18,7 +18,7 @@ export type SessionsDeps = {
   query: QueryFactory;
   now: () => number;
   timeZone: string;
-  /** Reserves a ccs session for a new chat, in the chat's working directory, and returns its id. */
+  /** Mints the Claude session id a new chat runs under. */
   reserve: (chatId: ChatId, title: string) => Promise<string>;
   readAddendum: () => string | null;
   options: (input: SessionOptionsInput) => Options;
