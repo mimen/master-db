@@ -1,0 +1,110 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+:root{--r:var(--radius,10px)}
+body{margin:0;font-family:var(--font-sans);color:var(--foreground)}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground);margin:22px 0 8px;font-weight:600}
+h2:first-child{margin-top:4px}
+.cap{font-size:13px;color:var(--muted-foreground);margin:0 0 10px;line-height:1.45}
+.win{border:1px solid var(--border);border-radius:var(--r);overflow:hidden;display:flex;background:var(--card)}
+.side{width:190px;border-right:1px solid var(--border);padding:10px 8px;font-size:13px;flex:none}
+.side .v{display:flex;justify-content:space-between;padding:5px 8px;border-radius:6px;color:var(--muted-foreground)}
+.side .v.on{background:var(--accent);color:var(--accent-foreground);font-weight:600}
+.side .n{font-variant-numeric:tabular-nums}
+.side .n.turn{color:var(--primary);font-weight:600}
+.main{flex:1;min-width:0}
+.hdr{padding:10px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+.av{width:30px;height:30px;border-radius:50%;background:var(--chart-2);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:600;flex:none}
+.hdr b{font-size:14px}.hdr span{font-size:12px;color:var(--muted-foreground)}
+.talk{margin:10px 12px;border:1px solid var(--border);border-radius:var(--r);background:var(--secondary)}
+.talk .top{display:flex;align-items:center;gap:8px;padding:9px 12px;font-size:13px;font-weight:600}
+.talk .top .due{margin-left:auto;font-weight:500;color:var(--warning-foreground,var(--warning));font-size:12px}
+.it{padding:9px 12px;border-top:1px solid var(--border);font-size:13px;line-height:1.4}
+.it .why{font-weight:500}
+.it ul{margin:4px 0 4px 18px;padding:0;color:var(--muted-foreground)}
+.it .meta{display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--muted-foreground);margin-top:3px}
+.chip{border:1px solid var(--border);border-radius:99px;padding:1px 7px;font-size:11px;background:var(--card)}
+.chip.d{color:var(--primary);border-color:var(--primary)}
+.btn{margin-left:auto;border:1px solid var(--border);border-radius:6px;padding:2px 9px;font-size:11.5px;background:var(--card);color:var(--foreground)}
+.msgs{padding:4px 14px 10px;font-size:13px}
+.b{max-width:70%;padding:6px 10px;border-radius:14px;margin:5px 0;line-height:1.35}
+.b.in{background:var(--secondary)}.b.out{background:var(--primary);color:var(--primary-foreground);margin-left:auto}
+.comp{border-top:1px solid var(--border);padding:8px 12px;font-size:13px;color:var(--muted-foreground)}
+.row{display:flex;gap:10px;padding:10px 14px;border-bottom:1px solid var(--border);align-items:flex-start}
+.row:last-child{border-bottom:0}
+.row .t{flex:1;min-width:0}
+.row .t b{font-size:13.5px}
+.row .t .s{font-size:12.5px;color:var(--muted-foreground);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .r{text-align:right;font-size:12px;color:var(--muted-foreground);flex:none}
+.row .r .late{color:var(--destructive);font-weight:600}
+.grp{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground);padding:8px 14px 4px;font-weight:600}
+pre{font-family:var(--font-mono);font-size:12px;background:var(--code-background);border-radius:var(--r);padding:12px 14px;overflow:auto;line-height:1.5;margin:0}
+</style></head><body>
+
+<h2>1 · Inside a conversation</h2>
+<p class="cap">A strip under the header in every conversation with the person, on every platform. Collapsed it is one line ("3 open with Wes · due Dec 8"); open it lists each item with its bot, why, talking points and a Done tap. A dot marks the item whose agent draft already sits in the composer.</p>
+<div class="win">
+ <div class="main">
+  <div class="hdr"><div class="av">W</div><div><b>Wes</b><br><span>iMessage · Slack</span></div></div>
+  <div class="talk">
+   <div class="top">▾ 3 open with Wes <span class="due">oldest due Dec 3</span></div>
+   <div class="it"><div class="why">Settle the Freakuency share and his commitments</div>
+    <ul><li>Share drops 10% → 8%</li><li>His unapproved extras: not covered</li><li>Confirm what he owns for the next show</li></ul>
+    <div class="meta"><span class="chip">Meeting follow-through</span><span>dec3-owe-wes</span><span>since Dec 3</span><span class="btn">Done</span></div></div>
+   <div class="it"><div class="why">Decide his 13 Subsessions lines ($3,982.68) after you talk</div>
+    <ul><li>Only Make is a final blocker</li></ul>
+    <div class="meta"><span class="chip">AUF Accountant</span><span>ACC-25</span><span class="btn">Done</span></div></div>
+   <div class="it"><div class="why">Freakuency is today's focus</div>
+    <div class="meta"><span class="chip">Session steward</span><span class="chip d">● draft in composer</span><span>due Dec 8</span><span class="btn">Done</span></div></div>
+  </div>
+  <div class="msgs"><div class="b in">yo you around this week?</div><div class="b out">yeah, call tomorrow?</div></div>
+  <div class="comp">Hey Wes, before Saturday can we lock the split…  <span style="float:right">Agent draft · note</span></div>
+ </div>
+</div>
+
+<h2>2 · The “To talk to” view</h2>
+<p class="cap">A new view in the Messages list, beside Drafts. One row per person, opening their DM (or the group or channel an item names). Overdue first, then by due date, then undated by age. A person with anything due today or overdue also lands in Today.</p>
+<div class="win">
+ <div class="side">
+  <div class="v"><span>Today</span><span class="n turn">9</span></div>
+  <div class="v"><span>To review</span><span class="n turn">14</span></div>
+  <div class="v"><span>Waiting</span><span class="n">22</span></div>
+  <div class="v"><span>Drafts</span><span class="n">4</span></div>
+  <div class="v on"><span>To talk to</span><span class="n">31</span></div>
+  <div class="v"><span>Agents</span><span class="n">2</span></div>
+  <div class="v"><span>All</span><span></span></div>
+ </div>
+ <div class="main">
+  <div class="grp">Overdue</div>
+  <div class="row"><div class="av" style="background:var(--chart-1)">H</div><div class="t"><b>Haustin</b><div class="s">Camatta attendance-based counter, cc Marissa · UW27</div></div><div class="r"><span class="late">Nov 24</span><br>1 item</div></div>
+  <div class="row"><div class="av">W</div><div class="t"><b>Wes</b><div class="s">Freakuency share 10→8% · Subsessions lines · +1 · 3 bots</div></div><div class="r"><span class="late">Dec 3</span><br>3 items</div></div>
+  <div class="row"><div class="av" style="background:var(--chart-3)">J</div><div class="t"><b>Jocelyn</b><div class="s">Ego Trip lands at 21%, $4,458.38, not $5K · 2 bots</div></div><div class="r"><span class="late">Dec 3</span><br>2 items</div></div>
+  <div class="grp">This week</div>
+  <div class="row"><div class="av" style="background:var(--chart-4)">#</div><div class="t"><b>#uw-27-subsessions</b><div class="s">Answer Christian's 10 questions; profit split is yours · UW27</div></div><div class="r">Dec 7<br>1 item</div></div>
+  <div class="row"><div class="av" style="background:var(--chart-5)">P</div><div class="t"><b>Parker Garland</b><div class="s">Paid UW role follow-up and dinner · ● draft · UW27</div></div><div class="r">Dec 8<br>1 item</div></div>
+ </div>
+</div>
+
+<h2>3 · Data shape</h2>
+<pre>comma_talk_items
+  personId        Id&lt;"people"&gt;              // the identity graph Comma already resolves every handle through
+  conversationId? Id&lt;"comma_conversations"&gt; // only when the item belongs to a group, channel or thread
+  bot             string                     // owner, e.g. "uw27"; the only writer of its rows
+  itemId          string                     // the bot's own id, e.g. "UW27-21"
+  why             string
+  points?         string[]
+  due?            string                     // YYYY-MM-DD
+  doneAt?         number
+  doneBy?         "bot" | "milad"
+  updatedAt       number
+  indexes: by_bot_itemId (upsert key), by_personId_doneAt, by_doneAt_due
+
+Draft link: derived, not stored. The panel shows "draft in composer" when the
+conversation holds an agent draft (comma_drafts, one per conversation).</pre>
+
+<h2>4 · The bot side</h2>
+<pre>bun apps/imsg/scripts/talk-item.ts --bot uw27 --id UW27-21 \
+  --to &lt;address|chatGuid|conversationId&gt; --why "Reply on the paid UW role and dinner" \
+  --point "Role: paid, part-time through March" --point "Dinner week of Dec 14" --due 2026-12-08
+bun apps/imsg/scripts/talk-item.ts --bot uw27 --id UW27-21 --done
+bun apps/imsg/scripts/talk-item.ts --bot uw27 --list     # open and recently done, incl. ones Milad tapped Done</pre>
+</body></html>
