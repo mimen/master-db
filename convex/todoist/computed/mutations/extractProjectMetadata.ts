@@ -11,13 +11,11 @@ export const extractProjectMetadata = internalMutation({
     projectId: v.optional(v.string()), // If provided, only extract for this project
   },
   handler: async (ctx, args) => {
-    // Build query for metadata tasks
-    let itemsQuery = ctx.db
-      .query("todoist_items")
-      .filter(q => q.eq(q.field("is_deleted"), false));
-
     // Collect all items first (we'll filter in memory for complex conditions)
-    const allItems = await itemsQuery.collect();
+    const allItems = await ctx.db
+      .query("todoist_items")
+      .withIndex("active_items", q => q.eq("is_deleted", false))
+      .collect();
 
     // Filter for metadata tasks
     const metadataTasks = allItems.filter(item => {
@@ -32,6 +30,9 @@ export const extractProjectMetadata = internalMutation({
 
       return hasMetadataLabel || startsWithAsterisk;
     });
+
+    // The index returns unchecked before checked; creation order keeps the earliest task on a sync_version tie.
+    metadataTasks.sort((a, b) => a._creationTime - b._creationTime);
 
     // Group by project
     const tasksByProject = new Map<string, typeof metadataTasks[0]>();
