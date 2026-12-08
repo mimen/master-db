@@ -280,13 +280,17 @@ export async function recomputePersonAggregates(
   personId: Id<"people">,
 ): Promise<void> {
   const person = await ctx.db.get(personId);
-  if (!person) return;
+  if (person) await recomputeAggregatesOf(ctx, person);
+}
+
+/** recomputePersonAggregates for a caller that already holds the person doc. */
+export async function recomputeAggregatesOf(ctx: MutationCtx, person: Doc<"people">): Promise<void> {
   const all = await ctx.db
     .query("identities")
-    .withIndex("by_person", (q) => q.eq("person_id", personId))
+    .withIndex("by_person", (q) => q.eq("person_id", person._id))
     .collect();
   const patch = personAggregatePatch(person, all);
-  if (patch) await ctx.db.patch(personId, patch);
+  if (patch) await ctx.db.patch(person._id, patch);
 }
 
 /** Shared pure aggregation for ordinary updates and exact snapshot cleanup. */
@@ -373,19 +377,20 @@ export const assignCluster = internalMutation({
     if (ids.length === 0) return null;
 
     // Reuse an existing (non-merged) person if any identity already points at one.
-    let personId = null as null | (typeof ids)[number]["person_id"];
+    let person: Doc<"people"> | null = null;
     for (const i of ids) {
       if (i.person_id) {
         const p = await ctx.db.get(i.person_id);
         if (p && !p.merged_into) {
-          personId = i.person_id;
+          person = p;
           break;
         }
       }
     }
 
-    if (!personId) {
-      personId = await ctx.db.insert("people", {
+    const personId =
+      person?._id ??
+      (await ctx.db.insert("people", {
         display_name: undefined,
         normalized_phones: [],
         normalized_emails: [],
@@ -395,8 +400,7 @@ export const assignCluster = internalMutation({
         auto_clustered: true,
         created_at: now,
         updated_at: now,
-      });
-    }
+      }));
 
     for (const i of ids) {
       if (i.person_id !== personId) {
@@ -404,7 +408,9 @@ export const assignCluster = internalMutation({
       }
     }
 
-    await recomputePersonAggregates(ctx, personId);
+    // Patching identities leaves the person doc as read, so only a new person needs the get.
+    if (person) await recomputeAggregatesOf(ctx, person);
+    else await recomputePersonAggregates(ctx, personId);
     return personId;
   },
 });
