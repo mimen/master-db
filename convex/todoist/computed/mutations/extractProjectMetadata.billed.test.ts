@@ -7,7 +7,7 @@ import { readTest, seedTodoist, TODOIST } from "../../../readFixture.vitest";
 // Production: 42 calls/day, 116.6 MB/day, so about 2.78 MB per call (usage API 2026-12-01..07; no log sample, no
 // row count). triggerMetadataExtraction schedules it with no projectId after each sync; on an unchanged account every
 // metadata row is already current, so the call reads and writes nothing else.
-const CEILING = 4_750;
+const CEILING = 4_533;
 
 // convex-test stamps _creationTime from Date.now(), so a frozen clock keeps the byte counts identical across runs.
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 7, 12) }));
