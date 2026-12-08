@@ -133,13 +133,20 @@ export async function personConversations(ctx: QueryCtx, person: Doc<"people"> |
     }
     return { handle, ids: found.filter((id) => id !== exclude) };
   };
+  const [sentIn, dms] = await Promise.all([Promise.all(senders.map(conversationsOf)), dmsOf(ctx, dmKeys)]);
+  return { sentIn, dms: dms.filter((dm) => dm._id !== exclude) };
+}
+
+async function dmsOf(ctx: QueryCtx, dmKeys: string[]) {
   // ponytail: one-to-one keys are looked up on iMessage's account, the only one; loop the accounts when another lands.
   const scope = await soleAccountScope(ctx, "imessage");
-  const [sentIn, dms] = await Promise.all([
-    Promise.all(senders.map(conversationsOf)),
-    Promise.all(dmKeys.map((key) => findByKey(ctx, scope, key))),
-  ]);
-  return { sentIn, dms: dms.filter((dm): dm is Doc<"comma_conversations"> => dm !== null && dm._id !== exclude) };
+  const dms = await Promise.all(dmKeys.map((key) => findByKey(ctx, scope, key)));
+  return dms.filter((dm): dm is Doc<"comma_conversations"> => dm !== null);
+}
+
+/** A person's one-to-one conversations with Milad, without personConversations' per-handle sender seeks. */
+export async function personDms(ctx: QueryCtx, person: Doc<"people">) {
+  return await dmsOf(ctx, (await handlesOf(ctx, person)).dmKeys);
 }
 
 export async function personContext(ctx: QueryCtx, input: PersonContextInput) {

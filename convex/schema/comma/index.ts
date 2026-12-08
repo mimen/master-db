@@ -16,6 +16,7 @@ import {
   conversationFields,
   conversationStateFields,
   draftFields,
+  talkItemFields,
   messageRowFields,
   oauthStateFields,
   slackEventFields,
@@ -93,6 +94,12 @@ export const comma_outbox = defineTable(outboxFields)
   .index("by_resultGuid", ["resultGuid"]);
 
 export const comma_drafts = defineTable(draftFields).index("by_conversationId", ["conversationId"]).index("by_updatedAt", ["updatedAt"]);
+
+export const comma_talk_items = defineTable(talkItemFields)
+  .index("by_bot_itemId", ["bot", "itemId"])
+  .index("by_personId", ["personId"])
+  .index("by_conversationId", ["conversationId"])
+  .index("by_doneAt", ["doneAt"]);
 
 export const comma_scheduled = defineTable(scheduledFields)
   .index("by_bbId", ["bbId"])

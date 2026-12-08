@@ -3144,6 +3144,42 @@ export declare const api: {
         } | null
       >;
     };
+    talkItems: {
+      forConversation: FunctionReference<
+        "query",
+        "public",
+        { conversationId: Id<"comma_conversations"> },
+        {
+          hasAgentDraft: boolean;
+          items: Array<{
+            _id: Id<"comma_talk_items">;
+            bot: string;
+            due?: string;
+            itemId: string;
+            points?: Array<string>;
+            why: string;
+          }>;
+        }
+      >;
+      listOpen: FunctionReference<
+        "query",
+        "public",
+        {},
+        Array<{
+          bots: Array<string>;
+          conversationId: Id<"comma_conversations">;
+          count: number;
+          due?: string;
+          why: string;
+        }>
+      >;
+      markDone: FunctionReference<
+        "mutation",
+        "public",
+        { ids: Array<Id<"comma_talk_items">> },
+        null
+      >;
+    };
     today: {
       get: FunctionReference<
         "query",
@@ -8539,6 +8575,52 @@ export declare const internal: {
             | { clearedAt: number; clientKey: string; kind: "clear" };
         },
         boolean
+      >;
+    };
+    talkItems: {
+      close: FunctionReference<
+        "mutation",
+        "internal",
+        { bot: string; itemId: string },
+        null
+      >;
+      listForBot: FunctionReference<
+        "query",
+        "internal",
+        { bot: string },
+        Array<{
+          conversationId?: Id<"comma_conversations">;
+          doneAt?: number;
+          doneBy?: "bot" | "milad";
+          due?: string;
+          itemId: string;
+          personId?: Id<"people">;
+          points?: Array<string>;
+          updatedAt: number;
+          why: string;
+        }>
+      >;
+      upsert: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          bot: string;
+          due?: string;
+          itemId: string;
+          points?: Array<string>;
+          to: {
+            address?: string;
+            chatGuid?: string;
+            conversationId?: Id<"comma_conversations">;
+          };
+          why: string;
+        },
+        {
+          conversationId?: Id<"comma_conversations">;
+          created: boolean;
+          id: Id<"comma_talk_items">;
+          personId?: Id<"people">;
+        }
       >;
     };
     today: {

@@ -751,6 +751,24 @@ export const draftFields = {
 };
 
 /**
+ * Something Milad owes a conversation with a person, tracked by a bot. Exactly one of personId (a person, shown on
+ * their newest one-to-one) and conversationId (a group, channel or thread) is set.
+ */
+export const talkItemFields = {
+  bot: v.string(),
+  itemId: v.string(),
+  personId: v.optional(v.id("people")),
+  conversationId: v.optional(v.id("comma_conversations")),
+  why: v.string(),
+  points: v.optional(v.array(v.string())),
+  /** YYYY-MM-DD. */
+  due: v.optional(v.string()),
+  doneAt: v.optional(v.number()),
+  doneBy: v.optional(v.union(v.literal("bot"), v.literal("milad"))),
+  updatedAt: v.number(),
+};
+
+/**
  * A scheduled message: BlueBubbles' own for iMessage (`bbId`, mirrored by replaceScheduled), or one Comma schedules
  * for Slack and Gmail (`payload`, sent by comma/scheduledSends at `sendAt`).
  */
