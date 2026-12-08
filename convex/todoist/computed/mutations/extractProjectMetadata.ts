@@ -49,6 +49,12 @@ export const extractProjectMetadata = internalMutation({
 
     // Update or create metadata for each project
     for (const [projectId, task] of tasksByProject) {
+      const existingMetadata = await ctx.db
+        .query("todoist_project_metadata")
+        .withIndex("by_project", q => q.eq("project_id", projectId))
+        .first();
+      if (existingMetadata && !(task.sync_version > existingMetadata.sync_version)) continue;
+
       // Check if project exists
       const project = await ctx.db
         .query("todoist_projects")
@@ -56,12 +62,6 @@ export const extractProjectMetadata = internalMutation({
         .first();
 
       if (!project) continue;
-
-      // Check for existing metadata
-      const existingMetadata = await ctx.db
-        .query("todoist_project_metadata")
-        .withIndex("by_project", q => q.eq("project_id", projectId))
-        .first();
 
       // Determine project type from labels
       let projectType: "area-of-responsibility" | "project-type" | undefined;
@@ -83,10 +83,7 @@ export const extractProjectMetadata = internalMutation({
       };
 
       if (existingMetadata) {
-        // Update if newer
-        if (task.sync_version > existingMetadata.sync_version) {
-          await ctx.db.patch(existingMetadata._id, metadataData);
-        }
+        await ctx.db.patch(existingMetadata._id, metadataData);
       } else {
         // Create new
         await ctx.db.insert("todoist_project_metadata", metadataData);
