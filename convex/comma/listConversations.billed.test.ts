@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { expect, test } from "vitest";
 
 import { api } from "../_generated/api";
@@ -7,7 +9,9 @@ import { readTest, SCALE, seedIdentityGraph, seedInbox } from "../readFixture.vi
 
 // Production: 152 to 661 documents per call, median 172 (convex logs, 2026-12-08, 50 calls). The client subscribes
 // to the newest 25 rows, then 100 at a time; the metric is the first page plus the next one.
-const CEILING = 995;
+const CEILING = 639;
+// Both pages as the client sees them, ids and creation times aside, on the baseline build (harness v1, df15f7ea).
+const RESULT_SHA256 = "ffea0cebae56c427febfb59a725a21953ca26d0b6fe8be06b96e6ea5adc398f7";
 
 test("listConversations billed reads for the first two pages of a production-size inbox", async () => {
   const t = readTest().withIdentity({ email: ALLOWED_EMAIL });
@@ -25,5 +29,7 @@ test("listConversations billed reads for the first two pages of a production-siz
   expect(first.result.page).toHaveLength(25);
   expect(second.result.page).toHaveLength(100);
   expect(first.errors + second.errors).toBe(0);
+  const rows = [...first.result.page, ...second.result.page].map(({ _id, _creationTime, accountId: _accountId, ...row }) => row);
+  expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe(RESULT_SHA256);
   expect(docs).toBeLessThanOrEqual(CEILING);
 }, 120_000);
