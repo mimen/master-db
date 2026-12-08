@@ -20,7 +20,12 @@ const DAY_MS = 24 * 60 * 60_000;
 const RECENTLY_DONE_MS = 14 * DAY_MS;
 const MERGE_HOPS = 5;
 
-const isDay = (due: string) => /^\d{4}-\d{2}-\d{2}$/.test(due) && !Number.isNaN(Date.parse(`${due}T00:00:00Z`));
+const isDay = (due: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) return false;
+  const [y, m, d] = due.split("-").map(Number) as [number, number, number];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+};
 
 /** Earliest due first, undated after, oldest first. */
 const byDue = (a: Item, b: Item) =>

@@ -64,6 +64,10 @@ test("upsert is keyed by bot and item id, and upserting a closed item reopens it
 test("upsert rejects a bad due, an empty why or id, an unknown target, and close an unknown item", async () => {
   const w = await world();
   await expect(w.upsert("A-1", { address: ALEX }, { due: "12/08/2026" })).rejects.toThrow("YYYY-MM-DD");
+  await expect(w.upsert("A-1", { address: ALEX }, { due: "2026-02-31" })).rejects.toThrow("YYYY-MM-DD");
+  await expect(w.upsert("A-1", { address: ALEX }, { due: "2026-02-29" })).rejects.toThrow("YYYY-MM-DD");
+  await expect(w.upsert("A-1", { address: ALEX }, { due: "2026-04-31" })).rejects.toThrow("YYYY-MM-DD");
+  expect(await w.upsert("leap", { address: ALEX }, { due: "2024-02-29" })).toMatchObject({ created: true });
   await expect(w.upsert(" ", { address: ALEX })).rejects.toThrow("required");
   await expect(w.t.mutation(internal.comma.talkItems.upsert, { bot: "uw27", itemId: "A-1", to: { address: ALEX }, why: " " })).rejects.toThrow("why");
   await expect(w.upsert("A-1", { address: "+15550004444" })).rejects.toThrow("No conversation");
