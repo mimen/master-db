@@ -4,7 +4,7 @@ import { isPendingGuid } from "@shared/pending-send";
 import type { AttachmentSummary, ChatSummary, Message } from "@shared/types";
 import { recipientName, type ScheduledItem } from "./scheduled";
 import type { AgentChatSummary } from "./agent-api";
-import type { commaApi } from "./convex-api";
+import type { commaApi, talkItemsApi } from "./convex-api";
 import { sortThread } from "./message-window";
 
 export type ConvexConversation = FunctionReturnType<typeof commaApi.listConversations>["page"][number];
@@ -54,6 +54,18 @@ export function withDrafts(chats: ChatSummary[], drafts: readonly ConvexDraftLis
   return chats.map((chat) => {
     const draft = byConversation.get(chat.conversationId);
     return draft ? { ...chat, draft } : chat;
+  });
+}
+
+type ConvexTalkEntry = FunctionReturnType<typeof talkItemsApi.listOpen>[number];
+
+/** Marks each conversation with open talk items, for the To talk to lens and Today. */
+export function withTalk(chats: ChatSummary[], entries: readonly ConvexTalkEntry[]): ChatSummary[] {
+  if (entries.length === 0) return chats;
+  const byConversation = new Map(entries.map(({ conversationId, ...talk }) => [conversationId, talk]));
+  return chats.map((chat) => {
+    const talk = byConversation.get(chat.conversationId);
+    return talk ? { ...chat, talk } : chat;
   });
 }
 

@@ -158,6 +158,8 @@ export function matchesFilters(chat: ChatSummary, state: StateFilter, type: Type
       return chat.flags.waiting;
     case "drafts":
       return chat.draft !== undefined;
+    case "talk":
+      return chat.talk !== undefined;
     case "agents":
       return chat.agent !== undefined;
     case "snoozed":
@@ -211,6 +213,7 @@ export function settleLeavesLens(action: SettleAction, state: StateFilter): bool
     case "all":
     case "unread":
     case "drafts":
+    case "talk":
       return false;
     case "today":
     case "unresponded":
@@ -223,7 +226,7 @@ export function settleLeavesLens(action: SettleAction, state: StateFilter): bool
   }
 }
 
-const STATES: StateFilter[] = ["today", "all", "unread", "unresponded", "waiting", "drafts", "agents", "snoozed", "settled"];
+const STATES: StateFilter[] = ["today", "all", "unread", "unresponded", "waiting", "drafts", "talk", "agents", "snoozed", "settled"];
 
 /** The Agents count is only the chats that want the user; a working or open one shows in the lens without counting. */
 function counts(chat: ChatSummary, state: StateFilter, type: TypeFilter): boolean {

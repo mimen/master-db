@@ -27,7 +27,7 @@ import { TriageGeometry } from "@/constants/triage-theme";
 import { markChatRead, markChatUnread } from "@/lib/chat-actions";
 import { pressAnchor } from "@/lib/action-sheet";
 import { formatListTimestamp } from "@/lib/format";
-import { AGENT_ATTENTION, agentStatusLine, draftPreview } from "@/lib/inbox-model";
+import { AGENT_ATTENTION, agentStatusLine, draftPreview, talkDue, talkLine, talkWhen } from "@/lib/inbox-model";
 import { compactAge } from "@/lib/turn-age";
 import { rowChip, type RowChip } from "@/lib/row-chip";
 import { RowAge } from "./conversations/row-age";
@@ -129,6 +129,7 @@ function ChatRowInner({
   keyboardFocused = false,
   onOpen,
   agentLens = false,
+  talkLens = false,
   today,
   leaving = false,
   testID = "conversation-row",
@@ -146,6 +147,8 @@ function ChatRowInner({
   onOpen: (chat: ChatSummary) => void;
   /** The Agents lens: the row also shows the agent chat's title and status, and its time is the agent's. */
   agentLens?: boolean;
+  /** The To talk to lens: the row shows the first talk item's why and the earliest due date. */
+  talkLens?: boolean;
   /** The Today lens: a rank column (empty for New since) and the build's one-line reason. */
   today?: { rank: number | null; reason: string | null };
   /** Folding out of the list. */
@@ -179,10 +182,13 @@ function ChatRowInner({
       }`
     : "";
 
+  const talk = talkLens ? chat.talk : undefined;
+  const talkLate = talk?.due !== undefined && talkWhen(talk.due, Date.now()) === "Overdue";
   const agent = agentLens ? chat.agent : undefined;
   const status = agent ? agentStatusLine(agent) : null;
   const chats = agent && agent.openCount > 1 ? ` · ${agent.openCount} chats` : "";
   const spoken = agent && status ? [`${agent.title}${chats}`, status.word ? `${status.word}, ${status.text}` : status.text]
+    : talk ? [talkLine(talk), talk.due ? `${talkLate ? "overdue since" : "due"} ${talkDue(talk.due)}` : null]
     : [snippet, last ? formatListTimestamp(last.dateCreated) : null];
   if (today?.rank != null) spoken.unshift(`number ${today.rank} today`);
   if (today?.reason) spoken.push(today.reason);
@@ -311,6 +317,8 @@ function ChatRowInner({
                 <Ionicons name={settleAction === "unsettle" ? "arrow-undo-outline" : "checkmark"} size={13} color={settleHovered ? theme.text : theme.textSecondary} />
                 <Text numberOfLines={1} style={[styles.inlineSettleText, { color: settleHovered ? theme.text : theme.textSecondary }]}>{settleLabel}</Text>
               </Pressable>
+            ) : talk?.due ? (
+              <Text style={[styles.time, { color: talkLate ? theme.destructive : theme.textTertiary, fontSize: compact ? 12 : 15 }, talkLate && styles.late]}>{talkDue(talk.due)}</Text>
             ) : agent ? (
               <Text style={[styles.time, { color: theme.textTertiary, fontSize: compact ? 12 : 15 }]}>{compactAge(Date.now() - agent.activityAt)}</Text>
             ) : last ? (
@@ -346,7 +354,7 @@ function ChatRowInner({
                 {status.word ? <Text style={[styles.statusWord, { color: theme[STATUS_COLOR[agent.attention]] }]}>{status.word}</Text> : null}
                 {status.word && status.text ? ` · ${status.text}` : status.text}
               </>
-            ) : draft ? (
+            ) : talk ? talkLine(talk) : draft ? (
               <>
                 <Text style={{ color: theme.turn, fontWeight: "600" }}>
                   {chat.draft?.source === "agent" ? <Ionicons name="sparkles" size={compact ? 11 : 13} color={theme.turn} /> : null}
@@ -443,6 +451,7 @@ const styles = StyleSheet.create({
   },
   // The rank column takes the left padding, as in the Today mock.
   rowToday: { gap: 8, paddingLeft: 4 },
+  late: { fontWeight: "600" },
   todayAvatar: { marginRight: 4 },
   rowPhone: {
     alignItems: "center",

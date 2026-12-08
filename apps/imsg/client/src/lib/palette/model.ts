@@ -56,6 +56,7 @@ const STATE_COMMANDS: Record<StateFilter, LensCommand> = {
   unresponded: view("unresponded", ["view", "filter", "your turn", "needs you", "unresponded"]),
   waiting: view("waiting", ["view", "filter", "awaiting reply"]),
   drafts: view("drafts", ["view", "filter", "unsent", "prepared", "agent"]),
+  talk: view("talk", ["view", "filter", "to talk to", "owe", "talk items", "people"]),
   agents: view("agents", ["view", "filter", "agent chats", "assistant"]),
   snoozed: view("snoozed", ["view", "later", "snooze", "deferred"]),
   settled: view("settled", ["view", "filter", "done", "handled", "archive"]),

@@ -206,6 +206,29 @@ describe("planToday", () => {
   });
 });
 
+describe("To talk to in Today", () => {
+  const NOW = Date.parse("2026-10-27T19:00:00Z");
+  const talk = (due: string): Partial<ChatSummary> => ({ talk: { count: 1, due, why: "why", bots: ["uw27"] } });
+
+  test("conversations due by Pacific today follow the ranked groups, skip rows shown elsewhere, and count toward toGo", () => {
+    const chats = [
+      chat("a", needsYou, talk("2026-10-01")),
+      chat("t2", {}, talk("2026-10-27")),
+      chat("t1", {}, talk("2026-10-20")),
+      chat("future", {}, talk("2026-10-28")),
+      chat("low", needsYou),
+    ];
+    const plan = planToday(view([{ id: "a", group: "friday" }], ["a", "low"]), chats, { held: null, now: NOW });
+    expect(plan.sections.map((s) => [s.key, s.rows.map((r) => r.chat.conversationId as string)])).toEqual([
+      ["group:friday", ["a"]], ["talk", ["t1", "t2"]], ["below", ["low"]],
+    ]);
+    expect(plan.toGo).toBe(3);
+    const fallback = planToday(null, chats, { held: null, now: NOW });
+    expect(fallback.sections.map((s) => s.key)).toEqual(["fallback", "talk"]);
+    expect(fallback.toGo).toBe(4);
+  });
+});
+
 describe("todayHeader", () => {
   const plan = (v: TodayView | null) => planToday(v, [chat("a", needsYou)], { held: null });
 

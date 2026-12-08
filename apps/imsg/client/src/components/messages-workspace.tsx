@@ -294,8 +294,8 @@ export function MessagesWorkspace({
           showToast("Select a conversation first");
           return;
         }
-        // A snooze takes the row out of every lens but All and Drafts.
-        const leaves = kind !== "followUp" && stateRef.current !== "all" && stateRef.current !== "drafts";
+        // A snooze takes the row out of every lens but All, Drafts and To talk to.
+        const leaves = kind !== "followUp" && stateRef.current !== "all" && stateRef.current !== "drafts" && stateRef.current !== "talk";
         const onPicked = leaves ? () => getListAdapter()?.selectNeighborOf(sel.conversationId) : undefined;
         if (kind === "tomorrow") {
           skipToday(sel);

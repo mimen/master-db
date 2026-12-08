@@ -168,6 +168,10 @@ export async function fixtureMessageWindow(bb: FixtureBlueBubbles, names: Fixtur
 
 export function registerConvexFixture(app: Hono, controls: FixtureRouteControls & { ai?: AiServiceLike }, bb: FixtureBlueBubbles, db: OverlayDb, names: FixtureIdentity, additionalHandlers: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {}) {
   const drafts = new Map<string, Infer<typeof draftView>>();
+  /** Talk items keyed by bot and item id, each on one chat guid; production keys a person's on their newest one-to-one. */
+  const talkItems = new Map<string, { _id: string; chatGuid: string; bot: string; itemId: string; why: string; points?: string[]; due?: string; updatedAt: number; done: boolean }>();
+  const openTalk = (chatGuid?: string) => [...talkItems.values()].filter((item) => !item.done && (chatGuid === undefined || item.chatGuid === chatGuid))
+    .sort((a, b) => a.due && b.due ? a.due.localeCompare(b.due) : a.due ? -1 : b.due ? 1 : a.updatedAt - b.updatedAt);
   const receipts = new Map<string, { id: string; status: "pending" | "sent" | "failed" | "unknown"; clientKey: string; updatedAt: number; error?: string; result?: CommandResult; resultGuid?: string }>();
   const slackWorld = createSlackFixture(receipts);
   const mailWorld = createMailFixture(receipts);
@@ -796,6 +800,37 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
       });
       return null;
     },
+    // Production's bot path is the internal comma/talkItems:upsert by address; the fixture takes a chat guid.
+    "comma/talkItems:upsert": async (args) => {
+      const key = `${String(args.bot)}/${String(args.itemId)}`;
+      talkItems.set(key, {
+        _id: talkItems.get(key)?._id ?? `talk-${talkItems.size + 1}`, chatGuid: String(args.chatGuid), bot: String(args.bot), itemId: String(args.itemId),
+        why: String(args.why), updatedAt: Date.now(), done: false,
+        ...(Array.isArray(args.points) ? { points: args.points.map(String) } : {}), ...(typeof args.due === "string" ? { due: args.due } : {}),
+      });
+      return null;
+    },
+    "comma/talkItems:listOpen": async () => {
+      const entries = new Map<string, { conversationId: string; count: number; due?: string; why: string; bots: string[] }>();
+      for (const item of openTalk()) {
+        const entry = entries.get(item.chatGuid);
+        if (!entry) entries.set(item.chatGuid, { conversationId: item.chatGuid, count: 1, ...(item.due ? { due: item.due } : {}), why: item.why, bots: [item.bot] });
+        else {
+          entry.count++;
+          if (!entry.bots.includes(item.bot)) entry.bots.push(item.bot);
+        }
+      }
+      return [...entries.values()];
+    },
+    "comma/talkItems:forConversation": async (args) => {
+      const items = openTalk(String(args.conversationId)).map(({ _id, bot, itemId, why, points, due }) => ({ _id, bot, itemId, why, ...(points ? { points } : {}), ...(due ? { due } : {}) }));
+      return { hasAgentDraft: items.length > 0 && drafts.get(String(args.conversationId))?.source === "agent", items };
+    },
+    "comma/talkItems:markDone": async (args) => {
+      const ids = new Set((args.ids as string[]).map(String));
+      for (const item of talkItems.values()) if (ids.has(item._id)) item.done = true;
+      return null;
+    },
     "comma/drafts:clearDraft": async (args) => {
       drafts.delete(String(args.conversationId));
       return null;
@@ -988,6 +1023,6 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
     mailWorld.reset();
     commaScheduled.clear();
     mini.held.clear(); mini.online = true; mini.heartbeat = true; mini.beatAt = new Date().getTime(); mini.notSentAfterMs = NOT_SENT_AFTER_MS; sendPayloads.clear();
-    turns.clear(); names.reset(); agent.reset(); today.reset(); triage.reset(); latency.clear(); drafts.clear(); receipts.clear(); inFlight.clear(); temps.clear(); shelves.clear(); peerTyping.clear(); deletedChats.clear(); uploads.clear(); transcripts.clear();
+    turns.clear(); names.reset(); agent.reset(); today.reset(); triage.reset(); latency.clear(); drafts.clear(); talkItems.clear(); receipts.clear(); inFlight.clear(); temps.clear(); shelves.clear(); peerTyping.clear(); deletedChats.clear(); uploads.clear(); transcripts.clear();
     for (const timer of typingTimers.values()) clearTimeout(timer); typingTimers.clear(); };
 }

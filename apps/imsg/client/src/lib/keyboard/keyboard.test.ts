@@ -178,7 +178,7 @@ describe("registry", () => {
 
   test("help lists each view's chord in the views' order", () => {
     const chords = helpEntries().filter((e) => e.title.startsWith("Go to ")).map((e) => `${e.title.slice(6)} ${e.keys[0]}`);
-    expect(chords).toEqual(["Today ⌘1", "To review ⌘2", "Waiting ⌘3", "Unread ⌘4", "Snoozed ⌘5", "Drafts ⌘6", "Agents ⌘7", "All ⌘8", "Settled ⌘9"]);
+    expect(chords).toEqual(["Today ⌘1", "To review ⌘2", "Waiting ⌘3", "Unread ⌘4", "Snoozed ⌘5", "Drafts ⌘6", "To talk to ⌘7", "Agents ⌘8", "All ⌘9"]);
   });
 
   test("help lists Enter once and names Esc for where it goes", () => {

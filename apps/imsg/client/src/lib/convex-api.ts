@@ -10,6 +10,7 @@ export const pendingSendsApi = anyApi.comma.pendingSends as unknown as typeof ap
 export const triageApi = anyApi.comma.triage as unknown as typeof api.comma.triage;
 export const laterApi = anyApi.comma.later as unknown as typeof api.comma.later;
 export const accountsApi = anyApi.comma.accounts as unknown as typeof api.comma.accounts;
+export const talkItemsApi = anyApi.comma.talkItems as unknown as typeof api.comma.talkItems;
 export const scheduledSendsApi = anyApi.comma.scheduledSends as unknown as typeof api.comma.scheduledSends;
 
 /** Include public foundation functions whose module differs from comma/queries. */

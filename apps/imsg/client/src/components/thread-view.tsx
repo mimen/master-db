@@ -59,6 +59,7 @@ import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
 import SidebarRightIcon from "@hugeicons/core-free-icons/SidebarRightIcon";
 import { HugeiconsIcon } from "@hugeicons/react-native";
 import { TriageGeometry } from "@/constants/triage-theme";
+import { TalkStrip } from "@/components/conversations/talk-strip";
 import { toolbarTitle } from "@/lib/header-font";
 import { TypingIndicator } from "./typing-indicator";
 import { useRouteSupport } from "@/hooks/use-route-support";
@@ -731,6 +732,7 @@ export function ThreadView({
         </View>
       )}
 
+      {besideThread ? null : <TalkStrip key={conversationId} conversationId={conversationId} name={conversation?.displayName} />}
       {loading && messages.length === 0 ? (
         <ThreadSkeleton />
       ) : failed && messages.length === 0 ? (

@@ -112,7 +112,7 @@ export function settleAllTargets(view: TodayView | null | undefined, chats: read
   });
 }
 
-export type TodaySectionKey = "new" | `group:${string}` | "below" | "settled" | "fallback";
+export type TodaySectionKey = "new" | `group:${string}` | "talk" | "below" | "settled" | "fallback";
 
 export interface TodayRowEntry {
   chat: ChatSummary;
@@ -153,6 +153,7 @@ export function todayDate(at: number): string {
 
 const NEW_DETAIL = "Arrived after the queue was built. Newest first, not ranked. Update ranks them in.";
 const BELOW_DETAIL = "To review threads left out today: closed loops, low stakes.";
+const TALK_DETAIL = "Talk items due today or overdue.";
 
 const entry = (chat: ChatSummary): TodayRowEntry => ({ chat, rank: null, reason: null });
 const newestFirst = (a: ChatSummary, b: ChatSummary) => (b.lastMessage?.dateCreated ?? 0) - (a.lastMessage?.dateCreated ?? 0);
@@ -180,23 +181,34 @@ export function chunkToday(sections: readonly TodaySection[]): TodaySection[] {
   ];
 }
 
+/** Conversations with a talk item due by today that no other section shows, earliest due first. */
+function talkSection(chats: readonly ChatSummary[], elsewhere: readonly ChatSummary[], now: number): TodaySection[] {
+  const today = todayWindow(now).day;
+  const shown = new Set(elsewhere.map((chat) => chat.conversationId));
+  const rows = chats.filter((chat) => chat.talk?.due !== undefined && chat.talk.due <= today && !shown.has(chat.conversationId))
+    .sort((a, b) => a.talk!.due!.localeCompare(b.talk!.due!));
+  return rows.length ? [{ key: "talk", label: "To talk to", detail: TALK_DETAIL, tone: null, foldable: false, rows: rows.map(entry) }] : [];
+}
+
 /**
  * Buckets classifyToday over the directory. A held conversation that was handled keeps its slot (the desktop hold):
  * a ranked one stays at its rank, and one held from New since or Below the line stays in `heldSection`. A held row
- * that is no longer open never counts toward toGo.
+ * that is no longer open never counts toward toGo. Talk items due by today follow the ranked groups and count toward it.
  */
 export function planToday(
   view: TodayView | null | undefined,
   chats: readonly ChatSummary[],
-  opts: { held: ConversationId | null; heldSection?: TodaySectionKey },
+  opts: { held: ConversationId | null; heldSection?: TodaySectionKey; now?: number },
 ): TodayPlan {
+  const now = opts.now ?? Date.now();
   const settled = view ? chats.filter((chat) => chat.conversationId !== undefined && view.cleared.has(chat.conversationId) && matchesFilters(chat, "all", "known")).length : 0;
   const queue = view?.queue;
   if (!queue) {
     const open = new Set(chats.filter((chat) => matchesFilters(chat, "unresponded", "known")));
     const rows = queueOrder(chats.filter((chat) => chat.conversationId === opts.held || open.has(chat))).map(entry);
     const sections: TodaySection[] = rows.length ? [{ key: "fallback", label: "To review", detail: null, tone: null, foldable: false, rows }] : [];
-    return { mode: "fallback", sections, toGo: open.size, newSince: 0, settled };
+    const talk = talkSection(chats, rows.map((row) => row.chat), now);
+    return { mode: "fallback", sections: [...sections, ...talk], toGo: open.size + (talk[0]?.rows.length ?? 0), newSince: 0, settled };
   }
 
   const ranked = new Map<string, TodayRowEntry[]>();
@@ -253,11 +265,13 @@ export function planToday(
     // The settle group leads the list, so its ranks (the queue's last) would read out of order: it shows none.
     sections.push({ key, label: group.title, detail: group.context || null, tone: null, foldable: false, rows: key === SETTLE_KEY ? rows.map((row) => ({ ...row, rank: null })) : rows });
   }
+  const talk = talkSection(chats, [...sections.flatMap((section) => section.rows.map((row) => row.chat)), ...below, ...done.map(({ chat }) => chat)], now);
+  sections.push(...talk);
   if (below.length) sections.push({ key: "below", label: "Below the line", detail: BELOW_DETAIL, tone: null, foldable: true, rows: queueOrder(below).map(entry) });
   if (done.length) {
     sections.push({ key: "settled", label: "Settled today", detail: null, tone: null, foldable: true, rows: done.sort((a, b) => b.clearedAt - a.clearedAt).map(({ chat }) => entry(chat)) });
   }
-  return { mode: "queue", sections: chunkToday(sections), toGo: rankedCount + fresh.length - heldFresh, newSince: fresh.length - heldFresh, settled };
+  return { mode: "queue", sections: chunkToday(sections), toGo: rankedCount + fresh.length - heldFresh + (talk[0]?.rows.length ?? 0), newSince: fresh.length - heldFresh, settled };
 }
 
 /**

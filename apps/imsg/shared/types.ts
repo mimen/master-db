@@ -3,7 +3,7 @@ import type { AgentAttention } from "./agent-attention";
 import type { MentionAnnotation } from "./mentions";
 import type { PendingSendState } from "./pending-send";
 
-export type StateFilter = "today" | "all" | "unread" | "unresponded" | "waiting" | "drafts" | "agents" | "snoozed" | "settled";
+export type StateFilter = "today" | "all" | "unread" | "unresponded" | "waiting" | "drafts" | "talk" | "agents" | "snoozed" | "settled";
 
 /** The line an agent chat shows in lists: its open question or send to approve, draft, reply, latest thought, or error. */
 export interface AgentPreview {
@@ -275,6 +275,13 @@ export interface ChatSummary {
     note?: string;
     attachmentCount: number;
     updatedAt: number;
+  };
+  /** Open talk items shown on this conversation (convex/comma/talkItems.ts): due is the earliest, why the first's. */
+  talk?: {
+    count: number;
+    due?: string;
+    why: string;
+    bots: string[];
   };
   /** The conversation's unsettled agent chats, summarized by the most urgent one. Absent when none. */
   agent?: {

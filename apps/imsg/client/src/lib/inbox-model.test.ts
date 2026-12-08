@@ -13,6 +13,7 @@ import {
   draftPreview,
   groupByAge,
   priorityLevel,
+  talkLine,
   resetInboxFilters,
   tagsInUse,
   viewName,
@@ -359,6 +360,32 @@ describe("Drafts lens", () => {
   });
 });
 
+describe("To talk to lens", () => {
+  const talk = (due: string | undefined, extra: Partial<NonNullable<ChatSummary["talk"]>> = {}): ChatSummary["talk"] =>
+    ({ count: 1, why: "why", bots: ["uw27"], ...(due ? { due } : {}), ...extra });
+
+  test("groups by due against Pacific today, earliest due first, and oldest first reverses within groups", () => {
+    // NOW is Oct 4 2026, 15:00 local; the test runner's zone may differ from Pacific, so the days sit well apart.
+    const chats = [
+      makeChat({ conversationId: cid("undated"), talk: talk(undefined) }),
+      makeChat({ conversationId: cid("later"), talk: talk("2026-11-30") }),
+      makeChat({ conversationId: cid("late-2"), talk: talk("2026-09-20") }),
+      makeChat({ conversationId: cid("week"), talk: talk("2026-10-08") }),
+      makeChat({ conversationId: cid("late-1"), talk: talk("2026-09-01") }),
+      makeChat({ conversationId: cid("none") }),
+    ];
+    const rows = (oldestFirst: boolean) => deriveInboxModel(chats, { state: "talk", type: "all" }, "", undefined, undefined,
+      { refinements: { ...DEFAULT_REFINEMENTS, oldestFirst }, scheduled: new Set(), now: NOW }).rows.map((row) => row.kind === "chat" ? row.chat.conversationId : row.label);
+    expect(rows(false)).toEqual(["Overdue", "late-1", "late-2", "This week", "week", "Later", "later", "No date", "undated"]);
+    expect(rows(true).slice(0, 3)).toEqual(["Overdue", "late-2", "late-1"]);
+  });
+
+  test("a row's line is the first why, how many more, and the bot or the bot count", () => {
+    expect(talkLine({ count: 1, why: "Paid role", bots: ["uw27"] })).toBe("Paid role · uw27");
+    expect(talkLine({ count: 3, why: "Share 10% to 8%", bots: ["uw27", "acc"] })).toBe("Share 10% to 8% · +2 · 2 bots");
+  });
+});
+
 describe("Agents lens", () => {
   type Agent = NonNullable<ChatSummary["agent"]>;
   const agent = (attention: Agent["attention"], activityAt: number, preview?: Agent["preview"]): Agent =>
@@ -539,13 +566,14 @@ describe("viewCounts", () => {
 
 describe("VIEWS", () => {
   test("every state is one view, so a new state cannot ship without a place in the navigation", () => {
-    const states: StateFilter[] = ["today", "unresponded", "waiting", "unread", "snoozed", "drafts", "agents", "all", "settled"];
+    const states: StateFilter[] = ["today", "unresponded", "waiting", "unread", "snoozed", "drafts", "talk", "agents", "all", "settled"];
     expect([...VIEWS.map((view) => view.id)].sort()).toEqual([...states].sort());
   });
 
   test("⌘N follows table order", () => {
-    expect(VIEWS.map((view) => view.label)).toEqual(["Today", "To review", "Waiting", "Unread", "Snoozed", "Drafts", "Agents", "All", "Settled"]);
-    expect(viewShortcut("all")).toBe("⌘8");
+    expect(VIEWS.map((view) => view.label)).toEqual(["Today", "To review", "Waiting", "Unread", "Snoozed", "Drafts", "To talk to", "Agents", "All", "Settled"]);
+    expect(viewShortcut("all")).toBe("⌘9");
+    expect(viewShortcut("settled")).toBeUndefined();
     expect(viewShortcut("snoozed")).toBe("⌘5");
   });
 });

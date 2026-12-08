@@ -242,7 +242,7 @@ export function ConversationListPane({
   const [heldAt, setHeldAt] = useState<{ conversationId: ConversationId; section: TodaySectionKey | undefined } | null>(null);
   const heldSection = heldAt?.conversationId === held ? heldAt.section : undefined;
   const todayChats = useMemo(() => (today.mail.length ? [...allChats, ...today.mail] : allChats), [allChats, today.mail]);
-  const plan = useMemo(() => planToday(today.view, todayChats, { held, heldSection }), [today.view, todayChats, held, heldSection]);
+  const plan = useMemo(() => planToday(today.view, todayChats, { held, heldSection, now }), [today.view, todayChats, held, heldSection, now]);
   // What Today lists and Settle all reaches, under the filters. The tab, the badge and the header count the whole plan.
   const shownPlan = useMemo(() => narrowToday(plan, filters.type, refine), [plan, filters.type, refine]);
   if ((heldAt?.conversationId ?? null) !== held) {
@@ -381,6 +381,7 @@ export function ConversationListPane({
         keyboardFocused={row.kind === "chat" && wide && glide && keyboardNav && selectedId === row.chat.conversationId}
         onOpen={openRow}
         agentLens={filters.state === "agents"}
+        talkLens={filters.state === "talk"}
         boldUnread={filters.state === "unresponded" || filters.state === "unread"}
         onToggleFold={toggleFold}
         onSettleAll={settleSection}
@@ -595,7 +596,7 @@ export function ConversationListPane({
  * One list cell. Memoized with primitive props so a click or a lens switch re-renders only the
  * cells whose row, selection or leave state changed, not all ~700 mounted ones.
  */
-const InboxCell = memo(function InboxCell({ row, gone, onCollapsed, labelColor, handle, personal, selected, keyboardFocused, onOpen, agentLens, boldUnread, onToggleFold, onSettleAll }: {
+const InboxCell = memo(function InboxCell({ row, gone, onCollapsed, labelColor, handle, personal, selected, keyboardFocused, onOpen, agentLens, talkLens, boldUnread, onToggleFold, onSettleAll }: {
   readonly row: InboxRow;
   readonly gone: boolean;
   readonly onCollapsed: (key: string) => void;
@@ -606,6 +607,7 @@ const InboxCell = memo(function InboxCell({ row, gone, onCollapsed, labelColor, 
   readonly keyboardFocused: boolean;
   readonly onOpen: (chat: ChatSummary) => void;
   readonly agentLens: boolean;
+  readonly talkLens: boolean;
   readonly boldUnread: boolean;
   readonly onToggleFold: (key: TodaySectionKey) => void;
   readonly onSettleAll: (key: TodaySectionKey) => void;
@@ -622,7 +624,7 @@ const InboxCell = memo(function InboxCell({ row, gone, onCollapsed, labelColor, 
             </View>
           )
         ) : (
-          <ChatRow chat={row.chat} handle={handle} personal={personal} selected={selected} keyboardFocused={keyboardFocused} onOpen={onOpen} agentLens={agentLens} boldUnread={boldUnread} today={row.today} leaving={gone} />
+          <ChatRow chat={row.chat} handle={handle} personal={personal} selected={selected} keyboardFocused={keyboardFocused} onOpen={onOpen} agentLens={agentLens} talkLens={talkLens} boldUnread={boldUnread} today={row.today} leaving={gone} />
         )}
       </Collapse>
     </View>

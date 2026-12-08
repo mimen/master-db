@@ -5,6 +5,7 @@ import type { ComponentProps } from "react";
 import { liveThoughtLine } from "@/components/agent/vendor/live-thought-line";
 import type { AgentChatSummary } from "./agent-api";
 import { chunkToday, type TodayPlan, type TodaySectionKey } from "./today";
+import { todayWindow } from "@shared/today";
 import { conversationRoute } from "@shared/imessage";
 import { platformBadge, platformServiceBadges, PROFILES, type PlatformBadge } from "@shared/platform-profile";
 import type { ChatSummary, ConversationId, Platform, StateCounts, StateFilter, TypeFilter } from "@shared/types";
@@ -56,6 +57,7 @@ export const VIEWS: readonly InboxView[] = [
   { id: "unread", label: "Unread", icon: "ellipse-outline", count: "plain", empty: "Nothing unread" },
   { id: "snoozed", label: "Snoozed", icon: "time-outline", count: "plain", empty: "Nothing snoozed. Later on a conversation puts it here until it comes back." },
   { id: "drafts", label: "Drafts", icon: "document-text-outline", count: "plain", empty: "No drafts" },
+  { id: "talk", label: "To talk to", icon: "people-outline", count: "plain", empty: "Nobody to talk to" },
   { id: "agents", label: "Agents", icon: "sparkles-outline", count: "plain", empty: "No agent chats" },
   { id: "all", label: "All", title: "All messages", icon: "file-tray-full-outline", count: null, empty: "No conversations" },
   { id: "settled", label: "Settled", icon: "checkmark-done-outline", count: null, empty: "Nothing settled" },
@@ -476,6 +478,43 @@ function groupByAttention(chats: readonly ChatSummary[], now: number, oldestFirs
   return [...groups, ...groupByAge(chats.filter((chat) => chat.agent === undefined), now, oldestFirst)];
 }
 
+type Talk = NonNullable<ChatSummary["talk"]>;
+
+const addDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/** A due date as the list shows it: "Dec 3". */
+export const talkDue = (due: string) => new Date(`${due}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+
+/** Where a due date falls against Pacific today: the To talk to lens's groups, in order. */
+export function talkWhen(due: string | undefined, now: number): "Overdue" | "Today" | "This week" | "Later" | "No date" {
+  if (due === undefined) return "No date";
+  const today = todayWindow(now).day;
+  return due < today ? "Overdue" : due === today ? "Today" : due <= addDays(today, 6) ? "This week" : "Later";
+}
+const TALK_GROUPS = ["Overdue", "Today", "This week", "Later", "No date"] as const;
+
+/** A To talk to row's line: the first item's why, how many more, and how many bots when more than one. */
+export function talkLine(talk: Talk): string {
+  return [talk.why, talk.count > 1 ? `+${talk.count - 1}` : null, talk.bots.length > 1 ? `${talk.bots.length} bots` : talk.bots[0]]
+    .filter(Boolean).join(" · ");
+}
+
+/** To talk to lens: a group per due bucket, earliest due first within each, then the newest conversation first. */
+function groupByTalk(chats: readonly ChatSummary[], now: number, oldestFirst = false): InboxRow[] {
+  const direction = oldestFirst ? -1 : 1;
+  const order = (a: ChatSummary, b: ChatSummary) =>
+    direction * ((a.talk?.due ?? "").localeCompare(b.talk?.due ?? "") || (b.lastMessage?.dateCreated ?? 0) - (a.lastMessage?.dateCreated ?? 0));
+  const groups = TALK_GROUPS.flatMap((label): InboxRow[] => {
+    const group = chats.filter((chat) => chat.talk && talkWhen(chat.talk.due, now) === label).sort(order);
+    return group.length === 0 ? [] : [
+      { kind: "section", key: `section-talk-${label}`, label, count: group.length },
+      ...group.map((chat): InboxRow => ({ kind: "chat", key: chat.conversationId, chat })),
+    ];
+  });
+  // Also include can widen the lens with conversations that have no talk item.
+  return [...groups, ...groupByAge(chats.filter((chat) => chat.talk === undefined), now, oldestFirst)];
+}
+
 /**
  * Today under its lens's People and narrowing controls, so a Service filter shows only that service's rows. Also include
  * and Sort stay off: Today has its own Settled section and keeps the build's order. The counts stay the whole plan's,
@@ -557,6 +596,7 @@ export function deriveInboxModel(
     : filters.state === "drafts" ? [...filtered].sort((a, b) => (oldestFirst ? -1 : 1) * ((b.draft?.updatedAt ?? 0) - (a.draft?.updatedAt ?? 0)))
       .map((chat): InboxRow => ({ kind: "chat", key: chat.conversationId, chat }))
     : filters.state === "agents" ? groupByAttention(filtered, now, oldestFirst)
+    : filters.state === "talk" ? groupByTalk(filtered, now, oldestFirst)
     : groupByAge(filtered, now, oldestFirst);
   const kept = rows.map(keepRow);
   const navigationEntries = kept.flatMap((row, index) => (row.kind === "chat" ? [{ chat: row.chat, index }] : []));

@@ -3,8 +3,8 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSy
 import { Platform } from "react-native";
 import { bridgeSnapshot, readChatSnapshot, webStore, writeChatSnapshot } from "@/lib/chat-snapshot";
 import { agentApi } from "@/lib/agent-api";
-import { conversationToChat, withAgents, withDrafts } from "@/lib/convex-adapters";
-import { commaApi } from "@/lib/convex-api";
+import { conversationToChat, withAgents, withDrafts, withTalk } from "@/lib/convex-adapters";
+import { commaApi, talkItemsApi } from "@/lib/convex-api";
 import { usePendingRenames } from "@/lib/pending-renames";
 import { useDirectoryWithPendingSends } from "@/lib/pending-sends";
 import { useAgentSettings } from "@/lib/settings";
@@ -66,16 +66,18 @@ export function ChatDirectoryProvider({ children }: { readonly children: ReactNo
   const { chats: conversations } = useConvexChats();
   // A separate subscription: draft writes as the user types must not re-run listConversations pages.
   const drafts = useQuery(commaApi.listDrafts, {});
+  const talk = useQuery(talkItemsApi.listOpen, {});
   const { agentPane } = useAgentSettings();
   const agentChats = useQuery(agentApi.listAgentChats, agentPane ? {} : "skip");
   // Two memos: withDrafts makes new rows, so rerunning it on an agent list update would cost every drafted row its identity.
   const drafted = useMemo(() => conversations && drafts ? withDrafts(conversations, drafts) : conversations, [conversations, drafts]);
+  const talked = useMemo(() => drafted && talk ? withTalk(drafted, talk) : drafted, [drafted, talk]);
   const joined = useRef<ChatSummary[]>([]);
   const chats = useMemo(() => {
-    if (!drafted || !agentChats) return drafted;
-    joined.current = withAgents(drafted, agentChats, joined.current);
+    if (!talked || !agentChats) return talked;
+    joined.current = withAgents(talked, agentChats, joined.current);
     return joined.current;
-  }, [drafted, agentChats]);
+  }, [talked, agentChats]);
   const shown = usePendingRenames(useDirectoryWithPendingSends(chats));
   return createElement(ChatDirectoryContext.Provider, { value: shown }, children);
 }
@@ -104,7 +106,7 @@ export function useChats(state: StateFilter, type: TypeFilter, freezeMembership 
     guids: new Set(),
   });
   const chats = useMemo(() => {
-    if (state === "all" || state === "unresponded" || state === "waiting" || state === "drafts" || state === "agents" || state === "snoozed" || !freezeMembership) {
+    if (state === "all" || state === "unresponded" || state === "waiting" || state === "drafts" || state === "talk" || state === "agents" || state === "snoozed" || !freezeMembership) {
       frozenRef.current = { state, guids: new Set() };
       return all.filter((c) => c.conversationId === held || matchesFilters(c, state, type));
     }
