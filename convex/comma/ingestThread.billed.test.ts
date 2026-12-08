@@ -7,8 +7,8 @@ import { email, readTest } from "../readFixture.vitest";
 // Production: 47,073 calls/day, 320 MB/day, 6 documents per call at the median, min 6, max 12, mean 6.2 (convex logs,
 // n=624, 2026-12-01..07). History sync re-reads every thread whose history moved, so the steady-state call is a thread
 // Comma holds, one message, no new mail, under a newer historyId: the account, the thread, its patch, the message lookup,
-// the retract scan over the thread, and the conversation re-read.
-const CEILING = 6;
+// and the retract scan over the thread.
+const CEILING = 5;
 
 const NOW = Date.UTC(2026, 11, 7, 12);
 const SELF = "me@example.test";
