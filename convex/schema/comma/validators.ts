@@ -759,6 +759,8 @@ export const talkItemFields = {
   itemId: v.string(),
   personId: v.optional(v.id("people")),
   conversationId: v.optional(v.id("comma_conversations")),
+  /** Where the bot sent it; a person's row lists here when they have no iMessage one-to-one. */
+  writtenTo: v.optional(v.id("comma_conversations")),
   why: v.string(),
   points: v.optional(v.array(v.string())),
   /** YYYY-MM-DD. */

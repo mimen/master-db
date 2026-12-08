@@ -137,16 +137,17 @@ test("listOpen puts a person's items on their newest one-to-one and a group's on
   expect(open).toContainEqual({ conversationId: w.ids.group, count: 1, why: "why G", bots: ["uw27"] });
 });
 
-test("a person with no one-to-one is left out of listOpen but still listed for the bot", async () => {
+test("a person with no iMessage one-to-one lists on the conversation the item was written to", async () => {
   const w = await world();
   const { personId } = await w.upsert("A", { address: ALEX });
   await w.t.run(async (ctx) => {
-    for (const id of [w.ids.alexPhone, w.ids.alexEmail]) {
+    for (const id of [w.ids.alexEmail]) {
       for (const alias of await ctx.db.query("comma_chat_aliases").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()) await ctx.db.delete(alias._id);
       await ctx.db.delete(id);
     }
   });
-  expect(await w.as.query(api.comma.talkItems.listOpen, {})).toEqual([]);
+  await w.t.run(async (ctx) => ctx.db.patch(w.ids.alexPhone, { conversationKey: "im:D1" }));
+  expect(await w.as.query(api.comma.talkItems.listOpen, {})).toEqual([expect.objectContaining({ conversationId: w.ids.alexPhone })]);
   expect(await w.t.query(internal.comma.talkItems.listForBot, { bot: "uw27" })).toEqual([expect.objectContaining({ itemId: "A", personId })]);
 });
 

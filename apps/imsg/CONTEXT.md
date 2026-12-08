@@ -298,7 +298,7 @@ person belongs to that person and shows in every one-to-one with them; one sent 
 channel or thread shows there only. A strip under the conversation header lists the open ones with
 Done and Done all, open by default when anything is due today or overdue, folded otherwise, and the
 fold is remembered per conversation on the device. The To talk to view lists one row per
-conversation, a person's on their newest iMessage one-to-one, grouped Overdue, Today, This week,
+conversation, a person's on their newest iMessage one-to-one, else where the bot sent it, grouped Overdue, Today, This week,
 Later and No date against the Pacific day; Today adds a To talk to section for conversations due by
 today that no other section shows. The strip says "draft in composer" when the conversation holds
 an agent draft. Two bots' items about the same thing both show. Bots write them with

@@ -71,7 +71,7 @@ export const upsert = internalMutation({
     if (!conversation) throw new Error(`No conversation for ${to.conversationId ?? to.chatGuid ?? to.address}`);
     const person = await personOf(ctx, conversation);
     const keyed = person ? { personId: person._id, conversationId: undefined } : { personId: undefined, conversationId: conversation._id };
-    const fields = { ...keyed, why, points: points?.length ? points : undefined, due, doneAt: undefined, doneBy: undefined, updatedAt: Date.now() };
+    const fields = { ...keyed, writtenTo: conversation._id, why, points: points?.length ? points : undefined, due, doneAt: undefined, doneBy: undefined, updatedAt: Date.now() };
     const existing = await ctx.db.query("comma_talk_items").withIndex("by_bot_itemId", (q) => q.eq("bot", bot).eq("itemId", itemId)).unique();
     if (existing) await ctx.db.patch(existing._id, fields);
     const id = existing?._id ?? await ctx.db.insert("comma_talk_items", { bot, itemId, ...fields });
@@ -102,7 +102,7 @@ export const listForBot = internalQuery({
     const since = Date.now() - RECENTLY_DONE_MS;
     // ponytail: a bot's first 2000 rows; add a by_bot_doneAt index if one bot ever keeps more.
     const rows = await ctx.db.query("comma_talk_items").withIndex("by_bot_itemId", (q) => q.eq("bot", bot)).take(2000);
-    return rows.filter((row) => row.doneAt === undefined || row.doneAt >= since).map(({ _id, _creationTime, bot: _, ...row }) => row);
+    return rows.filter((row) => row.doneAt === undefined || row.doneAt >= since).map(({ _id, _creationTime, bot: _, writtenTo: __, ...row }) => row);
   },
 });
 
@@ -149,7 +149,7 @@ const listOpenEntry = v.object({
   conversationId: v.id("comma_conversations"), count: v.number(), due: v.optional(v.string()), why: v.string(), bots: v.array(v.string()),
 });
 
-/** The To talk to lens and Today: one entry per conversation with open items. A person with no one-to-one is left out. */
+/** The To talk to lens and Today: one entry per conversation with open items. */
 export const listOpen = query({
   args: {},
   returns: v.array(listOpenEntry),
@@ -168,7 +168,7 @@ export const listOpen = query({
     };
     const entries = new Map<Id<"comma_conversations">, { count: number; due?: string; why: string; bots: string[] }>();
     for (const row of rows) {
-      const conversationId = row.conversationId ?? (row.personId ? await homeOf(row.personId) : null);
+      const conversationId = row.conversationId ?? (row.personId ? await homeOf(row.personId) : null) ?? row.writtenTo;
       if (!conversationId) continue;
       const entry = entries.get(conversationId);
       if (!entry) entries.set(conversationId, { count: 1, ...row.due ? { due: row.due } : {}, why: row.why, bots: [row.bot] });
