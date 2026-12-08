@@ -290,6 +290,23 @@ Agents write them with `bun scripts/prepare-draft.ts --to <address|chatGuid|conv
 `comma/drafts:listAgentDrafts` and `comma/drafts:deleteAgentDraft` list and remove agent drafts.
 _Avoid_: suggestion (the reply shelf), scheduled message
 
+**Talk item**:
+Something a bot tracks that Milad owes a conversation with a person (`comma_talk_items`,
+`convex/comma/talkItems.ts`): why, optional talking points, an optional due day (`YYYY-MM-DD`), the
+owning bot and the bot's own item id. An item sent to a one-to-one whose participant resolves to a
+person belongs to that person and shows in every one-to-one with them; one sent to a group,
+channel or thread shows there only. A strip under the conversation header lists the open ones with
+Done and Done all, open by default when anything is due today or overdue, folded otherwise, and the
+fold is remembered per conversation on the device. The To talk to view lists one row per
+conversation, a person's on their newest iMessage one-to-one, grouped Overdue, Today, This week,
+Later and No date against the Pacific day; Today adds a To talk to section for conversations due by
+today that no other section shows. The strip says "draft in composer" when the conversation holds
+an agent draft. Two bots' items about the same thing both show. Bots write them with
+`bun scripts/talk-item.ts --bot <bot> --id <itemId> --to <address|chatGuid|conversationId> --why …
+[--point … …] [--due YYYY-MM-DD]`, close one with `--done`, and read theirs with `--list`, which
+includes items closed in the last 14 days and `doneBy: "milad"` for the ones Milad tapped Done.
+_Avoid_: task, todo, reminder
+
 **Agent pane**:
 The Agent tab in the shell's utility surface (⌘J), bound to the open conversation. A
 conversation has any number of **agent chats** (`comma_agent_chats`), each open or settled, whose
