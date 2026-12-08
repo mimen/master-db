@@ -115,11 +115,13 @@ export async function writeGmailThread(ctx: MutationCtx, accountId: Id<"comma_ac
     if (!same) await ctx.db.patch(existing._id, { ...fields, updatedAt: Date.now() });
   }
   const written = await insertGmailMessages(ctx, account, conversationId, messages);
-  await retractAbsent(ctx, scope, conversationId, new Set(messages.map((message) => message.id)));
+  const retracted = await retractAbsent(ctx, scope, conversationId, new Set(messages.map((message) => message.id)));
   // Archived in Gmail is settled in Comma. Only a live archive the user made in Gmail counts as cleared today. A thread
   // whose inbox state Comma already holds is left alone, so the echo of Comma's own archive or unarchive does nothing.
   const prior = existing?.gmail?.inInbox;
-  if ((await ctx.db.get(conversationId))?.lastMessage) {
+  // Only a written or retracted message moves the preview; the patch above leaves it as `existing` held it.
+  const preview = existing && !written && !retracted ? existing.lastMessage : (await ctx.db.get(conversationId))?.lastMessage;
+  if (preview) {
     if (!inInbox && (prior !== false || written > 0)) await settleConversation(ctx, conversationId, undefined, { by: "mailbox", quiet: quiet || prior !== true });
     else if (inInbox && prior === false && written === 0) await unsettleConversation(ctx, conversationId, { by: "mailbox", quiet });
   }
@@ -166,7 +168,7 @@ export async function insertGmailMessages(ctx: MutationCtx, account: Doc<"comma_
  * A full thread read is the whole thread. A message it no longer contains was deleted in Gmail, so the reader drops it.
  * A row with `clientKey` is a send Comma just landed; an older read must not retract it.
  */
-async function retractAbsent(ctx: MutationCtx, scope: { platform: "gmail"; accountId: Id<"comma_accounts"> }, conversationId: Id<"comma_conversations">, kept: ReadonlySet<string>) {
+async function retractAbsent(ctx: MutationCtx, scope: { platform: "gmail"; accountId: Id<"comma_accounts"> }, conversationId: Id<"comma_conversations">, kept: ReadonlySet<string>): Promise<boolean> {
   const rows = await ctx.db.query("comma_messages").withIndex("by_conversation_date", (q) => q.eq("conversationId", conversationId)).collect();
   let changed = false;
   for (const row of rows) {
@@ -174,10 +176,11 @@ async function retractAbsent(ctx: MutationCtx, scope: { platform: "gmail"; accou
     await ctx.db.patch(row._id, { ...MODEL_TEXT_UNSET, retracted: true, text: "", mentions: [], dateRetracted: Date.now(), sourceVersion: Date.now() });
     changed = true;
   }
-  if (!changed) return;
+  if (!changed) return false;
   await refreshLastMessage(ctx, conversationId);
   const preview = (await ctx.db.get(conversationId))?.lastMessage;
   if (preview && (await findMessage(ctx, scope, preview.guid))?.retracted) await ctx.db.patch(conversationId, { lastMessage: undefined });
+  return true;
 }
 
 export const forgetThread = internalMutation({
