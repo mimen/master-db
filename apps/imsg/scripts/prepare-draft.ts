@@ -39,7 +39,7 @@ export function parseCli(argv: string[]) {
   return { target: parseTarget(values.to), text: values.text, note: values.note, attach: values.attach, force: values.force };
 }
 
-function convexRun(fn: string, args: Record<string, unknown>): unknown {
+export function convexRun(fn: string, args: Record<string, unknown>): unknown {
   const run = Bun.spawnSync(["bunx", "convex", "run", fn, JSON.stringify(args)], { cwd: REPO_ROOT, stderr: "pipe" });
   if (run.exitCode !== 0) throw new Error(`${fn} failed:\n${run.stderr.toString().trim()}`);
   return JSON.parse(run.stdout.toString());
