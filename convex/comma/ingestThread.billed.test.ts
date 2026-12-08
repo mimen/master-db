@@ -15,6 +15,9 @@ const SELF = "me@example.test";
 const THREAD = "thread-1";
 const OTHER_THREADS = 20;
 
+// Bytes read: every examined row, get, and patched document. At 47,073 calls a day the size of each document matters too.
+const billedBytes = (run: { examinedBytes: number; getBytes: number; patchBytes: number }) => run.examinedBytes + run.getBytes + run.patchBytes;
+
 beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: NOW }));
 afterEach(() => vi.useRealTimers());
 
@@ -39,11 +42,24 @@ test("ingestThread billed reads on a held thread re-read with no new messages", 
 
   const count = (messages: ReturnType<typeof message>[], historyId: string) =>
     countReads(() => ingest(THREAD, messages, historyId));
+  const stored = () => t.run(async (ctx) => {
+    const conversation = (await ctx.db.query("comma_conversations").collect()).find((row) => row.gmail?.threadId === THREAD)!;
+    const messages = await ctx.db.query("comma_messages").withIndex("by_conversation_date", (q) => q.eq("conversationId", conversation._id)).collect();
+    return { conversation, messages, events: await ctx.db.query("comma_triage_events").collect(), state: await ctx.db.query("comma_conversation_state").collect() };
+  });
+  const held = await stored();
   // Read in Gmail: the label moves, the history id advances, the message is the one Comma holds.
   const reread = await count([{ ...first, labelIds: ["INBOX"] }], "105");
+  const { unread: _, ...readGmail } = held.conversation.gmail!;
+  expect(await stored()).toEqual({ ...held, conversation: { ...held.conversation, gmail: { ...readGmail, historyId: "105" } } });
   const grown = await count([{ ...first, labelIds: ["INBOX"] }, message("m-2", THREAD, 1, ["INBOX", "UNREAD"], NOW - 60_000)], "110");
+  const after = await stored();
+  expect(after.messages.map((row) => row.guid)).toEqual(["m-1", "m-2"]);
+  expect(after.conversation.lastMessage?.guid).toBe("m-2");
+  expect(after.conversation.gmail).toEqual({ ...readGmail, unread: 1, historyId: "110" });
   report("comma/gmailSync:ingestThread", { rows: OTHER_THREADS + 1, errors: reread.errors + grown.errors, work: reread.result.written + reread.result.skipped,
-    newMessageDocs: grown.docs, examined: reread.examined, gets: reread.gets, patches: reread.patches, writes: reread.writes, system: reread.system, docs: reread.docs });
+    newMessageDocs: grown.docs, newMessageBytes: billedBytes(grown), examined: reread.examined, gets: reread.gets, patches: reread.patches, writes: reread.writes,
+    system: reread.system, bytes: billedBytes(reread), docs: reread.docs });
   expect(reread.result).toEqual({ written: 0, skipped: 1 });
   expect(reread.writes + reread.system).toBe(0);
   expect(grown.result).toEqual({ written: 1, skipped: 1 });
