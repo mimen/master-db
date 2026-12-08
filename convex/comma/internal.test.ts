@@ -286,6 +286,20 @@ describe("replaceUnread", () => {
     expect((await t.run((ctx) => ctx.db.get(a)))?.unread).toBeUndefined();
     expect((await t.run((ctx) => ctx.db.get(b)))?.unread).toEqual({ count: 4, firstAt: 2 });
   });
+
+  test("a chat GUID counts for the conversation its alias names, not one whose chatGuids still lists it", async () => {
+    const t = convexTest(schema, modules);
+    const sms = "SMS;-;+15550001111";
+    const old = await seedDm(t, "+15550001111", [{ chatGuid: sms, lastMessageAt: 1 }]);
+    const snapshot = { chats: [{ chatGuid: sms, count: 1, firstAt: 1 }] };
+    await t.mutation(replaceUnread, snapshot);
+    // The chat joins another conversation; the old one keeps the GUID in chatGuids until the bridge rewrites it.
+    const moved = await seedDm(t, "+15550002222", [{ chatGuid: "iMessage;-;+15550002222", lastMessageAt: 2 }, { chatGuid: sms, lastMessageAt: 1 }]);
+    expect((await t.run((ctx) => ctx.db.get(old)))?.chatGuids).toEqual([sms]);
+    expect(await t.mutation(replaceUnread, snapshot)).toEqual({ changed: 2, unresolved: 0 });
+    expect((await t.run((ctx) => ctx.db.get(old)))?.unread).toBeUndefined();
+    expect((await t.run((ctx) => ctx.db.get(moved)))?.unread).toEqual({ count: 1, firstAt: 1 });
+  });
 });
 
 describe("setAttachmentStorage", () => {
