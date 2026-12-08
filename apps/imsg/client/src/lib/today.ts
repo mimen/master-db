@@ -187,7 +187,7 @@ function talkSection(chats: readonly ChatSummary[], elsewhere: readonly ChatSumm
   const shown = new Set(elsewhere.map((chat) => chat.conversationId));
   const rows = chats.filter((chat) => chat.talk?.due !== undefined && chat.talk.due <= today && !shown.has(chat.conversationId))
     .sort((a, b) => a.talk!.due!.localeCompare(b.talk!.due!));
-  return rows.length ? [{ key: "talk", label: "To talk to", detail: TALK_DETAIL, tone: null, foldable: false, rows: rows.map(entry) }] : [];
+  return rows.length ? [{ key: "talk", label: "To talk to", detail: TALK_DETAIL, tone: null, foldable: false, rows: rows.map((chat) => ({ chat, rank: null, reason: chat.talk!.why })) }] : [];
 }
 
 /**
