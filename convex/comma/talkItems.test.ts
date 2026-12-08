@@ -49,8 +49,8 @@ test("upsert is keyed by bot and item id, and upserting a closed item reopens it
   const w = await world();
   const first = await w.upsert("A-1", { address: ALEX }, { due: "2026-12-08" });
   expect(first).toMatchObject({ created: true, personId: w.personId });
-  await w.t.mutation(internal.comma.talkItems.close, { bot: "uw27", itemId: "A-1" });
-  await w.t.mutation(internal.comma.talkItems.close, { bot: "uw27", itemId: "A-1" });
+  expect(await w.t.mutation(internal.comma.talkItems.close, { bot: "uw27", itemId: "A-1" })).toEqual({ closed: true });
+  expect(await w.t.mutation(internal.comma.talkItems.close, { bot: "uw27", itemId: "A-1" })).toEqual({ closed: false });
   expect((await w.as.query(api.comma.talkItems.forConversation, { conversationId: w.ids.alexPhone })).items).toEqual([]);
 
   const again = await w.upsert("A-1", { address: ALEX }, { points: ["one"] });

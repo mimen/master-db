@@ -8582,7 +8582,7 @@ export declare const internal: {
         "mutation",
         "internal",
         { bot: string; itemId: string },
-        null
+        { closed: boolean }
       >;
       listForBot: FunctionReference<
         "query",

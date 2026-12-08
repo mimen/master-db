@@ -81,12 +81,13 @@ export const upsert = internalMutation({
 
 export const close = internalMutation({
   args: { bot: v.string(), itemId: v.string() },
-  returns: v.null(),
+  returns: v.object({ closed: v.boolean() }),
   handler: async (ctx, { bot, itemId }) => {
     const row = await ctx.db.query("comma_talk_items").withIndex("by_bot_itemId", (q) => q.eq("bot", bot).eq("itemId", itemId)).unique();
     if (!row) throw new Error(`No talk item ${bot}/${itemId}`);
-    if (row.doneAt === undefined) await ctx.db.patch(row._id, { doneAt: Date.now(), doneBy: "bot" });
-    return null;
+    if (row.doneAt !== undefined) return { closed: false };
+    await ctx.db.patch(row._id, { doneAt: Date.now(), doneBy: "bot" });
+    return { closed: true };
   },
 });
 
