@@ -18,12 +18,22 @@ export async function personForNormalized(
   normalized: string,
   getPerson = (id: Id<"people">) => ctx.db.get(id),
 ) {
-  const identities = await ctx.db.query("identities")
-    .withIndex("by_normalized", (q) => q.eq("normalized", normalized)).collect();
-  for (const identity of identities) {
-    if (!identity.person_id) continue;
-    const person = await getPerson(identity.person_id);
-    if (person && !person.merged_into) return person;
+  const linked = () => ctx.db.query("identities")
+    .withIndex("by_normalized", (q) => q.eq("normalized", normalized))
+    .filter((q) => q.neq(q.field("person_id"), undefined));
+  const live = async (personId: Id<"people"> | undefined) => {
+    const person = personId ? await getPerson(personId) : null;
+    return person && !person.merged_into ? person : null;
+  };
+  // A handle has an identity per source; the first linked one almost always names the person, so only a merged or
+  // missing person there pays for reading the rest.
+  const first = await linked().first();
+  if (!first) return null;
+  const person = await live(first.person_id);
+  if (person) return person;
+  for (const identity of (await linked().collect()).slice(1)) {
+    const next = await live(identity.person_id);
+    if (next) return next;
   }
   return null;
 }
