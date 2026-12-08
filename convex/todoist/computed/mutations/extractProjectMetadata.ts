@@ -51,7 +51,7 @@ export const extractProjectMetadata = internalMutation({
       // Check if project exists
       const project = await ctx.db
         .query("todoist_projects")
-        .filter(q => q.eq(q.field("todoist_id"), projectId))
+        .withIndex("by_todoist_id", q => q.eq("todoist_id", projectId))
         .first();
 
       if (!project) continue;
