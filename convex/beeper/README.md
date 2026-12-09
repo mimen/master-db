@@ -50,7 +50,7 @@ If the env var is unset on the deployment, the endpoint returns 500 with a clear
 bunx convex env set BEEPER_INGEST_SECRET "$(openssl rand -hex 32)"
 
 # Local .env.local needs (alongside CONVEX_URL etc.):
-#   BEEPER_URL=https://milads-mac-mini.taild31e9a.ts.net:8448/v1  # optional override; this is the default
+#   BEEPER_URL=https://<mini-host>.<your-tailnet>.ts.net:8448/v1  # optional override; this is the default
 #   BEEPER_ACCESS_TOKEN=...                                 # from Beeper Desktop > Developers
 #   CONVEX_INGEST_URL=https://<deployment>.convex.site/beeper/ingest
 #   BEEPER_INGEST_SECRET=<same as the one above>
@@ -93,7 +93,7 @@ Beeper's API is bound to loopback on the Mac Mini and exposed to trusted machine
 1. Tailscale access to the Mini's Beeper Desktop API.
 2. Network access to the Convex deployment.
 
-Run `bun run scripts/sync-beeper.ts` from the laptop or Mac Mini. Real-time updates (Phase C, not yet built) will use Beeper's WebSocket subscription (`wss://milads-mac-mini.taild31e9a.ts.net:8448/v1/ws`) from the same script, streaming `message.upserted` events into the same ingest endpoint.
+Run `bun run scripts/sync-beeper.ts` from the laptop or Mac Mini. Real-time updates (Phase C, not yet built) will use Beeper's WebSocket subscription (`wss://<mini-host>.<your-tailnet>.ts.net:8448/v1/ws`) from the same script, streaming `message.upserted` events into the same ingest endpoint.
 
 ## Phase plan
 
@@ -120,9 +120,9 @@ The new `beeper_attachments` table is the single source of truth for "where are 
 
 ```bash
 cd ~/Programming/Repos/convex-db
-eval "$(op read 'op://Sol/Beeper Env/notesPlain')"
+eval "$(op read 'op://<vault>/<beeper-env-item>/notesPlain')"
 source <(grep -E '^(BEEPER_URL|BEEPER_INGEST_SECRET)=' .env.local)
-export CONVEX_INGEST_URL="https://blessed-egret-906.convex.site/beeper/ingest"
+export CONVEX_INGEST_URL="https://<beeper-deployment>.convex.site/beeper/ingest"
 
 bun run scripts/upload-beeper-attachments.ts --limit 10 --dry-run   # smoke test
 bun run scripts/upload-beeper-attachments.ts                        # full WhatsApp

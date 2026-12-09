@@ -45,7 +45,7 @@ describe("parseGmailMessage", () => {
     id: "m1", threadId: "t1", internalDate: "1700000000000", labelIds: ["INBOX"], snippet: "Yes, 8 works. On Fri&#39;s",
     payload: {
       mimeType: "multipart/alternative",
-      headers: Object.entries({ From: "Sam Lee <sam@x.co>", To: "milad@afternoonumbrellafriends.com", Subject: "Doors", ...overrides.headers })
+      headers: Object.entries({ From: "Sam Lee <sam@x.co>", To: "milad@auf.test", Subject: "Doors", ...overrides.headers })
         .map(([name, value]) => ({ name, value })),
       parts: [
         { mimeType: "text/plain", body: { data: b64("Yes, 8 works.\n\nOn Fri, Nov 6, 2026 Milad wrote:\n> Doors at 8? 🎉") } },
@@ -59,7 +59,7 @@ describe("parseGmailMessage", () => {
     const message = parseGmailMessage(raw());
     expect(message).toMatchObject({
       id: "m1", threadId: "t1", internalDate: 1_700_000_000_000, from: { address: "sam@x.co", name: "Sam Lee" },
-      to: [{ address: "milad@afternoonumbrellafriends.com", name: null }], subject: "Doors", bulk: false, snippet: "Yes, 8 works. On Fri's",
+      to: [{ address: "milad@auf.test", name: null }], subject: "Doors", bulk: false, snippet: "Yes, 8 works. On Fri's",
       model: { modelText: "Yes, 8 works.", subject: "Doors", threadRef: "t1" },
     });
     expect(message.text).toContain("Doors at 8? 🎉");

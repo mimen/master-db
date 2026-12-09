@@ -41,7 +41,7 @@ test("action requires the allowed identity before doing any network work", async
 describe("network validation", () => {
   test.each([
     "not a URL", "file:///etc/passwd", "ftp://8.8.8.8/file", "https://user:password@example.com/",
-    "http://localhost/", "http://LOCALHOST./", "http://foo.localhost/", "http://milads-mac-mini/",
+    "http://localhost/", "http://LOCALHOST./", "http://foo.localhost/", "http://mini/",
     "http://127.0.0.2/", "http://0x7f000001/", "http://2130706433/", "http://0.0.0.0/",
     "http://10.1.2.3/", "http://172.16.0.1/", "http://172.31.255.255/", "http://192.168.1.1/",
     "http://169.254.169.254/", "http://100.64.0.0/", "http://100.127.255.255/",

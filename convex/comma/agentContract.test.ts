@@ -145,7 +145,7 @@ test("ask, claim, transcript, draft, a model switch and an image round-trip betw
   queries[0].emit({
     type: "assistant", uuid: "a2-frame", parent_tool_use_id: null, message: { id: "a2", content: [
       { type: "tool_use", id: "todo-1", name: "TodoWrite", input: { todos: [{ content: "Read the menu", activeForm: "Reading the menu", status: "in_progress" }] } },
-      { type: "tool_use", id: "op-1", name: "Bash", input: { command: "op read op://Sol/Menu/password", description: "Read the menu password" } },
+      { type: "tool_use", id: "op-1", name: "Bash", input: { command: "op read op://Vault/Menu/password", description: "Read the menu password" } },
     ] },
   });
   queries[0].emit({ type: "user", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "op-1", content: "hunter2" }] } });

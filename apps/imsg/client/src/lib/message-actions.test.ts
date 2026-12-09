@@ -20,8 +20,8 @@ describe("one-time location sharing", () => {
   });
 
   test("explains insecure web origins while allowing HTTPS and localhost", () => {
-    expect(webLocationBlockReason(false, "milads-mac-mini")).toContain("HTTPS");
-    expect(webLocationBlockReason(true, "milads-mac-mini")).toBeNull();
+    expect(webLocationBlockReason(false, "mini")).toContain("HTTPS");
+    expect(webLocationBlockReason(true, "mini")).toBeNull();
     expect(webLocationBlockReason(false, "localhost")).toBeNull();
   });
 });

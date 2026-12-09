@@ -41,7 +41,7 @@ flowchart LR
   bp["Beeper Desktop<br/>Mac Mini"] --> B
   B["Beeper sync CLI<br/>scripts/"] -->|ingest HTTP| C
   I["imsg<br/>apps/imsg/"] -->|identity mirror| C
-  C[("Convex backend<br/>shiny-gerbil-853")] -->|subscriptions| A["Todoist web app<br/>app/ Heroku"]
+  C[("Convex backend<br/><comma-deployment>")] -->|subscriptions| A["Todoist web app<br/>app/ Heroku"]
 ```
 
 Convex is the only shared store, and every client reaches every other client through it.
@@ -80,9 +80,10 @@ weeks of work). Because `apps/imsg/scripts/deploy.sh` pulls `origin/main` on the
 imsg that runs there is whatever `origin/main` is, not whatever a local tree happens to be.
 Re-check anything actionable against the remote tip before acting on a local checkout.
 
-**Two Convex deployment names appear in tracked files and it is unresolved.** Eight
-references name `shiny-gerbil-853`; two name `blessed-egret-906`, one of which is an
-operator command in `convex/beeper/README.md` aiming an attachment backfill. If that is a
+**Two Convex deployments are named across the docs and it is unresolved.** Most
+references name the Comma deployment (`<comma-deployment>`); two name a second one
+(`<beeper-deployment>`), one of which is an operator command in `convex/beeper/README.md`
+aiming an attachment backfill. If that is a
 second deployment, the repo runs two and documents neither as such; if it is a stale
 copy-paste, the backfill command points at the wrong deployment. Tracked as issue #58; do
 not resolve it by guessing.

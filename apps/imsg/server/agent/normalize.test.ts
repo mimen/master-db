@@ -100,7 +100,7 @@ describe("Normalizer", () => {
 
   test("a credential step never stores its command, input, or output", () => {
     const normalizer = new Normalizer();
-    const command = `op read "op://Sol/Todoist Env/notesPlain"`;
+    const command = `op read "op://Vault/Example Item/password"`;
     const items = run(normalizer, [
       [assistant("m", "f", { type: "tool_use", id: "t_op", name: "Bash", input: { command, description: "Read the Todoist token" } }), 0],
       [toolResult("t_op", "TODOIST_TOKEN=abc123"), 4],
@@ -115,7 +115,7 @@ describe("Normalizer", () => {
       "op run --env-file=.env -- bunx convex run todoist:sync.runInitialSync", "eval $(op signin)", "op whoami",
       "cd ~/x && OP_ACCOUNT=my op read x", `TOKEN=$(op read x) curl -H "Authorization: $TOKEN" api`, "/opt/homebrew/bin/op item list",
       "bash -c 'op read x'", "env OP_ACCOUNT=me op read x", "security find-generic-password -s todoist -w",
-      "security find-internet-password -a me -w", `curl -H "$(cat headers)" "https://x.test/?ref=op://Sol/x"`, "echo hi | op inject",
+      "security find-internet-password -a me -w", `curl -H "$(cat headers)" "https://x.test/?ref=op://Vault/x"`, "echo hi | op inject",
     ];
     for (const command of credentials) expect({ command, entry: step(command) }).toEqual({ command, entry: hidden("Used a credential") });
     for (const command of ["git stop", "cat scope.txt", "echo top", "security list-keychains", "rg -n develop src", "ls ./op-notes"]) {
@@ -125,7 +125,7 @@ describe("Normalizer", () => {
 
   test("a credential step keeps a description that names no secret", () => {
     expect(step("op run --env-file=.env -- bun sync.ts", "Sync Todoist tasks")).toEqual(hidden("Sync Todoist tasks"));
-    for (const description of ["Read the Todoist API key", "Get the deploy password", "Fetch op://Sol/x", "Load secrets", "Grab the token"]) {
+    for (const description of ["Read the Todoist API key", "Get the deploy password", "Fetch op://Vault/x", "Load secrets", "Grab the token"]) {
       expect(step("op read x", description)).toEqual(hidden("Used a credential"));
     }
   });
@@ -134,10 +134,10 @@ describe("Normalizer", () => {
     const normalizer = new Normalizer();
     const output = "/private/tmp/claude-501/tasks/b7k2q9x1.output";
     const items = run(normalizer, [
-      [assistant("m", "f1", { type: "tool_use", id: "t_bg", name: "Bash", input: { command: "op read op://Sol/x", run_in_background: true } }), 0],
-      [sdk({ type: "system", subtype: "task_started", task_id: "b7k2q9x1", tool_use_id: "t_bg", description: "op read op://Sol/x" }), 0],
+      [assistant("m", "f1", { type: "tool_use", id: "t_bg", name: "Bash", input: { command: "op read op://Vault/x", run_in_background: true } }), 0],
+      [sdk({ type: "system", subtype: "task_started", task_id: "b7k2q9x1", tool_use_id: "t_bg", description: "op read op://Vault/x" }), 0],
       [toolResult("t_bg", `Command running in background with ID: b7k2q9x1. Output is being written to: ${output}`), 1],
-      [sdk({ type: "system", subtype: "task_notification", task_id: "b7k2q9x1", tool_use_id: "t_bg", status: "completed", output_file: output, summary: "op read op://Sol/x" }), 2],
+      [sdk({ type: "system", subtype: "task_notification", task_id: "b7k2q9x1", tool_use_id: "t_bg", status: "completed", output_file: output, summary: "op read op://Vault/x" }), 2],
       [assistant("m", "f2", { type: "tool_use", id: "t_read", name: "Read", input: { file_path: output } }), 3],
       [toolResult("t_read", "sk-live-secret"), 4],
       [assistant("m", "f3", { type: "tool_use", id: "t_tail", name: "Bash", input: { command: `tail -5 ${output}`, description: "Check the output" } }), 5],

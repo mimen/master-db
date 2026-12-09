@@ -450,7 +450,7 @@ export const heldThreads = internalQuery({
 
 /**
  * Not run on deploy. Start it once for every connected mailbox with
- * `CONVEX_DEPLOYMENT=dev:shiny-gerbil-853 bunx convex run comma/gmailSync:startFilesBackfill '{}'`.
+ * `CONVEX_DEPLOYMENT=dev:<comma-deployment> bunx convex run comma/gmailSync:startFilesBackfill '{}'`.
  * Re-reading a thread writes nothing it already holds, so a second run only costs reads.
  */
 export const startFilesBackfill = internalAction({

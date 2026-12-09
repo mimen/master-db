@@ -1,9 +1,6 @@
-export const DEFAULT_BEEPER_URL =
-  "https://milads-mac-mini.taild31e9a.ts.net:8448/v1";
-
 export function resolveBeeperUrl(configuredUrl: string | undefined): string {
   const trimmedUrl = configuredUrl?.trim();
-  if (!trimmedUrl) return DEFAULT_BEEPER_URL;
+  if (!trimmedUrl) throw new Error("Set BEEPER_URL to the Beeper Desktop API, e.g. https://<mini-host>.<your-tailnet>.ts.net:8448/v1");
   return trimmedUrl.replace(/\/+$/, "");
 }
 

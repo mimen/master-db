@@ -177,7 +177,7 @@ describe("access tokens", () => {
 });
 
 describe("a gmail.com mailbox through the personal app", () => {
-  const PERSONAL = "miladmaaan@gmail.com";
+  const PERSONAL = "milad@personal.test";
   const mailbox = (t: T, email: string) => t.run((ctx) => ctx.db.query("comma_accounts")
     .withIndex("by_platform_externalId", (q) => q.eq("platform", "gmail").eq("externalId", email)).unique());
 

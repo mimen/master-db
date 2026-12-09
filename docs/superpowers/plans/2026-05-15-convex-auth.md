@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Lock `master-db` to a single Google identity (`milad@afternoonumbrellafriends.com`) by enforcing authentication at the Convex function layer and gating the React frontend behind a sign-in screen.
+**Goal:** Lock `master-db` to a single Google identity (`<owner-email>`) by enforcing authentication at the Convex function layer and gating the React frontend behind a sign-in screen.
 
 **Architecture:** Add `@convex-dev/auth` with Google OAuth. Wrap every public Convex `query`/`mutation`/`action` in `authedQuery`/`authedMutation`/`authedAction` factories that throw unless `ctx.auth.getUserIdentity().email === ALLOWED_EMAIL`. Provider `profile()` callback rejects non-allowed emails so no session is ever issued. Frontend mounts `ConvexAuthProvider` and wraps the existing layout in an `AuthGate` that renders a sign-in screen until authenticated. Todoist webhook (HMAC) and internal/cron functions stay public.
 
@@ -109,7 +109,7 @@ function makeCtx(identity: { email?: string } | null) {
 
 describe("ALLOWED_EMAIL", () => {
   test("is the single whitelisted address", () => {
-    expect(ALLOWED_EMAIL).toBe("milad@afternoonumbrellafriends.com");
+    expect(ALLOWED_EMAIL).toBe("<owner-email>");
   });
 });
 
@@ -168,7 +168,7 @@ import {
  * Hard-coded on purpose: an env-driven value introduces a "what if unset"
  * failure mode that silently degrades to "anyone allowed."
  */
-export const ALLOWED_EMAIL = "milad@afternoonumbrellafriends.com";
+export const ALLOWED_EMAIL = "<owner-email>";
 
 /**
  * Throw `Unauthorized` unless the calling identity matches `ALLOWED_EMAIL`.
@@ -1114,7 +1114,7 @@ Expected: dev server on `http://localhost:5173`.
 
 Expected: sign-in screen renders with "Sign in with Google" button. No app UI behind it. Browser Network panel shows no `query` / `mutation` WebSocket calls firing.
 
-- [ ] **Step 4: Click "Sign in with Google", complete the flow as `milad@afternoonumbrellafriends.com`**
+- [ ] **Step 4: Click "Sign in with Google", complete the flow as `<owner-email>`**
 
 Expected: redirected back to `localhost:5173`, app loads, existing views render, queries succeed.
 
@@ -1172,7 +1172,7 @@ Expected: Heroku build completes, app deploys.
 
 Expected: sign-in screen. No data hooks fire.
 
-- [ ] **Step 4: Sign in as `milad@afternoonumbrellafriends.com`**
+- [ ] **Step 4: Sign in as `<owner-email>`**
 
 Expected: app loads, all existing views work end-to-end.
 

@@ -5,7 +5,6 @@ import { resolve } from "node:path";
 import {
   allocatePreviewPort,
   backendModeForChanges,
-  DEFAULT_PRODUCTION_URL,
   type OccupiedPreviewPort,
 } from "./deployment/branch-core";
 import {
@@ -13,6 +12,7 @@ import {
   currentGitIdentity,
   gitOutput,
   IMSG_ROOT,
+  productionUrl,
   shellQuote,
   tryRun,
 } from "./deployment/runtime";
@@ -258,7 +258,7 @@ export async function runDevWeb(args: readonly string[]): Promise<number> {
   const lease = await reserveDevWebPort(identity.instanceHash);
   const port = lease.port;
   const url = `http://127.0.0.1:${port}`;
-  const upstreamUrl = Bun.env.IMSG_DEV_UPSTREAM_URL ?? DEFAULT_PRODUCTION_URL;
+  const upstreamUrl = Bun.env.IMSG_DEV_UPSTREAM_URL ?? await productionUrl();
   const processIdentity = `comma:web-dev@${identity.processRef}`;
   console.log("\nCOMMA UX DEVELOPMENT — LIVE DATA / LIVE WRITES");
   if (serverDrift) console.warn("SERVER DRIFT ALLOWED — browser/shared code may disagree with the production API");

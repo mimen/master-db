@@ -21,7 +21,7 @@ trap 'rm -f "$lock/pid"; rmdir "$lock"' EXIT
 out="/Users/mimen/Programming/Repos/convex-db/apps/imsg/artifacts/latency/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$out"
 uptime > "$out/load.txt"
-curl -fsS --max-time 10 https://milads-mac-mini.taild31e9a.ts.net:8447/api/deploy/status > "$out/deploy-status.json"
+curl -fsS --max-time 10 "${IMSG_TAILNET_URL:?set IMSG_TAILNET_URL to the production Comma origin}/api/deploy/status" > "$out/deploy-status.json"
 "$skill/scripts/native.sh" --self-test
 "$skill/scripts/native.sh" --calibrate > "$out/calibration.json"
 native_options=(--run --output "$out/native" --repeats 5)

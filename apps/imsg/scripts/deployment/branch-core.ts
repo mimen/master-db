@@ -3,8 +3,6 @@ import { basename } from "node:path";
 
 export const PRODUCTION_BUNDLE_ID = "com.milad.imsg.desktop";
 export const PRODUCTION_APP_NAME = "Comma";
-export const DEFAULT_PREVIEW_HOST = "milads-mac-mini.taild31e9a.ts.net";
-export const DEFAULT_PRODUCTION_URL = `https://${DEFAULT_PREVIEW_HOST}:8447`;
 export const PREVIEW_PORT_START = 8600;
 export const PREVIEW_PORT_COUNT = 1200;
 export const PREVIEW_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
@@ -383,16 +381,15 @@ export function parseBranchManifest(serialized: string): BranchManifest {
 export function createBranchManifest(input: {
   readonly identity: BranchIdentity;
   readonly port: number;
-  readonly host?: string;
+  readonly host: string;
   readonly backendMode: BackendMode;
   readonly deployedAt: Date;
   readonly desktopRequired: boolean;
   readonly scratchDbPath?: string;
   readonly artifactPath?: string;
-  readonly productionUrl?: string;
+  readonly productionUrl: string;
 }): BranchManifest {
-  const host = input.host ?? DEFAULT_PREVIEW_HOST;
-  const previewUrl = `https://${host}:${input.port}`;
+  const previewUrl = `https://${input.host}:${input.port}`;
   const scratch = input.backendMode === "scratch";
   if (scratch && !input.scratchDbPath) throw new Error("Scratch backend requires an explicit scratch database path");
   return {
@@ -408,7 +405,7 @@ export function createBranchManifest(input: {
     processIdentity: `comma:preview@${input.identity.branchSlug}-${input.identity.branchHash.slice(0, 8)}`,
     backend: {
       mode: input.backendMode,
-      upstreamUrl: scratch ? null : input.productionUrl ?? DEFAULT_PRODUCTION_URL,
+      upstreamUrl: scratch ? null : input.productionUrl,
       scratchDbPath: scratch ? input.scratchDbPath ?? null : null,
       warning: scratch
         ? "SERVER-CHANGING PREVIEW: server behavior and overlay writes use a scratch database; production imsg.db is never opened."

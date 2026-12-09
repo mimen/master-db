@@ -12,6 +12,7 @@
  */
 import { chromium, webkit, type Browser, type Page } from "@playwright/test";
 import { cachedChromium } from "../chromium";
+import { productionUrl } from "../../scripts/deployment/runtime";
 
 type Target = "fixture" | "prod";
 interface Sample { run: number; listMs: number | null; openMs: number | null; jsKB: number; error: string | null }
@@ -29,7 +30,7 @@ const idle = Number(args.get("idle") ?? 0);
 const engine = args.get("browser") ?? "chromium";
 /** --url points a prod run at a branch preview (same Convex data, read-only flow). */
 const base = target === "prod"
-  ? args.get("url") ?? "https://milads-mac-mini.taild31e9a.ts.net:8447"
+  ? args.get("url") ?? await productionUrl()
   : `http://127.0.0.1:${process.env.IMSG_FIXTURE_PORT ?? 8399}`;
 
 /** Approximates the laptop-to-Mini tailnet path: ~60 ms RTT, ~40 Mbit down. */

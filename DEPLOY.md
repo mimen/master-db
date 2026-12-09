@@ -7,20 +7,17 @@ deployment_last_assessed: 2026-08-23
 deployment_targets:
   - component: Convex backend
     where: convex
-    detail: Shared master-db deployment shiny-gerbil-853; backend publishing is separate from imsg deployment
-    url: https://shiny-gerbil-853.convex.cloud
+    detail: Shared master-db deployment named by CONVEX_DEPLOYMENT in the primary checkout's .env.local; backend publishing is separate from imsg deployment
   - component: Todoist web app
     where: heroku
     detail: Docker web process configured by heroku.yml and Dockerfile
     url: https://convex-db-master-d31d50f579b2.herokuapp.com
   - component: imsg server
     where: mac-mini
-    detail: launchd com.milad.imsg; GitHub Actions self-hosted Mini runner deploys origin/main
-    url: https://milads-mac-mini.taild31e9a.ts.net:8447
+    detail: launchd com.milad.imsg; GitHub Actions self-hosted Mini runner deploys origin/main; served on the tailnet at https://<mini-host>.<your-tailnet>.ts.net:8447
   - component: imsg client
     where: mac-mini
     detail: Web export served by imsg server; Expo Go source served by launchd com.milad.imsg-expo on port 8081
-    url: https://milads-mac-mini.taild31e9a.ts.net:8447
   - component: imsg desktop shell
     where: local-install
     detail: Comma.app installed in ~/Applications; Mini publishes immutable shell releases for laptop staging and activation
@@ -59,4 +56,4 @@ Run `/setup-deployment-system` against each independently operated project when 
 
 ## Canonical Human contact migration
 
-The [canonical Human contact runbook](docs/identity/canonical-human-contacts.md) records the AUF endpoint dependency, dedicated credential references, Master DB backend publish command, and required hourly-sync proof. The backend uses `CONVEX_DEPLOYMENT=dev:shiny-gerbil-853 bunx convex dev --once`, as recorded in `.github/workflows/deploy-imsg.yml`; merging the client changes alone does not publish Convex functions.
+The [canonical Human contact runbook](docs/identity/canonical-human-contacts.md) records the AUF endpoint dependency, dedicated credential references, Master DB backend publish command, and required hourly-sync proof. The backend uses `CONVEX_DEPLOYMENT=dev:<comma-deployment> bunx convex dev --once`, as recorded in `.github/workflows/deploy-imsg.yml`; merging the client changes alone does not publish Convex functions.

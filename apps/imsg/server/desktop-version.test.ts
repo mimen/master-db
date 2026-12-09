@@ -16,7 +16,7 @@ const validRelease = {
   builtAt: "2026-08-21T12:34:56Z",
   semver: "0.1.0",
   bundleId: "com.milad.imsg.desktop",
-  artifactUrl: `https://milads-mac-mini.taild31e9a.ts.net:8447/api/desktop-release/artifact/Comma-${sourceSha}.app.zip`,
+  artifactUrl: `https://mini.example:8447/api/desktop-release/artifact/Comma-${sourceSha}.app.zip`,
 };
 
 describe("readDesktopRelease", () => {

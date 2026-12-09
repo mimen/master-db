@@ -116,13 +116,13 @@ describe("disambiguators", () => {
     const chats = [
       dm("iMessage;-;+19259976370", "Sprout Imen", "+19259976370"),
       dm("SMS;-;+19253759404", "Sprout Imen", "+19253759404"),
-      dm("iMessage;-;miladmaaan@gmail.com", "Sprout Imen", "miladmaaan@gmail.com"),
+      dm("iMessage;-;milad@personal.test", "Sprout Imen", "milad@personal.test"),
       dm("iMessage;-;+16195550101", "Alex Rivera", "+16195550101"),
       dm("SMS;-;+16195550101", "Alex Rivera", "+16195550101"),
     ];
     expect(disambiguators(chats)).toEqual(new Map<ConversationId, HandleTiebreak>([
       ["c-iMessage;-;+19259976370" as ConversationId, { kind: "phone", address: "(925) 997-6370" }],
-      ["c-iMessage;-;miladmaaan@gmail.com" as ConversationId, { kind: "email", address: "miladmaaan@gmail.com" }],
+      ["c-iMessage;-;milad@personal.test" as ConversationId, { kind: "email", address: "milad@personal.test" }],
     ]));
   });
 

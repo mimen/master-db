@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 # NOTE: this only redeploys the imsg app (server + web client) on the Mini.
 # It does NOT push Convex functions/schema — those live on Convex's managed
-# cloud (project master-db, deployment shiny-gerbil-853) and are pushed
+# cloud (project master-db) and are pushed
 # separately via `bunx convex dev --once` (or `convex deploy`) from a machine
 # with Convex CLI auth. If you want Convex changes (convex/**) to auto-deploy
 # too, that needs its own workflow with a CONVEX_DEPLOY_KEY secret — ask
@@ -49,7 +49,8 @@ jobs:
       - name: Publish release identity
         if: always()
         run: |
-          URL="https://milads-mac-mini.taild31e9a.ts.net:8447"
+          # This job runs on the Mini, so it reads the same server over loopback.
+          URL="http://127.0.0.1:${IMSG_PORT:-8377}"
           {
             echo "## Comma deployment"
             echo

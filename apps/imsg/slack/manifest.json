@@ -10,7 +10,7 @@
   },
   "oauth_config": {
     "redirect_urls": [
-      "https://shiny-gerbil-853.convex.site/comma/oauth/slack/callback"
+      "https://your-deployment.convex.site/comma/oauth/slack/callback"
     ],
     "scopes": {
       "user": [
@@ -39,7 +39,7 @@
   },
   "settings": {
     "event_subscriptions": {
-      "request_url": "https://shiny-gerbil-853.convex.site/comma/slack/events",
+      "request_url": "https://your-deployment.convex.site/comma/slack/events",
       "user_events": [
         "message.channels",
         "message.groups",

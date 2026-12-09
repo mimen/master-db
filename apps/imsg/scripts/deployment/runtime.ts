@@ -59,6 +59,20 @@ export async function run(
   return result;
 }
 
+/**
+ * Production Comma's tailnet origin. IMSG_TAILNET_URL wins; otherwise the Mini reports its own
+ * MagicDNS name over ssh, so the tailnet name never lives in this public repository.
+ */
+export async function productionUrl(sshTarget = process.env.COMMA_DEPLOY_HOST ?? "macmini"): Promise<string> {
+  const configured = process.env.IMSG_TAILNET_URL?.trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  const tailscale = process.env.TAILSCALE_BIN ?? "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+  const status = JSON.parse((await run(["ssh", sshTarget, tailscale, "status", "--json"])).stdout) as { Self?: { DNSName?: string } };
+  const host = status.Self?.DNSName?.replace(/\.$/, "");
+  if (!host) throw new Error(`${sshTarget} reported no Tailscale DNS name; set IMSG_TAILNET_URL`);
+  return `https://${host}:8447`;
+}
+
 export async function gitOutput(args: readonly string[]): Promise<string> {
   return (await run(["git", "-C", REPO_ROOT, ...args])).stdout;
 }

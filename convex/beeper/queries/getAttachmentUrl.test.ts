@@ -14,7 +14,7 @@ describe("getAttachmentUrl projection", () => {
       file_name: "image.jpg",
       file_size: 12345,
     };
-    const url = "https://blessed-egret-906.convex.cloud/api/storage/x";
+    const url = "https://example-456.convex.cloud/api/storage/x";
     const projected = {
       mxc_id: row.mxc_id,
       convex_storage_id: row.convex_storage_id,

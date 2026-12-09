@@ -1,5 +1,5 @@
 // Client side of master-db's /saved/* routes, shared by the saved-items importers and triage pass.
-// Env: SAVED_INGEST_SECRET (op://Sol/Saved Ingest Secret/credential), SAVED_INGEST_URL (default below).
+// Env: SAVED_INGEST_SECRET (saved-job.sh reads it from SAVED_INGEST_SECRET_REF), SAVED_INGEST_URL (the Convex site origin).
 
 export type Platform = "x" | "instagram";
 export type Media = { type: "image" | "video"; url: string; storage_id?: string; width?: number; height?: number };
@@ -17,11 +17,12 @@ export type SavedItemIn = {
   raw?: string;
 };
 
-const BASE = (process.env.SAVED_INGEST_URL ?? "https://shiny-gerbil-853.convex.site").replace(/\/+$/, "");
+const BASE = (process.env.SAVED_INGEST_URL ?? "").replace(/\/+$/, "");
 const SECRET = process.env.SAVED_INGEST_SECRET;
 
 export async function call<T>(path: string, body: unknown): Promise<T> {
   if (!SECRET) throw new Error("SAVED_INGEST_SECRET is not set");
+  if (!BASE) throw new Error("SAVED_INGEST_URL is not set");
   const r = await fetch(`${BASE}${path}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${SECRET}`, "content-type": "application/json" },

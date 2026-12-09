@@ -157,13 +157,14 @@ describe("the Slack app manifest", () => {
     expect(manifest.oauth_config.scopes.bot ?? []).toEqual([]);
   });
 
-  test("every URL it names is on Comma's production site and routed by convex/http.ts", async () => {
+  test("every URL it names is on one Convex site and routed by convex/http.ts", async () => {
     const { t } = await setup();
     const urls = [...manifest.oauth_config.redirect_urls, ...(manifest.settings.event_subscriptions ? [manifest.settings.event_subscriptions.request_url] : [])];
     expect(urls.length).toBeGreaterThan(0);
+    // The public manifest names a placeholder deployment; setup substitutes the real one.
+    expect(new Set(urls.map((url) => new URL(url).origin))).toEqual(new Set(["https://your-deployment.convex.site"]));
     for (const url of urls) {
-      const { origin, pathname } = new URL(url);
-      expect(origin).toBe("https://shiny-gerbil-853.convex.site");
+      const { pathname } = new URL(url);
       const method = pathname.includes("/oauth/") ? "GET" : "POST";
       // An unrouted path is the router's 404; a routed one answers on its own terms.
       expect((await t.fetch(pathname, { method })).status, `${method} ${pathname}`).not.toBe(404);

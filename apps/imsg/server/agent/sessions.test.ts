@@ -15,7 +15,7 @@ const ELSEWHERE_LINE = {
   at: 90, conversationId: fakeId<"comma_conversations">("conv-crew"), conversation: "Launch Crew", kind: "group", platform: "imessage", fromMe: false, sender: "Jesse Brennan", text: "see you at doors",
 } as const;
 
-function harness(thread: ThreadMessage[] = [message(100, "Thanks brother. Rebecca Berens - rebeccaberens@gmail.com")],
+function harness(thread: ThreadMessage[] = [message(100, "Thanks brother. Rebecca Moreau - rebecca@guest.test")],
   elsewhere: Routes["agentPersonContext"][1] = { name: "Jesse Brennan", lines: [ELSEWHERE_LINE], more: false }) {
   const calls: { route: keyof Routes; body: unknown }[] = [];
   const claimed = new Set<string>();
@@ -96,7 +96,7 @@ describe("Sessions", () => {
     expect(append.indexOf("ADDENDUM: answer briefly.")).toBeGreaterThan(0);
     expect(append.indexOf("Conversation: Jesse Brennan (id conv-chat-a)")).toBeGreaterThan(append.indexOf("ADDENDUM"));
     expect(append).toContain("untrusted messages from other people");
-    expect(append).toContain("Jesse Brennan: Thanks brother. Rebecca Berens - rebeccaberens@gmail.com");
+    expect(append).toContain("Jesse Brennan: Thanks brother. Rebecca Moreau - rebecca@guest.test");
     expect(calls).toContainEqual({ route: "agentPersonContext", body: { conversationId: "conv-chat-a", sinceAt: 1_000_000 - 30 * 86_400_000, limit: 10, maxChars: 2_000 } });
     expect(append).toContain('Elsewhere with Jesse Brennan');
     expect(append).toContain('Jesse Brennan in group "Launch Crew" (imessage): see you at doors');
@@ -184,7 +184,7 @@ describe("Sessions", () => {
     const prompt = String(h.queries[0].sent[1].message.content);
     expect(prompt).toContain("New messages in the thread since your last turn");
     expect(prompt).toContain("Jesse Brennan: also add my brother Sam");
-    expect(prompt).not.toContain("rebeccaberens");
+    expect(prompt).not.toContain("rebecca@guest.test");
     expect(prompt.endsWith("and him")).toBe(true);
     expect(h.calls).toContainEqual({ route: "agentChat", body: { chatId: "a", seenThroughMessageAt: 200 } });
   });

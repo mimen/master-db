@@ -2,7 +2,7 @@
 
 Every finding below is fixed, deployed and re-verified in production.
 
-This audit drove the production web app at `https://milads-mac-mini.taild31e9a.ts.net:8447` in headless Chromium. It recorded video, Playwright traces and screenshots, and checked each result against `chat.db` on the Mini and the Convex deployment `shiny-gerbil-853`. Real messages went only to the user's own line, +1 925-997-6370, each prefixed `[comma test …]`. Inbound tests were out of scope.
+This audit drove the production web app at `https://<mini-host>.<your-tailnet>.ts.net:8447` in headless Chromium. It recorded video, Playwright traces and screenshots, and checked each result against `chat.db` on the Mini and the Convex deployment `<comma-deployment>`. Real messages went only to the user's own line, +1 925-997-6370, each prefixed `[comma test …]`. Inbound tests were out of scope.
 
 Evidence lives on the laptop in [`apps/imsg/artifacts/2026-10-04-production-dive/`](../../artifacts/README.md), which is gitignored. Paths below are relative to it.
 

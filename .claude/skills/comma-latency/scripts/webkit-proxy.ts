@@ -7,7 +7,8 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 // The script lives outside apps/imsg, so resolve Playwright from the cwd (apps/imsg), not from this file.
 const { webkit } = createRequire(join(process.cwd(), "package.json"))("@playwright/test") as typeof import("@playwright/test");
 
-const URL = "https://milads-mac-mini.taild31e9a.ts.net:8447";
+const URL = process.env.IMSG_TAILNET_URL?.replace(/\/+$/, "");
+if (!URL) throw new Error("Set IMSG_TAILNET_URL to the production Comma origin");
 const { values: args } = parseArgs({
   options: {
     out: { type: "string" },

@@ -3,8 +3,11 @@
 import argparse, datetime, hashlib, json, os, pathlib, subprocess, sys, urllib.request
 
 ARCHIVE = pathlib.Path('/Users/mimen/.local/state/migration-deletions/final-20261018/C')
-ENV = {**os.environ, 'CONVEX_DEPLOYMENT': 'dev:shiny-gerbil-853'}
-ENDPOINT = 'https://dusty-manatee-615.convex.site/canonical-contacts/read'
+# Deployment names come from the caller's environment so they stay out of the repository.
+if 'CONVEX_DEPLOYMENT' not in os.environ:
+    sys.exit('Set CONVEX_DEPLOYMENT to the Master DB deployment')
+ENV = dict(os.environ)
+ENDPOINT = os.environ['AUF_CANONICAL_CONTACT_READ_URL']
 HUMANS = pathlib.Path(__file__).with_name('auf-humans.ts')
 
 

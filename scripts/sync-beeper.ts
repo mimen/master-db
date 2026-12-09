@@ -14,7 +14,7 @@
  *   bun run scripts/sync-beeper.ts --limit-chats 5       # smoke test
  *
  * Env (in .env.local):
- *   BEEPER_URL                 default https://milads-mac-mini.taild31e9a.ts.net:8448/v1
+ *   BEEPER_URL                 required, e.g. https://<mini-host>.<your-tailnet>.ts.net:8448/v1
  *   BEEPER_ACCESS_TOKEN        required — Beeper Desktop developer token
  *   CONVEX_INGEST_URL          required — https://<deployment>.convex.site/beeper/ingest
  *   BEEPER_INGEST_SECRET       required — shared secret matching the Convex env var

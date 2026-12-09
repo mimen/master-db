@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_BEEPER_URL, beeperSyncAccountError, resolveBeeperUrl } from "./beeper-config";
+import { beeperSyncAccountError, resolveBeeperUrl } from "./beeper-config";
 
 describe("resolveBeeperUrl", () => {
-  it("uses the Mini Tailscale endpoint when BEEPER_URL is unset", () => {
-    expect(resolveBeeperUrl(undefined)).toBe(DEFAULT_BEEPER_URL);
-  });
-
-  it("uses the Mini Tailscale endpoint when BEEPER_URL is blank", () => {
-    expect(resolveBeeperUrl("  ")).toBe(DEFAULT_BEEPER_URL);
+  it("refuses to run when BEEPER_URL is unset or blank", () => {
+    expect(() => resolveBeeperUrl(undefined)).toThrow("Set BEEPER_URL");
+    expect(() => resolveBeeperUrl("  ")).toThrow("Set BEEPER_URL");
   });
 
   it("uses and normalizes a configured BEEPER_URL", () => {

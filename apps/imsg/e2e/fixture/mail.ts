@@ -25,7 +25,7 @@ import { FIXTURE_NOW } from "./world";
 
 const ACCOUNT = "account-gmail" as GenericId<"comma_accounts">;
 const PERSONAL = "account-gmail-personal" as GenericId<"comma_accounts">;
-const MILAD = { address: "milad@afternoonumbrellafriends.com", name: null };
+const MILAD = { address: "milad@auf.test", name: null };
 const MINUTE = 60_000;
 
 /** What the venue's reply looks like before Comma cleans it. */
@@ -88,7 +88,7 @@ const gmailReply = (body: string, attribution: string, quoted: string) =>
   `<div dir="ltr">${body}</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">${attribution}</div>` +
   `<blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex">${quoted}</blockquote></div>`;
 const first = `<div dir="ltr"><p>Hi Milad,</p><p>Here is the draft routing for March: ${ROUTING}</p><p>Holds expire Friday.</p><p>Jordan</p></div>`;
-const apple = `<div>Houston can move to the 16th if that helps the drive.</div><div><br></div><div>On Mar 2, 2027, at 4:10 PM, Milad &lt;milad@afternoonumbrellafriends.com&gt; wrote:<br><br></div>` +
+const apple = `<div>Houston can move to the 16th if that helps the drive.</div><div><br></div><div>On Mar 2, 2027, at 4:10 PM, Milad &lt;milad@auf.test&gt; wrote:<br><br></div>` +
   `<blockquote type="cite"><div>Dallas to Houston is tight. Can Houston slide a day?</div><div><br></div><div>&gt; ${ROUTING}</div></blockquote>`;
 const third = gmailReply("<p>Houston confirmed for the 16th. Updated sheet attached.</p><p>Jordan</p>", "On Tue, Mar 3, 2027 at 9:02 AM Jordan Kim &lt;jordan@agency.test&gt; wrote:<br>", apple);
 const fourth = gmailReply("<p>One more: New Orleans wants a 10 pm set instead of 11. OK?</p><p>Jordan</p>", "On Wed, Mar 4, 2027 at 11:40 AM Jordan Kim &lt;jordan@agency.test&gt; wrote:<br>", third);

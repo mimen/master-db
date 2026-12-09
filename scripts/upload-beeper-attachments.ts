@@ -26,7 +26,7 @@
  *   bun run scripts/upload-beeper-attachments.ts --concurrency 16
  *
  * Env (read from .env.local):
- *   BEEPER_URL                 (default https://milads-mac-mini.taild31e9a.ts.net:8448/v1)
+ *   BEEPER_URL                 (required, e.g. https://<mini-host>.<your-tailnet>.ts.net:8448/v1)
  *   BEEPER_ACCESS_TOKEN
  *   CONVEX_INGEST_URL          base URL for /beeper/* (no trailing path)
  *   BEEPER_INGEST_SECRET

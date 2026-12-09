@@ -2,7 +2,7 @@
 
 Comma is Milad's messaging client for iMessage, Slack and Gmail. One list holds every conversation, one triage gesture settles it, and Mail has its own workspace.
 
-Convex is the hub (`convex/comma`, tables in `convex/schema/comma`). Every client reads and sends through it, and Convex itself reads and sends Slack and Gmail. The Mac Mini runs the iMessage side and the model work. The Bun server binds to loopback, and Tailscale Serve exposes it to the tailnet at `https://milads-mac-mini.taild31e9a.ts.net:8447`.
+Convex is the hub (`convex/comma`, tables in `convex/schema/comma`). Every client reads and sends through it, and Convex itself reads and sends Slack and Gmail. The Mac Mini runs the iMessage side and the model work. The Bun server binds to loopback, and Tailscale Serve exposes it to the tailnet at `https://<mini-host>.<your-tailnet>.ts.net:8447`.
 
 The vocabulary (conversation, route, outbox lane, settle) is defined in [CONTEXT.md](CONTEXT.md). Agent rules and gotchas are in [AGENTS.md](AGENTS.md).
 
@@ -104,4 +104,4 @@ The Mini's HTTP server has no application-level authentication. Keep `HOST=127.0
 /Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg --yes --https=8447 http://127.0.0.1:8377
 ```
 
-Clients use `https://milads-mac-mini.taild31e9a.ts.net:8447`. Port 8377 must not listen on LAN or tailnet interfaces.
+Clients use `https://<mini-host>.<your-tailnet>.ts.net:8447`. Port 8377 must not listen on LAN or tailnet interfaces.

@@ -4,10 +4,11 @@
  */
 import { chromium } from "@playwright/test";
 import { cachedChromium } from "../chromium";
+import { productionUrl } from "../../scripts/deployment/runtime";
 
 const args = new Map<string, string>();
 for (let i = 2; i < Bun.argv.length; i += 2) args.set(Bun.argv[i].replace(/^--/, ""), Bun.argv[i + 1]);
-const url = args.get("url") ?? "https://milads-mac-mini.taild31e9a.ts.net:8447";
+const url = args.get("url") ?? await productionUrl();
 const seconds = Number(args.get("seconds") ?? 8);
 
 const browser = await chromium.launch({ executablePath: cachedChromium() });

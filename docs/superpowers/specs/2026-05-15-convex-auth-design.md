@@ -12,12 +12,12 @@
 2. Open a Convex WebSocket and call every `query`, `mutation`, and `action` directly — including the agentic ("LLM brain") functions, which spend tokens against Milad's API budgets and could be weaponized for arbitrary prompts.
 3. Read all personal data (Todoist sync, routines, agentic state).
 
-The app is single-user and not intended for distribution. The goal is to lock it down to exactly one identity: `milad@afternoonumbrellafriends.com`.
+The app is single-user and not intended for distribution. The goal is to lock it down to exactly one identity: `<owner-email>`.
 
 ## Goals
 
 - Authentication enforced at the Convex function layer, not just the frontend.
-- Sign-in via Google OAuth using the personal `milad@afternoonumbrellafriends.com` account.
+- Sign-in via Google OAuth using the personal `<owner-email>` account.
 - Single-email whitelist: any other Google identity that completes the OAuth round-trip is rejected before a session is issued and again on every subsequent function call.
 - Default-locked: any future `query`/`mutation`/`action` added to the codebase is auth-required unless explicitly marked public.
 - Existing Todoist webhook (HMAC-validated `httpAction`) stays publicly reachable.
@@ -51,7 +51,7 @@ Browser ── Google OAuth ──▶ Convex Auth ── session token ──▶
   1. Calls `await ctx.auth.getUserIdentity()`.
   2. Throws `ConvexError("Unauthorized")` if `identity` is null or `identity.email !== ALLOWED_EMAIL`.
   3. Passes `ctx` and `args` through to the wrapped handler.
-- **`ALLOWED_EMAIL` constant** lives in `convex/_lib/authed.ts` as a hard-coded string literal: `"milad@afternoonumbrellafriends.com"`. Not env-driven, because env-driven introduces a "what if unset" failure mode that silently degrades to "anyone allowed."
+- **`ALLOWED_EMAIL` constant** lives in `convex/_lib/authed.ts` as a hard-coded string literal: `"<owner-email>"`. Not env-driven, because env-driven introduces a "what if unset" failure mode that silently degrades to "anyone allowed."
 
 ### Modified files
 
@@ -116,7 +116,7 @@ No existing table is modified. No `userId` foreign keys are added. The whitelist
 - **No automated end-to-end OAuth test.** Manual verification on a real deploy:
   1. Deploy to Heroku.
   2. Open the Heroku URL in an incognito window → sign-in screen renders, no data hooks fire.
-  3. Sign in as `milad@afternoonumbrellafriends.com` → app loads, existing views work.
+  3. Sign in as `<owner-email>` → app loads, existing views work.
   4. Sign out → app blanks to sign-in screen.
   5. Sign in with a different Google account → "Not authorized" message, no `users` row created.
 

@@ -10,7 +10,7 @@ fronting the Mac Mini's BlueBubbles. Read `CONTEXT.md` for the domain model/voca
   `master-db/apps/imsg`. The pre-migration standalone repo is parked at
   `~/Programming/Repos/imsg.pre-migration-backup` on both machines.
 - **The server runs ONLY on the Mini.** Every client uses
-  `https://milads-mac-mini.taild31e9a.ts.net:8447` (web/PWA/desktop) or Expo Go; there is no
+  `https://<mini-host>.<your-tailnet>.ts.net:8447` (web/PWA/desktop) or Expo Go; there is no
   resident laptop server, so the Mini's Overlay DB lives in one place. Branches
   changing server code use the deployment command's scratch DB mode.
 - Client: `client/` (Expo, SDK **57**). Expo Go from the App Store runs exactly one SDK, so
@@ -94,13 +94,14 @@ and Restart banners.
   files and the SPA, with a 404 boundary for unknown `/api/*` paths. Feature REST routes and
   `/events` are gone; the bridge still uses the local services directly.
 - **Agents call authed functions as Milad** from the repo root with
-  `bunx convex run --identity '{"subject":"agent","email":"milad@afternoonumbrellafriends.com"}' <fn> '<args>'`;
+  `bunx convex run --identity '{"subject":"agent","email":"<owner-email>"}' <fn> '<args>'`,
+  with `<owner-email>` set to `ALLOWED_EMAIL` from `convex/_lib/authed.ts`;
   the `authed*` guards accept that admin identity. A plain `convex run` is rejected as Unauthorized.
   Reads are free. Writes (outbox commands) change real data: only for what Milad asked.
   `bun scripts/settle.ts <conversationId|name> ...` settles conversations the way ⌘E does and reports
   Convex's answer.
 - Convex functions deploy separately from the repo root with
-  `CONVEX_DEPLOYMENT=dev:shiny-gerbil-853 bunx convex dev --once`. A push to main deploys only imsg.
+  `CONVEX_DEPLOYMENT=dev:<comma-deployment> bunx convex dev --once`. A push to main deploys only imsg.
 
 ## Gotchas
 

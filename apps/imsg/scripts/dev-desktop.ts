@@ -1,11 +1,10 @@
 import { resolve } from "node:path";
-import { DEFAULT_PRODUCTION_URL } from "./deployment/branch-core";
 import { prepareDesktopConfig } from "./deployment/desktop-config";
-import { currentGitIdentity, flagValue, hasFlag, IMSG_ROOT, shellQuote } from "./deployment/runtime";
+import { currentGitIdentity, flagValue, hasFlag, IMSG_ROOT, productionUrl, shellQuote } from "./deployment/runtime";
 
 const dryRun = hasFlag("--dry-run");
 const identity = await currentGitIdentity(false);
-const previewUrl = flagValue("--url") ?? Bun.env.COMMA_PREVIEW_URL ?? DEFAULT_PRODUCTION_URL;
+const previewUrl = flagValue("--url") ?? Bun.env.COMMA_PREVIEW_URL ?? await productionUrl();
 const config = await prepareDesktopConfig(identity, previewUrl, {
   dryRun,
   iconSource: flagValue("--icon"),

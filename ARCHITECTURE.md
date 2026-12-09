@@ -12,7 +12,7 @@ A personal database that mirrors Todoist into Convex, then layers a `routines` s
 flowchart LR
     User([You])
     UI["React app<br/>(Vite + Wouter + shadcn/ui)"]
-    ConvexFns["Convex backend<br/>shiny-gerbil-853.convex.cloud"]
+    ConvexFns["Convex backend<br/><comma-deployment>.convex.cloud"]
     ConvexDB[("Convex DB<br/>15 tables")]
     Todoist["Todoist API v1<br/>+ webhooks"]
     Heroku["Heroku<br/>(static host)"]
@@ -225,7 +225,7 @@ flowchart TD
 
 | Component | Where | Trigger |
 |---|---|---|
-| Convex functions + DB | `shiny-gerbil-853.convex.cloud` | `bunx convex deploy` |
+| Convex functions + DB | `<comma-deployment>.convex.cloud` | `bunx convex deploy` |
 | Frontend (static) | Heroku via `heroku.yml` + `Dockerfile` | Heroku push |
 | Local dev — backend | `bunx convex dev` (watch) | manual |
 | Local dev — frontend | `bun --cwd app dev` (Vite on :3000) | manual |

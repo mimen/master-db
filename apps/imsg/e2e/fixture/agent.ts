@@ -235,13 +235,13 @@ export function createAgentFixture(drafts: AgentDraftPort, stepMs = 400, seeds: 
       }
       if (/guest list/i.test(args.text)) {
         upsert(chatId, `${turn}-reply`, { kind: "assistant", streaming: false,
-          text: "Jesse wants himself and **Rebecca Berens** (rebeccaberens@gmail.com) on the list." });
+          text: "Jesse wants himself and **Rebecca Moreau** (rebecca@guest.test) on the list." });
         upsert(chatId, `${turn}-question`, { kind: "question", requestId: `${turn}-question`, questions: [GUEST_QUESTION], status: "pending" });
         patchChat(chatId, { state: "waiting_input" });
         return;
       }
       upsert(chatId, `${turn}-reply`, { kind: "assistant", streaming: false,
-        text: "Here is what the thread says.\n\n- Two spots asked for\n- Rebecca's email is `rebeccaberens@gmail.com`\n\n```\nFreaquency 10/31: Jesse, Rebecca Berens\n```" });
+        text: "Here is what the thread says.\n\n- Two spots asked for\n- Rebecca's email is `rebecca@guest.test`\n\n```\nFreaquency 10/31: Jesse, Rebecca Moreau\n```" });
       endTurn(live, `${turn}-end`);
     });
     return chatId;

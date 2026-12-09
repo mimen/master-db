@@ -6,8 +6,8 @@ import { vi } from "vitest";
  * deploys it.
  */
 
-export const MAILBOX = "milad@afternoonumbrellafriends.com";
-export const ALIAS = "milad@auf.network";
+export const MAILBOX = "milad@auf.test";
+export const ALIAS = "milad@alias.test";
 export const REFRESH_TOKEN = "1//fake-refresh";
 
 /** One message in the fake mailbox. Headers are the RFC 5322 ones Gmail returns; bodies are served on a full read. */

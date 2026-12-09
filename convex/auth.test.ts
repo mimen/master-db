@@ -95,7 +95,7 @@ describe("authorizeTailnet", () => {
     const t = convexTest(schema, modules);
     const result = await t.action(authorize, { secret: "correct-secret" });
     const user = await t.run((ctx) => result ? ctx.db.get(result.userId) : Promise.resolve(null));
-    expect(user?.email).toBe("milad@afternoonumbrellafriends.com");
+    expect(user?.email).toBe(ALLOWED_EMAIL);
   });
 
   test.each(["wrong-secret", "", undefined])("rejects %s without creating an account", async (secret) => {

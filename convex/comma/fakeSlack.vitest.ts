@@ -23,7 +23,7 @@ export type FakeChannel = { id: string; type: "im" | "mpim" | "channel"; name?: 
 
 export class FakeSlack {
   readonly calls: { method: string; params: Params; token: string | null }[] = [];
-  readonly users = new Map<string, FakeUser>([[MILAD, { id: MILAD, name: "Milad", email: "milad@afternoonumbrellafriends.com" }]]);
+  readonly users = new Map<string, FakeUser>([[MILAD, { id: MILAD, name: "Milad", email: "milad@auf.test" }]]);
   readonly channels = new Map<string, FakeChannel>();
   /** Items per page on every paged read, small enough that tests cross pages. */
   pageSize = 200;

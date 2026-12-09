@@ -2,8 +2,8 @@
 
 Comma reads two mailboxes, each through its own OAuth app:
 
-- The Google Workspace mailbox, `milad@afternoonumbrellafriends.com`, connects through an internal app in the Cloud project `comma-auf`, owned by the `afternoonumbrellafriends.com` organization. An internal app serves only that Workspace's users. Google does not review it, and its refresh tokens do not expire on a timer. Its client is `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
-- The gmail.com mailbox, `miladmaaan@gmail.com`, cannot use an internal app. It connects through a second, external app in Testing mode, in its own project, `comma-personal`. A project has one consent-screen audience, so the external app cannot share the internal app's project. Google ends a Testing-mode grant 7 days after consent, so this mailbox needs a reconnect every week until Google verifies the app. Its client is `GOOGLE_PERSONAL_CLIENT_ID` and `GOOGLE_PERSONAL_CLIENT_SECRET`, and its push topic is `GMAIL_PERSONAL_PUSH_TOPIC`.
+- The Google Workspace mailbox, `<owner-email>`, connects through an internal app in the Cloud project `comma-auf`, owned by the `afternoonumbrellafriends.com` organization. An internal app serves only that Workspace's users. Google does not review it, and its refresh tokens do not expire on a timer. Its client is `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+- The gmail.com mailbox, `<personal-gmail>`, cannot use an internal app. It connects through a second, external app in Testing mode, in its own project, `comma-personal`. A project has one consent-screen audience, so the external app cannot share the internal app's project. Google ends a Testing-mode grant 7 days after consent, so this mailbox needs a reconnect every week until Google verifies the app. Its client is `GOOGLE_PERSONAL_CLIENT_ID` and `GOOGLE_PERSONAL_CLIENT_SECRET`, and its push topic is `GMAIL_PERSONAL_PUSH_TOPIC`.
 
 Settings has a row for each: **Gmail** and **Personal Gmail**. Connect names the app, the OAuth state carries it to the callback, and the mailbox's account row stores it with the grant time (`gmailGrant`), so every refresh uses the same client. For the personal mailbox, Settings counts down to the weekly reconnect. With both connected, Mail shows a chip per mailbox (All, AUF, Personal), and a reply goes out from the mailbox its thread belongs to.
 
@@ -17,7 +17,7 @@ Attachments come and go with the mail:
 - An image the HTML shows through `cid:` stays out of the file tiles. The cleaner turns its `src` into `data-comma-cid`, and the reader swaps in the stored bytes as a `data:` URL, which the frame's CSP already allows. The sandbox and the CSP are unchanged.
 - A send can carry stored files (`email.attachments`, by storage id): an upload from **Attach**, or a file already in the thread. It goes out as multipart/mixed through the upload endpoint, at most 25 MB in all.
 - Each message has its own **Reply**, **Reply all** and **Forward**. Reply all leaves out the mailbox's own addresses (`selfHandles`). **Reply all with attachments** opens reply all with every distinct file in the thread checked. **Forward** and **New email** send `sendEmail`, which starts a new thread from a mailbox; New email picks the mailbox under From.
-- Messages stored before attachments have none until the files backfill re-reads their threads. It has not been run. Start it once with `CONVEX_DEPLOYMENT=dev:shiny-gerbil-853 bunx convex run comma/gmailSync:startFilesBackfill '{}'` after the functions deploy. Re-reading a thread writes nothing twice.
+- Messages stored before attachments have none until the files backfill re-reads their threads. It has not been run. Start it once with `CONVEX_DEPLOYMENT=dev:<comma-deployment> bunx convex run comma/gmailSync:startFilesBackfill '{}'` after the functions deploy. Re-reading a thread writes nothing twice.
 
 How the mailbox reaches Comma:
 
@@ -27,14 +27,14 @@ How the mailbox reaches Comma:
 
 ## Setup
 
-Run these in order. Comma's production is the Convex deployment `dev:shiny-gerbil-853` (production despite the prefix), whose site is `https://shiny-gerbil-853.convex.site`. Never use `--prod`: it names a different deployment. The commands below use the project id `comma-auf`. Pick another id if that one is taken, and use it everywhere it appears.
+Run these in order. Comma's production is the Convex deployment `dev:<comma-deployment>` (production despite the prefix), whose site is `https://<comma-deployment>.convex.site`. The real name is `CONVEX_DEPLOYMENT` in the primary checkout's `.env.local`; this public repository uses `<comma-deployment>` in its place. Never use `--prod`: it names a different deployment. The commands below use the project id `comma-auf`. Pick another id if that one is taken, and use it everywhere it appears.
 
 1. Confirm that Milad administers the `afternoonumbrellafriends.com` Google Workspace (open question 2 in the plan). An internal app needs a Cloud project inside that organization. If he is not an admin, stop: the mailbox would need an external app with a weekly reconnect, which this setup does not cover.
-2. Deploy the Convex functions from the repo root with `CONVEX_DEPLOYMENT=dev:shiny-gerbil-853 bunx convex dev --once`. Then check both URLs:
+2. Deploy the Convex functions from the repo root with `CONVEX_DEPLOYMENT=dev:<comma-deployment> bunx convex dev --once`. Then check both URLs:
 
    ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://shiny-gerbil-853.convex.site/comma/gmail/push
-   curl -s -o /dev/null -w '%{http_code}\n' https://shiny-gerbil-853.convex.site/comma/oauth/google/callback
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<comma-deployment>.convex.site/comma/gmail/push
+   curl -s -o /dev/null -w '%{http_code}\n' https://<comma-deployment>.convex.site/comma/oauth/google/callback
    ```
 
    The push URL prints `500` until `GMAIL_PUSH_SERVICE_ACCOUNT` is set (step 7) and `401` after. The callback prints `400`. A `404` from either means the route is not deployed.
@@ -48,10 +48,10 @@ Run these in order. Comma's production is the Convex deployment `dev:shiny-gerbi
 
    If `pubsub.googleapis.com` asks for billing, link a billing account to the project. The push volume stays inside Pub/Sub's free tier.
 4. In the Cloud console (<https://console.cloud.google.com/auth/overview?project=comma-auf>), set up the Google Auth Platform:
-   - **Branding**: app name `Comma`, support email `milad@afternoonumbrellafriends.com`.
+   - **Branding**: app name `Comma`, support email `<owner-email>`.
    - **Audience**: User type **Internal**.
    - **Data access**: add the scopes `openid`, `.../auth/userinfo.email` and `https://www.googleapis.com/auth/gmail.modify`.
-5. Under **Clients**, choose **Create client**, then **Web application**, and name it `Comma Convex`. Add exactly one authorized redirect URI: `https://shiny-gerbil-853.convex.site/comma/oauth/google/callback`. Copy the client ID and client secret into a new 1Password item in `Sol` named `Comma Gmail App`, and add the item to the credential map.
+5. Under **Clients**, choose **Create client**, then **Web application**, and name it `Comma Convex`. Add exactly one authorized redirect URI: `https://<comma-deployment>.convex.site/comma/oauth/google/callback`. Copy the client ID and client secret into a new 1Password item in `Sol` named `Comma Gmail App`, and add the item to the credential map.
 6. Create the topic, let Gmail publish to it, and create the push subscription with an authenticated service account:
 
    ```bash
@@ -60,9 +60,9 @@ Run these in order. Comma's production is the Convex deployment `dev:shiny-gerbi
      --member serviceAccount:gmail-api-push@system.gserviceaccount.com --role roles/pubsub.publisher
    gcloud iam service-accounts create comma-gmail-push --display-name "Comma Gmail push" --project comma-auf
    gcloud pubsub subscriptions create comma-gmail-push --project comma-auf --topic comma-gmail \
-     --push-endpoint https://shiny-gerbil-853.convex.site/comma/gmail/push \
+     --push-endpoint https://<comma-deployment>.convex.site/comma/gmail/push \
      --push-auth-service-account comma-gmail-push@comma-auf.iam.gserviceaccount.com \
-     --push-auth-token-audience https://shiny-gerbil-853.convex.site/comma/gmail/push \
+     --push-auth-token-audience https://<comma-deployment>.convex.site/comma/gmail/push \
      --ack-deadline 10
    ```
 
@@ -70,14 +70,14 @@ Run these in order. Comma's production is the Convex deployment `dev:shiny-gerbi
 7. Set the Convex environment variables on production. `COMMA_TOKEN_KEY` is already set for Slack and seals Gmail's tokens too.
 
    ```bash
-   export CONVEX_DEPLOYMENT=dev:shiny-gerbil-853
-   bunx convex env set GOOGLE_CLIENT_ID "$(op read 'op://Sol/Comma Gmail App/client id')"
-   bunx convex env set GOOGLE_CLIENT_SECRET "$(op read 'op://Sol/Comma Gmail App/client secret')"
+   export CONVEX_DEPLOYMENT=dev:<comma-deployment>
+   bunx convex env set GOOGLE_CLIENT_ID "$(op read 'op://<vault>/<gmail-app-item>/client id')"
+   bunx convex env set GOOGLE_CLIENT_SECRET "$(op read 'op://<vault>/<gmail-app-item>/client secret')"
    bunx convex env set GMAIL_PUSH_TOPIC projects/comma-auf/topics/comma-gmail
    bunx convex env set GMAIL_PUSH_SERVICE_ACCOUNT comma-gmail-push@comma-auf.iam.gserviceaccount.com
    ```
 
-8. Connecting starts the backfill against production data, so confirm with Milad before this step. In Comma, open **Settings**, then **Accounts**, then **Connect Gmail**, and approve as `milad@afternoonumbrellafriends.com`. The tab ends on "Gmail is connected", and Settings shows the mailbox as connected.
+8. Connecting starts the backfill against production data, so confirm with Milad before this step. In Comma, open **Settings**, then **Accounts**, then **Connect Gmail**, and approve as `<owner-email>`. The tab ends on "Gmail is connected", and Settings shows the mailbox as connected.
 9. Check the result:
    - Send the mailbox a message from another account. It shows in Mail within a minute.
    - Archive a thread in Gmail. Comma settles it.
@@ -98,10 +98,10 @@ Run these after the Workspace setup above. The commands use the project id `comm
    ```
 
 2. In the Cloud console (<https://console.cloud.google.com/auth/overview?project=comma-personal>), set up the Google Auth Platform:
-   - **Branding**: app name `Comma`, support email `miladmaaan@gmail.com`.
-   - **Audience**: User type **External**, publishing status **Testing**. Under **Test users**, add `miladmaaan@gmail.com`. Only test users can consent while the app is in Testing.
+   - **Branding**: app name `Comma`, support email `<personal-gmail>`.
+   - **Audience**: User type **External**, publishing status **Testing**. Under **Test users**, add `<personal-gmail>`. Only test users can consent while the app is in Testing.
    - **Data access**: add the same scopes as the Workspace app: `openid`, `.../auth/userinfo.email` and `https://www.googleapis.com/auth/gmail.modify`.
-3. Under **Clients**, choose **Create client**, then **Web application**, and name it `Comma Convex`. Add exactly one authorized redirect URI, the same one as the Workspace app: `https://shiny-gerbil-853.convex.site/comma/oauth/google/callback`. Copy the client ID and client secret into a new 1Password item in `Sol` named `Comma Gmail Personal App`, and add the item to the credential map.
+3. Under **Clients**, choose **Create client**, then **Web application**, and name it `Comma Convex`. Add exactly one authorized redirect URI, the same one as the Workspace app: `https://<comma-deployment>.convex.site/comma/oauth/google/callback`. Copy the client ID and client secret into a new 1Password item in `Sol` named `Comma Gmail Personal App`, and add the item to the credential map.
 4. Gmail publishes a mailbox's changes only to a topic in its OAuth app's project, so the personal mailbox needs its own topic. The push subscription lives in `comma-auf` and attaches to that topic across projects, so it pushes with the same service account and audience that Convex already checks:
 
    ```bash
@@ -110,9 +110,9 @@ Run these after the Workspace setup above. The commands use the project id `comm
      --member serviceAccount:gmail-api-push@system.gserviceaccount.com --role roles/pubsub.publisher
    gcloud pubsub subscriptions create comma-gmail-personal-push --project comma-auf \
      --topic projects/comma-personal/topics/comma-gmail \
-     --push-endpoint https://shiny-gerbil-853.convex.site/comma/gmail/push \
+     --push-endpoint https://<comma-deployment>.convex.site/comma/gmail/push \
      --push-auth-service-account comma-gmail-push@comma-auf.iam.gserviceaccount.com \
-     --push-auth-token-audience https://shiny-gerbil-853.convex.site/comma/gmail/push \
+     --push-auth-token-audience https://<comma-deployment>.convex.site/comma/gmail/push \
      --ack-deadline 10
    ```
 
@@ -120,14 +120,14 @@ Run these after the Workspace setup above. The commands use the project id `comm
 5. Set the Convex environment variables on production:
 
    ```bash
-   export CONVEX_DEPLOYMENT=dev:shiny-gerbil-853
-   bunx convex env set GOOGLE_PERSONAL_CLIENT_ID "$(op read 'op://Sol/Comma Gmail Personal App/client id')"
-   bunx convex env set GOOGLE_PERSONAL_CLIENT_SECRET "$(op read 'op://Sol/Comma Gmail Personal App/client secret')"
+   export CONVEX_DEPLOYMENT=dev:<comma-deployment>
+   bunx convex env set GOOGLE_PERSONAL_CLIENT_ID "$(op read 'op://<vault>/<personal-gmail-app-item>/client id')"
+   bunx convex env set GOOGLE_PERSONAL_CLIENT_SECRET "$(op read 'op://<vault>/<personal-gmail-app-item>/client secret')"
    bunx convex env set GMAIL_PERSONAL_PUSH_TOPIC projects/comma-personal/topics/comma-gmail
    ```
 
-6. Connecting starts the backfill, so confirm with Milad first. In Comma, open **Settings**, then **Accounts**, then **Connect Personal Gmail**, and approve as `miladmaaan@gmail.com`. Google warns that the app is unverified; continue past the warning. Settings shows the mailbox with "Reconnect within 7 days".
-7. Check the result: send `miladmaaan@gmail.com` a message, and it shows in Mail under the **Personal** chip within a minute. Reply from Comma, and Gmail's **Show original** shows `From: miladmaaan@gmail.com`.
+6. Connecting starts the backfill, so confirm with Milad first. In Comma, open **Settings**, then **Accounts**, then **Connect Personal Gmail**, and approve as `<personal-gmail>`. Google warns that the app is unverified; continue past the warning. Settings shows the mailbox with "Reconnect within 7 days".
+7. Check the result: send `<personal-gmail>` a message, and it shows in Mail under the **Personal** chip within a minute. Reply from Comma, and Gmail's **Show original** shows `From: <personal-gmail>`.
 
 Every week, Settings counts down. Choose **Reconnect** on **Personal Gmail** before the count ends. Reconnecting runs the same consent and restarts the 7 days. If the count ends first, the next refresh fails with `invalid_grant` and the mailbox shows **Reconnect**, as below. Mail already in Comma stays. New mail waits in Gmail, and the backfill that every connect starts reads it.
 

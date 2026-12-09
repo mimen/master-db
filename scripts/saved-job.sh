@@ -31,14 +31,15 @@ fail() {
 
 # Secrets are read here, not from bun: op spawned from bun under launchd hangs.
 secret() { "$OP" read "$1" </dev/null 2>/dev/null; }
-SAVED_INGEST_SECRET=$(secret "op://Sol/Saved Ingest Secret/credential")
+# 1Password references come from the environment, so vault and item names stay out of this public repository.
+SAVED_INGEST_SECRET=$(secret "${SAVED_INGEST_SECRET_REF:?set SAVED_INGEST_SECRET_REF to the op:// reference of the saved-ingest secret}")
 [ -z "$SAVED_INGEST_SECRET" ] && { echo "ERROR: op read Saved Ingest Secret failed" >&2; fail 3; }
 export SAVED_INGEST_SECRET
 
 case "$JOB" in
   x)
     for pair in X_API_KEY:api_key X_API_SECRET:api_secret X_ACCESS_TOKEN:access_token X_ACCESS_SECRET:access_secret; do
-      value=$(secret "op://Sol/X API sproutbeats/${pair#*:}")
+      value=$(secret "${X_API_ITEM_REF:?set X_API_ITEM_REF to the op://<vault>/<item> holding the X API keys}/${pair#*:}")
       [ -z "$value" ] && { echo "ERROR: op read X API sproutbeats/${pair#*:} failed" >&2; fail 3; }
       export "${pair%%:*}=$value"
     done

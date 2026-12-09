@@ -139,7 +139,7 @@ test("mail-from-chip: a reply shows the mailbox it goes out from, fixed; with on
   await reader.getByRole("button", { name: "Reply to the message from Sam Lee" }).click();
   const composer = page.getByTestId("email-composer");
   const from = composer.getByTestId("from-chip");
-  await expect(from).toHaveAccessibleName("From AUF, milad@afternoonumbrellafriends.com");
+  await expect(from).toHaveAccessibleName("From AUF, milad@auf.test");
   await expect(composer.getByRole("button", { name: /^From / }), "a reply cannot change its mailbox").toHaveCount(0);
 
   await desk.request.post("/__fixture/reset");
@@ -178,7 +178,7 @@ test("mail-forward: Forward quotes the original under a note, carries its files,
     email: { to: ["carlos@books.test"], cc: [], subject: "Fwd: Invoice #42 for Saturday",
       attachments: [{ storageId: "mail-invoice-42.pdf", filename: "invoice-42.pdf", mimeType: "application/pdf" }] },
   });
-  expect(payload.text).toMatch(/^Carlos, for the books\.\n\n---------- Forwarded message ---------\nFrom: Rosa Diaz <rosa@venue\.test>\nDate: .+\nSubject: Invoice #42 for Saturday\nTo: milad@afternoonumbrellafriends\.com, Sam Lee <sam@venue\.test>\nCc: Dana Ortiz <dana@venue\.test>\n\nHi Milad, invoice #42/);
+  expect(payload.text).toMatch(/^Carlos, for the books\.\n\n---------- Forwarded message ---------\nFrom: Rosa Diaz <rosa@venue\.test>\nDate: .+\nSubject: Invoice #42 for Saturday\nTo: milad@auf\.test, Sam Lee <sam@venue\.test>\nCc: Dana Ortiz <dana@venue\.test>\n\nHi Milad, invoice #42/);
 });
 
 test("mail-compose: New email picks its mailbox, takes chips, and sends a new thread from it", async ({ desk }) => {
@@ -190,9 +190,9 @@ test("mail-compose: New email picks its mailbox, takes chips, and sends a new th
   await expect(page.getByRole("dialog", { name: "New email" })).toBeVisible();
   await expect(composer.getByRole("textbox", { name: "To", exact: true })).toBeFocused();
   const from = composer.getByTestId("from-chip");
-  await expect(from).toHaveAccessibleName("From AUF, milad@afternoonumbrellafriends.com");
+  await expect(from).toHaveAccessibleName("From AUF, milad@auf.test");
   await from.click();
-  await expect(from).toHaveAccessibleName("From Personal, miladmaaan@gmail.com");
+  await expect(from).toHaveAccessibleName("From Personal, milad@personal.test");
   await composer.getByRole("textbox", { name: "To", exact: true }).fill("Jordan Kim <jordan@agency.test>;");
   await expect.poll(() => chips(composer, "To")).toEqual(["Jordan Kim"]);
   await composer.getByLabel("Subject").fill("Dinner Friday?");

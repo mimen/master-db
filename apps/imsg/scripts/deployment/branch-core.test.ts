@@ -32,8 +32,10 @@ function manifest(lastActivityAt = "2026-08-20T12:00:00.000Z") {
     identity,
     port: 9001,
     backendMode: "production-proxy",
+    host: "mini.example",
     deployedAt: new Date(lastActivityAt),
     desktopRequired: false,
+    productionUrl: "https://mini.example:8447",
   });
   return value;
 }
@@ -241,12 +243,13 @@ describe("manifest", () => {
     const ui = createBranchManifest({
       identity,
       port: 9001,
+      host: "mini.example",
       backendMode: "production-proxy",
       deployedAt: new Date("2026-08-21T00:00:00Z"),
       desktopRequired: true,
       productionUrl: "https://alternate.example:9443",
     });
-    expect(ui.previewUrl).toBe("https://milads-mac-mini.taild31e9a.ts.net:9001");
+    expect(ui.previewUrl).toBe("https://mini.example:9001");
     expect(ui.backend.warning).toContain("session, release and health routes proxy to the Mini");
     expect(ui.backend.warning).toContain("feature reads and writes use Convex");
     expect(ui.backend.upstreamUrl).toBe("https://alternate.example:9443");
@@ -254,10 +257,12 @@ describe("manifest", () => {
     const scratch = createBranchManifest({
       identity,
       port: 9002,
+      host: "mini.example",
       backendMode: "scratch",
       deployedAt: new Date("2026-08-21T00:00:00Z"),
       desktopRequired: false,
       scratchDbPath: "/tmp/ba2a82a6c07a/state/imsg.db",
+      productionUrl: "https://mini.example:8447",
     });
     expect(scratch.backend.scratchDbPath).toBe("/tmp/ba2a82a6c07a/state/imsg.db");
     expect(scratch.backend.warning).toContain("production imsg.db is never opened");

@@ -12,8 +12,8 @@ import {
   pruneVisualProofs,
   regexEscape,
 } from "./deployment/verify-core";
+import { productionUrl } from "./deployment/runtime";
 
-const BASE_URL = process.env.IMSG_TAILNET_URL ?? "https://milads-mac-mini.taild31e9a.ts.net:8447";
 const APP = "/Users/mimen/Applications/Comma.app";
 const EXPECTED_BUNDLE_ID = "com.milad.imsg.desktop";
 const EXPECTED_VISUAL_TEXT = process.env.COMMA_VERIFY_EXPECT_TEXT ?? "Needs you";
@@ -38,8 +38,8 @@ function fail(message: string): never {
   throw new Error(`deploy verify: ${message}`);
 }
 
-async function checkedFetch(path: string): Promise<Response> {
-  const response = await fetch(new URL(path, BASE_URL), { signal: AbortSignal.timeout(15_000) });
+async function checkedFetch(baseUrl: string, path: string): Promise<Response> {
+  const response = await fetch(new URL(path, baseUrl), { signal: AbortSignal.timeout(15_000) });
   if (!response.ok) fail(`${path} returned HTTP ${response.status}`);
   return response;
 }
@@ -82,6 +82,7 @@ function readProof(path: string): VisualProof | null {
 }
 
 async function main(): Promise<void> {
+  const baseUrl = await productionUrl();
   const appExecutable = plistField(APP, "CFBundleExecutable");
   const appBinary = join(APP, "Contents/MacOS", appExecutable);
   const installedSha = plistField(APP, "CommaSourceSHA");
@@ -93,9 +94,9 @@ async function main(): Promise<void> {
   if (processCount !== 1) fail(`expected exactly one canonical installed Comma process, found ${processCount}`);
 
   const [rootResponse, webResponse, shellResponse] = await Promise.all([
-    checkedFetch("/"),
-    checkedFetch("/api/deploy/status"),
-    checkedFetch("/api/desktop-release"),
+    checkedFetch(baseUrl, "/"),
+    checkedFetch(baseUrl, "/api/deploy/status"),
+    checkedFetch(baseUrl, "/api/desktop-release"),
   ]);
   const html = await rootResponse.text();
   const entryAsset = parseEntryAsset(html);
@@ -104,7 +105,7 @@ async function main(): Promise<void> {
   const shellRelease = parseShellRelease(JSON.parse(await shellResponse.text()) as object);
   if (embeddedSha !== webRelease.webSha) fail("HTML release SHA does not match /api/deploy/status");
 
-  const entryResponse = await checkedFetch(entryAsset);
+  const entryResponse = await checkedFetch(baseUrl, entryAsset);
   const cacheControl = entryResponse.headers.get("cache-control") ?? "";
   if (!cacheControl.includes("immutable")) fail("entry asset is not served with immutable caching");
   const entryBytes = await entryResponse.text();
@@ -115,7 +116,7 @@ async function main(): Promise<void> {
     executablePath: findCachedChromiumExecutable(CACHE_ROOT),
   });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
-  await page.goto(new URL("/", BASE_URL).toString(), { waitUntil: "domcontentloaded", timeout: 15_000 });
+  await page.goto(new URL("/", baseUrl).toString(), { waitUntil: "domcontentloaded", timeout: 15_000 });
   const root = page.locator("#root");
   await root.waitFor({ state: "visible", timeout: 15_000 });
   await page.getByText(EXPECTED_VISUAL_TEXT, { exact: false }).first().waitFor({
@@ -154,7 +155,7 @@ async function main(): Promise<void> {
   renameSync(proofTemporary, proofPath);
   pruneVisualProofs(proofDir, Number(process.env.COMMA_VISUAL_PROOF_RETENTION ?? "5"));
 
-  console.log(`Production URL: ${BASE_URL}/`);
+  console.log(`Production URL: ${baseUrl}/`);
   console.log(`Rendered visual proof: ${screenshotPath}`);
   console.log(`Web release: ${webRelease.webSha} via ${entryAsset}`);
   console.log(`Shell published: ${shellRelease.sourceSha}`);

@@ -55,11 +55,11 @@ describe("postExport", () => {
     roots.push(root);
     writeFileSync(join(root, "index.html"), '<html><head><script src="/entry.js" defer></script></head><body></body></html>');
 
-    await postExport(root, undefined, "https://shiny-gerbil-853.convex.cloud");
-    await postExport(root, undefined, "https://shiny-gerbil-853.convex.cloud");
+    await postExport(root, undefined, "https://example-123.convex.cloud");
+    await postExport(root, undefined, "https://example-123.convex.cloud");
 
     const html = await Bun.file(join(root, "index.html")).text();
-    const boot = html.indexOf(`new WebSocket("wss://shiny-gerbil-853.convex.cloud/api/${version}/sync")`);
+    const boot = html.indexOf(`new WebSocket("wss://example-123.convex.cloud/api/${version}/sync")`);
     expect(boot).toBeGreaterThan(-1);
     expect(boot).toBeLessThan(html.indexOf('src="/entry.js"'));
     expect(html.indexOf('fetch("/api/convex-token")')).toBeLessThan(html.indexOf('src="/entry.js"'));

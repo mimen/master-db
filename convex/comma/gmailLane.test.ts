@@ -94,7 +94,7 @@ describe("sending email", () => {
     const { headers, parts } = parseRfc822(google.sent[0]!.raw);
     expect(headers).toMatchObject({
       From: `"Milad Imen" <${MAILBOX}>`, To: `"Sam Lee" <${SAM}>`, Cc: "pat@agency.test", Subject: "Re: Doors",
-      "Message-ID": "<comma.s1@afternoonumbrellafriends.com>", "In-Reply-To": "<sam-1@venue.test>", References: "<milad-0@mail.test> <sam-1@venue.test>",
+      "Message-ID": "<comma.s1@auf.test>", "In-Reply-To": "<sam-1@venue.test>", References: "<milad-0@mail.test> <sam-1@venue.test>",
     });
     expect(parts["text/plain"]).toBe("See you at 8.\nBring the rider.");
     expect(parts["text/html"]).toBe('<div dir="ltr">See you at 8.<br>Bring the rider.</div>');
@@ -227,7 +227,7 @@ describe("files, reply all and forward", () => {
     const { headers, parts, files: sentFiles } = parseRfc822(google.sent[0]!.raw);
     expect(headers).toMatchObject({ From: `"Milad Imen" <${MAILBOX}>`, To: `"Carlos" <carlos@books.test>`, Subject: "Fwd: Re: Doors" });
     expect(headers["In-Reply-To"]).toBeUndefined();
-    expect(parts["text/plain"]).toMatch(/^Carlos, for the books\.\n\n---------- Forwarded message ---------\nFrom: Sam Lee <sam@venue\.test>\nDate: .+\nSubject: Re: Doors\nTo: milad@afternoonumbrellafriends\.com\n\nInvoice for Saturday attached\.$/);
+    expect(parts["text/plain"]).toMatch(/^Carlos, for the books\.\n\n---------- Forwarded message ---------\nFrom: Sam Lee <sam@venue\.test>\nDate: .+\nSubject: Re: Doors\nTo: milad@auf\.test\n\nInvoice for Saturday attached\.$/);
     expect(sentFiles.map((file) => [file.filename, file.text])).toEqual([["invoice.pdf", "%PDF invoice"]]);
 
     const row = await outbox("fw1");
@@ -337,14 +337,14 @@ describe("unknown sends", () => {
       platform: "gmail", accountId, gmail: { threadId: "thread-sent-1", subject: "Invoice" }, lastMessage: { guid: "sent-1" },
     });
     expect(google.sent).toHaveLength(1);
-    expect(google.gmailCalls("/messages").filter((call) => call.url.searchParams.get("q") === "rfc822msgid:comma.n1@afternoonumbrellafriends.com")).toHaveLength(1);
+    expect(google.gmailCalls("/messages").filter((call) => call.url.searchParams.get("q") === "rfc822msgid:comma.n1@auf.test")).toHaveLength(1);
   });
 
   test("a new email whose action died after Gmail took it is found by its Message-ID at its lease's expiry, and never sent again", async () => {
     const { t, accountId, outbox } = await connected();
     const now = Date.now();
     google.deliver({ id: "sent-9", threadId: "thread-sent-9", labelIds: ["SENT"], text: "Invoice attached.",
-      headers: { From: MAILBOX, To: "carlos@books.test", Subject: "Invoice", "Message-ID": "<comma.n2@afternoonumbrellafriends.com>" } });
+      headers: { From: MAILBOX, To: "carlos@books.test", Subject: "Invoice", "Message-ID": "<comma.n2@auf.test>" } });
     await t.run((ctx) => ctx.db.insert("comma_outbox", { clientKey: "n2", lane: "gmail", status: "claimed", attempts: 1, leaseUntil: now - 1, claimToken: "dead",
       payload: { kind: "sendEmail", accountId, text: "Invoice attached.", email: { to: ["carlos@books.test"], cc: [], subject: "Invoice" } }, createdAt: now, updatedAt: now }));
     await t.mutation(internal.comma.outbox.claimOutbox, { now, leaseMs: 60_000, limit: 1, lane: "gmail" });
@@ -369,7 +369,7 @@ describe("unknown sends", () => {
       ["m0", "Doors at 8?", undefined], ["m1", "Yes, 8 works.", undefined], ["sent-1", "On my way", undefined],
     ]);
     expect(google.sent).toHaveLength(1);
-    expect(google.gmailCalls("/messages").filter((call) => call.url.searchParams.get("q") === "rfc822msgid:comma.u1@afternoonumbrellafriends.com")).toHaveLength(1);
+    expect(google.gmailCalls("/messages").filter((call) => call.url.searchParams.get("q") === "rfc822msgid:comma.u1@auf.test")).toHaveLength(1);
     await expect(as.mutation(api.comma.pendingSends.retrySend, { clientKey: "u1", retryKey: "u1-again" })).rejects.toThrow("Only a send that did not go out");
   });
 
@@ -485,7 +485,7 @@ describe("archive from Comma", () => {
 });
 
 describe("two mailboxes", () => {
-  const PERSONAL = "miladmaaan@gmail.com";
+  const PERSONAL = "milad@personal.test";
 
   /** The workspace mailbox from `connected`, and a gmail.com one holding the same thread under the same Gmail ids. */
   async function twoMailboxes() {
@@ -518,7 +518,7 @@ describe("two mailboxes", () => {
     await settle(t);
     const { headers } = parseRfc822(google.sent[0]!.raw);
     expect(headers.From).toBe(PERSONAL);
-    expect(headers["Message-ID"]).toBe("<comma.p1@gmail.com>");
+    expect(headers["Message-ID"]).toBe("<comma.p1@personal.test>");
     expect((await personalMessages()).map((row) => row.guid)).toEqual(["m0", "m1", "sent-1"]);
     expect((await messages()).map((row) => row.guid)).toEqual(["m0", "m1"]);
   });

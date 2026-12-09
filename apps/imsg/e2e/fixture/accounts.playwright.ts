@@ -40,14 +40,14 @@ test("Settings connects Gmail in a new tab and disconnects it after a confirm", 
   await expect(consent.getByText("Gmail is connected. You can close this tab.")).toBeVisible();
   await consent.close();
 
-  await expect(gmail.getByText("milad@afternoonumbrellafriends.com", { exact: true })).toBeVisible();
+  await expect(gmail.getByText("milad@auf.test", { exact: true })).toBeVisible();
   await page.screenshot({ path: "/tmp/comma-settings-gmail-connected.png", animations: "disabled" });
   // Slack's row is untouched by Gmail's.
   await expect(page.getByRole("button", { name: "Connect Slack", exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Disconnect Gmail", exact: true }).click();
   await page.getByText("Disconnect", { exact: true }).last().click();
-  await expect(page.getByText("milad@afternoonumbrellafriends.com. Not connected.")).toBeVisible();
+  await expect(page.getByText("milad@auf.test. Not connected.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Reconnect Gmail", exact: true })).toBeVisible();
 });
 
@@ -64,7 +64,7 @@ test("a gmail.com mailbox connects beside the AUF one, counts down to its weekly
     await page.getByRole("button", { name, exact: true }).click();
     await (await tab).close();
   }
-  await expect(page.getByText("miladmaaan@gmail.com. Reconnect within 5 days, Google's weekly limit.")).toBeVisible();
+  await expect(page.getByText("milad@personal.test. Reconnect within 5 days, Google's weekly limit.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Disconnect Gmail", exact: true })).toBeVisible();
   await page.screenshot({ path: "/tmp/comma-settings-personal-gmail.png", animations: "disabled" });
 

@@ -2,8 +2,6 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import {
-  DEFAULT_PREVIEW_HOST,
-  DEFAULT_PRODUCTION_URL,
   allocatePreviewPort,
   backendModeForChanges,
   createBranchManifest,
@@ -25,6 +23,7 @@ import {
   currentGitIdentity,
   flagValue,
   hasFlag,
+  productionUrl,
   run,
   shellQuote,
   tryRun,
@@ -35,7 +34,6 @@ const dryRun = hasFlag("--dry-run");
 const forceDesktop = hasFlag("--desktop");
 const skipPush = hasFlag("--skip-push");
 const sshTarget = flagValue("--host") ?? Bun.env.COMMA_DEPLOY_HOST ?? "macmini";
-const previewHost = Bun.env.COMMA_PREVIEW_HOST ?? DEFAULT_PREVIEW_HOST;
 const remoteHome = dryRun
   ? "/Users/remote"
   : (await run(["ssh", sshTarget, "printenv", "HOME"])).stdout;
@@ -43,7 +41,10 @@ const remoteRoot = Bun.env.COMMA_PREVIEW_ROOT ?? `${remoteHome}/Library/Applicat
 if (!/^\/[A-Za-z0-9._ /-]+$/.test(remoteRoot)) {
   throw new Error("COMMA_PREVIEW_ROOT must be an absolute path containing only letters, digits, spaces, dots, underscores, slashes, and hyphens");
 }
-const productionUrl = Bun.env.COMMA_PRODUCTION_URL ?? DEFAULT_PRODUCTION_URL;
+// A dry run stays offline, so it shows a stand-in host unless IMSG_TAILNET_URL names the real one.
+const miniUrl = dryRun && !process.env.IMSG_TAILNET_URL ? "https://mini.tailnet.example:8447" : await productionUrl(sshTarget);
+const previewHost = Bun.env.COMMA_PREVIEW_HOST ?? new URL(miniUrl).hostname;
+const upstreamUrl = Bun.env.COMMA_PRODUCTION_URL ?? miniUrl;
 const tailscaleBin = Bun.env.TAILSCALE_BIN ?? "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
 if (!dryRun) await assertCleanTree();
@@ -82,7 +83,7 @@ const manifest = createBranchManifest({
   desktopRequired,
   scratchDbPath: backendMode === "scratch" ? scratchDbPath : undefined,
   artifactPath: desktopRequired ? localAppPath : undefined,
-  productionUrl,
+  productionUrl: upstreamUrl,
 });
 
 console.log(manifest.backend.warning);
@@ -235,7 +236,7 @@ async function startRemotePreview(): Promise<void> {
   ];
   const launch = backendMode === "production-proxy"
     ? [
-        `nohup env HOST=127.0.0.1 PORT=${port} STATIC_ROOT="$dir/dist" MANIFEST_PATH="$dir/manifest.json" UPSTREAM_URL=${shellQuote(productionUrl)} zsh -lc ${shellQuote(`exec -a ${shellQuote(processIdentity)} bun ${shellQuote(`${remoteDirectory}/preview-server.ts`)}`)} >"$dir/logs/preview.log" 2>&1 &`,
+        `nohup env HOST=127.0.0.1 PORT=${port} STATIC_ROOT="$dir/dist" MANIFEST_PATH="$dir/manifest.json" UPSTREAM_URL=${shellQuote(upstreamUrl)} zsh -lc ${shellQuote(`exec -a ${shellQuote(processIdentity)} bun ${shellQuote(`${remoteDirectory}/preview-server.ts`)}`)} >"$dir/logs/preview.log" 2>&1 &`,
       ]
     : [
         'cd "$dir/source"',

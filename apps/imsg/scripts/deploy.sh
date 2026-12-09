@@ -10,6 +10,13 @@ ALREADY_SYNCED=0
 if [ "${1:-}" = "--already-synced" ]; then ALREADY_SYNCED=1; shift; fi
 [ "$#" -eq 0 ] || { printf 'unknown deploy argument: %s\n' "$1" >&2; exit 2; }
 cd "$REPO_DIR"
+# The Mini names its own tailnet host, so the tailnet name stays out of the repository.
+TAILSCALE_BIN="${TAILSCALE_BIN:-/Applications/Tailscale.app/Contents/MacOS/Tailscale}"
+if [ -z "${IMSG_TAILNET_URL:-}" ]; then
+  TAILNET_HOST="$("$TAILSCALE_BIN" status --json | plutil -extract Self.DNSName raw -o - -- -)"
+  IMSG_TAILNET_URL="https://${TAILNET_HOST%.}:8447"
+fi
+export COMMA_ARTIFACT_BASE_URL="${COMMA_ARTIFACT_BASE_URL:-$IMSG_TAILNET_URL/api/desktop-release/artifact}"
 DEPLOY_STATE_DIR="${IMSG_DEPLOY_STATE_DIR:-$HOME/Library/Application Support/imsg-deploy}"
 LAST_DEPLOYED_SHA_FILE="$DEPLOY_STATE_DIR/last-deployed-sha"
 WEB_RELEASE_MANIFEST="$DEPLOY_STATE_DIR/web-release.json"
@@ -147,8 +154,6 @@ printf '== Installing production process identities ==\n'
 /bin/bash apps/imsg/scripts/install-mini-launchagents.sh --repo "$REPO_DIR"
 
 printf '== Configuring tailnet HTTPS ==\n'
-TAILSCALE_BIN="${TAILSCALE_BIN:-/Applications/Tailscale.app/Contents/MacOS/Tailscale}"
-IMSG_TAILNET_URL="${IMSG_TAILNET_URL:-https://milads-mac-mini.taild31e9a.ts.net:8447}"
 "$TAILSCALE_BIN" serve --bg --yes --https=8447 http://127.0.0.1:8377
 
 printf '== Restarting production services ==\n'

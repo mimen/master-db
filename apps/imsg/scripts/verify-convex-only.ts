@@ -2,8 +2,11 @@
 // and that Convex itself still rejects callers without a session.
 // Usage: bun scripts/verify-convex-only.ts [origin]
 
-const origin = process.argv[2] ?? "https://milads-mac-mini.taild31e9a.ts.net:8447";
-const convexUrl = "https://shiny-gerbil-853.convex.cloud";
+import { productionUrl } from "./deployment/runtime";
+
+const origin = process.argv[2] ?? await productionUrl();
+const convexUrl = process.env.CONVEX_CLOUD_URL?.replace(/\/+$/, "");
+if (!convexUrl) throw new Error("Set CONVEX_CLOUD_URL (apps/imsg/.env) to the Convex deployment");
 
 const retained = ["/api/health", "/api/convex-token", "/api/deploy/status", "/api/desktop-release"];
 const removed = [

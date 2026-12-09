@@ -10,10 +10,10 @@ The app subscribes, on Milad's behalf, to messages in DMs, group DMs, public and
 
 ## Setup
 
-Run these in order from the repo root. Comma's production is the Convex deployment `dev:shiny-gerbil-853` (production despite the prefix), whose site is `https://shiny-gerbil-853.convex.site`. Never use `--prod`: it names a different deployment.
+Run these in order from the repo root. Comma's production is the Convex deployment `dev:<comma-deployment>` (production despite the prefix), whose site is `https://<comma-deployment>.convex.site`. The real name is `CONVEX_DEPLOYMENT` in the primary checkout's `.env.local`; this public repository uses `<comma-deployment>` in its place. Never use `--prod`: it names a different deployment.
 
-1. Deploy the Convex functions that serve the URLs in `manifest.json` with `CONVEX_DEPLOYMENT=dev:shiny-gerbil-853 bunx convex dev --once`, then check that the events URL answers: `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://shiny-gerbil-853.convex.site/comma/slack/events` prints `500` until the signing secret is set (step 5) and `401` after. A `404` means the route is not deployed.
-2. Create the app at <https://api.slack.com/apps> with **Create New App**, then **From an app manifest**. Pick the `umbrellafriends` workspace and paste `manifest.json`. Slack verifies the events URL only once the signing secret is set, so if it reports the URL as unverified, finish step 5 and press **Retry** on the app's **Event Subscriptions** page.
+1. Deploy the Convex functions that serve the URLs in `manifest.json` with `CONVEX_DEPLOYMENT=dev:<comma-deployment> bunx convex dev --once`, then check that the events URL answers: `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<comma-deployment>.convex.site/comma/slack/events` prints `500` until the signing secret is set (step 5) and `401` after. A `404` means the route is not deployed.
+2. Create the app at <https://api.slack.com/apps> with **Create New App**, then **From an app manifest**. Pick the `umbrellafriends` workspace and paste `manifest.json`, with `your-deployment` replaced by the real deployment name. Slack verifies the events URL only once the signing secret is set, so if it reports the URL as unverified, finish step 5 and press **Retry** on the app's **Event Subscriptions** page.
 3. On the app's **Basic Information** page, copy the Client ID, the Client Secret and the Signing Secret into a new 1Password item in `Sol` named `Comma Slack App`. Add the item to the credential map.
 4. Generate the token key and store it in the same item as `COMMA_TOKEN_KEY`:
 
@@ -24,11 +24,11 @@ Run these in order from the repo root. Comma's production is the Convex deployme
 5. Set the Convex environment variables on production:
 
    ```bash
-   export CONVEX_DEPLOYMENT=dev:shiny-gerbil-853
-   bunx convex env set SLACK_CLIENT_ID "$(op read 'op://Sol/Comma Slack App/client id')"
-   bunx convex env set SLACK_CLIENT_SECRET "$(op read 'op://Sol/Comma Slack App/client secret')"
-   bunx convex env set COMMA_TOKEN_KEY "$(op read 'op://Sol/Comma Slack App/COMMA_TOKEN_KEY')"
-   bunx convex env set SLACK_SIGNING_SECRET "$(op read 'op://Sol/Comma Slack App/signing secret')"
+   export CONVEX_DEPLOYMENT=dev:<comma-deployment>
+   bunx convex env set SLACK_CLIENT_ID "$(op read 'op://<vault>/<slack-app-item>/client id')"
+   bunx convex env set SLACK_CLIENT_SECRET "$(op read 'op://<vault>/<slack-app-item>/client secret')"
+   bunx convex env set COMMA_TOKEN_KEY "$(op read 'op://<vault>/<slack-app-item>/COMMA_TOKEN_KEY')"
+   bunx convex env set SLACK_SIGNING_SECRET "$(op read 'op://<vault>/<slack-app-item>/signing secret')"
    ```
 
 6. In Comma, open **Settings**, then **Accounts**, then **Connect** beside Slack, and approve the install as Milad. The tab ends on "Slack is connected", and Settings shows the workspace as connected. Connecting starts the 90-day backfill, which paces itself under Slack's rate limits; its progress is the `slack:backfill` row in `comma_sync_state` (`step` reaches `done`).

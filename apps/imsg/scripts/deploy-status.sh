@@ -2,7 +2,12 @@
 # Reports deployed, staged, and activated Comma identity from the real surfaces.
 set -euo pipefail
 
-URL="${IMSG_TAILNET_URL:-https://milads-mac-mini.taild31e9a.ts.net:8447}"
+URL="${IMSG_TAILNET_URL:-}"
+if [ -z "$URL" ]; then
+  # The Mini names its own tailnet host, so the tailnet name stays out of the repository.
+  TAILNET_HOST="$(ssh "${COMMA_DEPLOY_HOST:-macmini}" "${TAILSCALE_BIN:-/Applications/Tailscale.app/Contents/MacOS/Tailscale}" status --json | plutil -extract Self.DNSName raw -o - -- -)"
+  URL="https://${TAILNET_HOST%.}:8447"
+fi
 APP="${COMMA_APP:-$HOME/Applications/Comma.app}"
 STAGED="${COMMA_STAGED_APP:-${APP}.staged}"
 ACTIVATION_STATE="${COMMA_ACTIVATION_STATE:-$HOME/Library/Application Support/Comma/activation.json}"

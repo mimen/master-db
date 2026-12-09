@@ -103,7 +103,7 @@ test("agent-pane: ⌘J asks, a question card answers, drafts land in the compose
   await input.press("Enter");
   await expect(pane.getByTestId("agent-user-message")).toHaveText("when did he first ask about tickets?");
   await expect(pane.getByTestId("agent-reply")).toContainText("Here is what the thread says.");
-  await expect(pane.getByTestId("agent-reply").getByText("rebeccaberens@gmail.com")).toBeVisible();
+  await expect(pane.getByTestId("agent-reply").getByText("rebecca@guest.test")).toBeVisible();
   const turn = pane.getByTestId("agent-turn").first();
   await expect(turn.getByRole("button", { name: "Worked for 2m 5s · Opus 5.5" })).toBeVisible();
   await expect(pane.getByRole("button", { name: "Check the guest lists" })).toHaveCount(0);
@@ -128,7 +128,7 @@ test("agent-pane: ⌘J asks, a question card answers, drafts land in the compose
   await expect(pane.getByRole("button", { name: "Copied" })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Here is what the thread says.");
   await pane.getByTestId("agent-code-block").getByRole("button", { name: "Copy code" }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Freaquency 10/31: Jesse, Rebecca Berens");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Freaquency 10/31: Jesse, Rebecca Moreau");
   expect(calls.at(-1)).toMatchObject({ name: "comma/agent:ask", args: { text: "when did he first ask about tickets?", steer: false, model: "claude-opus-5-5", effort: "high" } });
   expect(String(calls.at(-1)!.args.key)).toMatch(/^ask-/);
 
@@ -288,7 +288,7 @@ test("agent-pane: a pasted image, a long paste and a dropped file go with an ask
   await expect(input).toHaveValue("");
   await pane.getByTestId("agent-input-card").evaluate((card) => {
     const data = new DataTransfer();
-    data.items.add(new File(["name,email\nRebecca,rebeccaberens@gmail.com\n"], "guests.csv", { type: "text/csv" }));
+    data.items.add(new File(["name,email\nRebecca,rebecca@guest.test\n"], "guests.csv", { type: "text/csv" }));
     for (const type of ["dragover", "drop"]) card.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
   });
   const staged = pane.getByTestId("agent-staged-attachment");

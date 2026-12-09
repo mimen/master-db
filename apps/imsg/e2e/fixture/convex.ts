@@ -615,12 +615,12 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
       { _id: "account-imessage", platform: "imessage", label: "iMessage", health: "ok", connected: true, createdAt: 1 },
       ...(slackAccount.ever ? [{ _id: "account-slack", platform: "slack", label: "AUF", health: "ok", connected: slackAccount.connected, createdAt: 2 }] : []),
       ...(gmailAccount.ever ? [{
-        _id: "account-gmail", platform: "gmail", label: "milad@afternoonumbrellafriends.com", health: "ok", connected: gmailAccount.connected, createdAt: 3,
-        gmailApp: "workspace", selfHandles: ["milad@afternoonumbrellafriends.com", "milad@auf.network"],
+        _id: "account-gmail", platform: "gmail", label: "milad@auf.test", health: "ok", connected: gmailAccount.connected, createdAt: 3,
+        gmailApp: "workspace", selfHandles: ["milad@auf.test", "milad@alias.test"],
       }] : []),
       ...(personalGmail.ever ? [{
-        _id: "account-gmail-personal", platform: "gmail", label: "miladmaaan@gmail.com", health: "ok", connected: personalGmail.connected, createdAt: 4,
-        gmailApp: "personal", selfHandles: ["miladmaaan@gmail.com"], ...(personalGmail.connected ? { reconnectBy: browserClockNow() + MIDWAY_THROUGH_DAY_FIVE_MS } : {}),
+        _id: "account-gmail-personal", platform: "gmail", label: "milad@personal.test", health: "ok", connected: personalGmail.connected, createdAt: 4,
+        gmailApp: "personal", selfHandles: ["milad@personal.test"], ...(personalGmail.connected ? { reconnectBy: browserClockNow() + MIDWAY_THROUGH_DAY_FIVE_MS } : {}),
       }] : []),
     ],
     // The fixture's Google consent screen approves at once, as the real callback lands the mailbox.
