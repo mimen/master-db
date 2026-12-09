@@ -40,6 +40,8 @@ export const comma_conversations = defineTable(conversationFields)
   /** Finds rows written before accounts; drop after the accounts backfill. */
   .index("by_platform_conversationKey", ["platform", "conversationKey"])
   .index("by_lastMessageAt", ["lastMessageAt"])
+  /** An account's conversations, newest last: the Slack backstop's active ones. */
+  .index("by_platform_account_lastMessageAt", ["platform", "accountId", "lastMessageAt"])
   /** The Messages list: every conversation it can show, newest first. */
   .index("by_unlisted_lastMessageAt", ["unlisted", "lastMessageAt"])
   .index("by_kind_lastMessageAt", ["kind", "lastMessageAt"])

@@ -3,7 +3,7 @@ import { v, type Infer } from "convex/values";
 
 import { formatAddress } from "../../apps/imsg/shared/address";
 import { conversationFlags, laterOf } from "../../apps/imsg/shared/chat-state";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import { query, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { groupCrm } from "../identity/groupCrm";
@@ -128,8 +128,10 @@ export async function withConversationState(
   ctx: QueryCtx,
   conversation: CommaConversationDoc,
   read = listReader(ctx),
+  /** The conversation's triage state when the caller already read it in this execution; null when it has none. */
+  stateRow?: Doc<"comma_conversation_state"> | null,
 ) {
-  const state = await read.state(conversation._id);
+  const state = stateRow !== undefined ? stateRow : await read.state(conversation._id);
   const ruled = ruledOf(conversation);
   // A mark-read in Comma lands here before chat.db catches up.
   const { flags, unreadCount } = conversationFlags(ruled, state ?? undefined, conversation.lastMessage ?? null,
@@ -144,7 +146,8 @@ export async function withConversationState(
   const lastMessage = conversation.lastMessage;
   let senderName = lastMessage?.senderName ?? null;
   if (lastMessage && !lastMessage.isFromMe) {
-    const senderAddress = !conversation.isGroup && conversation.participants.length === 1
+    // An email thread's participants are every sender and recipient but Milad, so with one, an inbound message is theirs.
+    const senderAddress = (!conversation.isGroup || ruled.kind === "emailThread") && conversation.participants.length === 1
       ? conversation.participants[0].address
       : (await findMessage(ctx, scopeOf(conversation), lastMessage.guid))?.sender?.address;
     if (senderAddress) senderName = personName(await read.person(senderAddress)) ?? formatAddress(senderAddress);
@@ -158,6 +161,9 @@ export async function withConversationState(
     ...(ruled.kind === "thread" ? { thread: await threadSummary(ctx, conversation) } : {}),
   };
 }
+
+export const stateOf = (ctx: QueryCtx, conversationId: Id<"comma_conversations">) =>
+  ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", conversationId)).unique();
 
 async function threadSummary(ctx: QueryCtx, conversation: CommaConversationDoc) {
   const { channel, threadTs } = conversation.slack!;

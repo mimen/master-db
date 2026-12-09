@@ -21,7 +21,9 @@ export const sourceState = internalQuery({
   returns: v.object({ humanIds: v.array(v.string()), legacyCount: v.number() }),
   handler: async (ctx) => {
     const rows = await ctx.db.query("identities").withIndex("by_source_contact", (q) => q.eq("source", "airtable_human")).collect();
-    const people = await ctx.db.query("people").collect();
+    // Only linked people (an absent id sorts below every string), in creation order: the sync pages missing ids in this order.
+    const people = (await ctx.db.query("people").withIndex("by_airtable_human", (q) => q.gte("airtable_human_id", "")).collect())
+      .sort((a, b) => a._creationTime - b._creationTime);
     const legacy = rows.filter((r) => !r.source_contact_id);
     const protectedDrift = await protectedDriftCount((id) => ctx.db.get(id));
     return { humanIds: [...new Set([...rows.map((r) => r.source_contact_id), ...people.map((p) => p.airtable_human_id)].filter((id): id is string => Boolean(id)))],
