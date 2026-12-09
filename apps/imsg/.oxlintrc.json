@@ -4,7 +4,8 @@
   "jsPlugins": ["./lint/design-tokens.js"],
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    "typescript/no-explicit-any": "error"
   },
   "overrides": [
     {

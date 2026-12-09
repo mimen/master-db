@@ -1,5 +1,6 @@
 import { ConvexReactClient, useAction, useMutation, useQuery } from "convex/react";
 import { makeFunctionReference } from "convex/server";
+import { useCallback } from "react";
 import type { ConversationId } from "@shared/types";
 
 import { bootWebSocket } from "./boot-handoff";
@@ -436,7 +437,7 @@ export function useLinkEvent() {
 
 export function useUpcomingGuestLists() {
   const run = useAction(upcomingGuestListsRef);
-  return () => run({});
+  return useCallback(() => run({}), [run]);
 }
 
 export function useAddToGuestList() {

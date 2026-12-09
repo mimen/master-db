@@ -51,30 +51,15 @@ export const updateItem = internalMutation({
       return;
     }
 
-    // Build patch updates, handling null values appropriately
-    // For clearable fields, convert null to undefined to clear them
-    // For other fields, skip null values (keep existing value)
-    // Note: We use 'any' here because we're dynamically filtering properties
-    // and TypeScript can't track the resulting type through Object.entries
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const patchUpdates: any = {};
-
-    const clearableFields = new Set(['due', 'deadline', 'completed_at', 'section_id', 'parent_id']);
-
-    for (const [key, value] of Object.entries(updates)) {
-      if (value === null) {
-        // For clearable fields, convert null to undefined to remove the field
-        if (clearableFields.has(key)) {
-          patchUpdates[key] = undefined;
-        }
-        // For other fields, skip null (preserve existing value)
-      } else {
-        // Non-null values are set directly
-        patchUpdates[key] = value;
-      }
-    }
-
-    // Apply updates
-    await ctx.db.patch(existing._id, patchUpdates);
+    // Only these fields accept null, and a null clears the field: Convex's patch removes a field set to undefined.
+    const { due, deadline, completed_at, section_id, parent_id, ...rest } = updates;
+    await ctx.db.patch(existing._id, {
+      ...rest,
+      ...(due !== undefined && { due: due ?? undefined }),
+      ...(deadline !== undefined && { deadline: deadline ?? undefined }),
+      ...(completed_at !== undefined && { completed_at: completed_at ?? undefined }),
+      ...(section_id !== undefined && { section_id: section_id ?? undefined }),
+      ...(parent_id !== undefined && { parent_id: parent_id ?? undefined }),
+    });
   },
 });

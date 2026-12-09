@@ -7,12 +7,7 @@ import {
   type DashboardStats,
 } from "./getDashboardStats";
 
-// Minimal Doc shapes for the aggregator. The aggregator only reads the fields
-// referenced below; the real Doc<> types include more, but we cast at the
-// aggregator boundary to keep these fixtures small and readable.
-//
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnyDoc = any;
+type Input = Parameters<typeof aggregateDashboardStats>[0];
 
 function makeItem(overrides: Partial<{
   todoist_id: string;
@@ -20,7 +15,7 @@ function makeItem(overrides: Partial<{
   priority: number;
   project_id: string | undefined;
   due: { date: string; datetime?: string } | undefined;
-}> = {}): AnyDoc {
+}> = {}): Input["items"][number] {
   return {
     todoist_id: overrides.todoist_id ?? "item_1",
     content: overrides.content ?? "Task",
@@ -36,7 +31,7 @@ function makeProject(overrides: Partial<{
   color: string;
   inbox_project: boolean | null;
   parent_id: string | undefined;
-}>): AnyDoc {
+}>): Input["projects"][number] {
   return {
     todoist_id: overrides.todoist_id ?? "p1",
     name: overrides.name ?? "Project",
@@ -49,7 +44,7 @@ function makeProject(overrides: Partial<{
 function makeRoutine(overrides: Partial<{
   defer: boolean;
   completionRateOverall: number | null;
-}>): AnyDoc {
+}>): Input["routines"][number] {
   return {
     defer: overrides.defer ?? false,
     completionRateOverall: overrides.completionRateOverall ?? null,
@@ -60,7 +55,7 @@ function makeMetadata(overrides: Partial<{
   project_id: string;
   priority: number | undefined;
   scheduled_date: string | undefined;
-}>): AnyDoc {
+}>): Input["projectMetadata"][number] {
   return {
     project_id: overrides.project_id ?? "p1",
     priority: overrides.priority,
@@ -118,10 +113,10 @@ describe("aggregateDashboardStats", () => {
   const nowMs = Date.UTC(2026, 4, 15, 16, 0, 0);
 
   function build(overrides: Partial<{
-    items: AnyDoc[];
-    projects: AnyDoc[];
-    routines: AnyDoc[];
-    projectMetadata: AnyDoc[];
+    items: Input["items"];
+    projects: Input["projects"];
+    routines: Input["routines"];
+    projectMetadata: Input["projectMetadata"];
     overdueRoutineTaskCount: number;
   }> = {}): DashboardStats {
     return aggregateDashboardStats({

@@ -1,5 +1,5 @@
 import { internal } from "../_generated/api";
-import { httpAction } from "../_generated/server";
+import { httpAction, type ActionCtx } from "../_generated/server";
 
 import { syncItemSchema, syncLabelSchema, syncProjectSchema, type SyncItem, type SyncLabel, type SyncProject } from "./types/syncApi";
 import type {
@@ -154,8 +154,7 @@ async function verifyWebhookSignature(
  * Check if this delivery was already handled or intentionally skipped (a failed attempt does not count)
  */
 async function checkDuplicateDelivery(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ctx: any,
+  ctx: ActionCtx,
   deliveryId: string
 ): Promise<boolean> {
   const existing = await ctx.runQuery(
@@ -169,8 +168,7 @@ async function checkDuplicateDelivery(
  * Process the webhook event and route to appropriate mutations
  */
 async function processWebhookEvent(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ctx: any,
+  ctx: ActionCtx,
   event: WebhookEvent
 ): Promise<{
   status: "success" | "failed" | "skipped";
@@ -214,8 +212,7 @@ async function processWebhookEvent(
  * Process item (task) webhook events
  */
 async function processItemEvent(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ctx: any,
+  ctx: ActionCtx,
   event: ItemWebhookEvent
 ): Promise<{
   status: "success" | "failed" | "skipped";
@@ -277,8 +274,7 @@ function isRoutineTask(item: {
  * Handle routine-specific task events
  */
 async function handleRoutineTaskEvent(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ctx: any,
+  ctx: ActionCtx,
   item: {
     id: string;
     [key: string]: unknown;
@@ -343,8 +339,7 @@ async function handleRoutineTaskEvent(
  * Process project webhook events
  */
 async function processProjectEvent(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ctx: any,
+  ctx: ActionCtx,
   event: ProjectWebhookEvent
 ): Promise<{
   status: "success" | "failed" | "skipped";
@@ -384,8 +379,7 @@ async function processProjectEvent(
  * Process label webhook events
  */
 async function processLabelEvent(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ctx: any,
+  ctx: ActionCtx,
   event: LabelWebhookEvent
 ): Promise<{
   status: "success" | "failed" | "skipped";
@@ -429,8 +423,7 @@ function staleEvent(entityId: string, entityType: string) {
  * Log webhook event to database for monitoring and debugging
  */
 async function logWebhookEvent(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ctx: any,
+  ctx: ActionCtx,
   data: {
     deliveryId: string;
     eventName: string;

@@ -158,7 +158,7 @@ export function Layout() {
         console.error(`Failed to resolve view: ${targetViewKey}`)
       }
     },
-    [activeView.key, viewContext, handleViewChange]
+    [viewContext, handleViewChange]
   )
 
   // Sync view when URL changes (browser back/forward, direct navigation)
