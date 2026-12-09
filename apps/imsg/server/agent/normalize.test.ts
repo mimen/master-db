@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Normalizer } from "./normalize";
+import { Normalizer, toolSummary } from "./normalize";
 import type { Item } from "./convex-port";
 
 // Recorded shapes, trimmed to the fields the normalizer reads.
@@ -60,7 +60,7 @@ describe("Normalizer", () => {
     const items = run(normalizer, [
       [assistant("msg_3", "f1", { type: "tool_use", id: "tool_bash", name: "Bash", input: { command: "date +%S" } }), 0],
       [assistant("msg_3", "f2", { type: "tool_use", id: "tool_read", name: "Read", input: { file_path: "/Users/mimen/scratch/guests.csv" } }), 0],
-      [assistant("msg_3", "f3", { type: "tool_use", id: "tool_search", name: "mcp__comma__search_thread", input: { query: "guest list" } }), 0],
+      [assistant("msg_3", "f3", { type: "tool_use", id: "tool_search", name: "mcp__notes__search", input: { query: "guest list" } }), 0],
       [toolResult("tool_bash", "42"), 1],
       [toolResult("tool_read", [{ type: "text", text: "no such file" }], true), 1],
     ]);
@@ -69,12 +69,12 @@ describe("Normalizer", () => {
     expect(items).toEqual([
       { key: "tool_bash", entry: { ...bash, status: "running" } },
       { key: "tool_read", entry: { ...read, status: "running" } },
-      { key: "tool_search", entry: { kind: "tool", name: "mcp__comma__search_thread", summary: "Searched: guest list", input: '{"query":"guest list"}', status: "running", startedAt: 0 } },
+      { key: "tool_search", entry: { kind: "tool", name: "mcp__notes__search", summary: "notes · search", input: '{"query":"guest list"}', status: "running", startedAt: 0 } },
       { key: "tool_bash", entry: { ...bash, detail: "42", status: "done", endedAt: 1 } },
       { key: "tool_read", entry: { ...read, detail: "no such file", status: "failed", endedAt: 1 } },
     ]);
     expect(normalizer.flush(9, "failed")).toEqual([
-      { key: "tool_search", entry: { kind: "tool", name: "mcp__comma__search_thread", summary: "Searched: guest list", input: '{"query":"guest list"}', status: "failed", startedAt: 0, endedAt: 9 } },
+      { key: "tool_search", entry: { kind: "tool", name: "mcp__notes__search", summary: "notes · search", input: '{"query":"guest list"}', status: "failed", startedAt: 0, endedAt: 9 } },
     ]);
   });
 
@@ -240,5 +240,17 @@ describe("Normalizer", () => {
     run(normalizer, [[start("msg_8"), 0], [blockStart(0, "text"), 0], [delta(0, "Half a thou"), 1]]);
     expect(normalizer.flush(2)).toEqual([{ key: "msg_8:0", entry: { kind: "assistant", text: "Half a thou", streaming: false } }]);
     expect(normalizer.flush(3)).toEqual([]);
+  });
+
+  test("a clip never splits an emoji: a summary at 160 and a detail at 4000 end on a whole character", () => {
+    expect(toolSummary("Grep", { pattern: `${"x".repeat(149)}😀` })).toBe(`Searched: ${"x".repeat(149)}`);
+    const items = run(new Normalizer(), [
+      [assistant("m", "f", { type: "tool_use", id: "t", name: "Bash", input: { command: `${"y".repeat(3987)}😀 tail` } }), 0],
+      [toolResult("t", `${"z".repeat(3999)}😀 tail`), 1],
+    ]);
+    expect(items.map((item) => item.entry.kind === "tool" && [item.entry.input, item.entry.detail])).toEqual([
+      [`{"command":"${"y".repeat(3987)}…`, undefined],
+      [`{"command":"${"y".repeat(3987)}…`, `${"z".repeat(3999)}…`],
+    ]);
   });
 });

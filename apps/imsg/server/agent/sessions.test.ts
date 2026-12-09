@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IDLE_CLOSE_MS, MAX_LIVE, Sessions, type SessionOptionsInput } from "./sessions";
 import { fakeId, fakeQueries, sdkResult, settle } from "./query-fake";
-import type { Chat, Command, CommandRow, Port, Routes, ThreadMessage } from "./convex-port";
+import type { Chat, Command, CommandRow, ConversationId, Port, Routes, ThreadMessage } from "./convex-port";
 
 const scratchRoot = mkdtempSync(join(tmpdir(), "comma-sessions-"));
 afterAll(() => rmSync(scratchRoot, { recursive: true, force: true }));
@@ -12,7 +12,7 @@ afterAll(() => rmSync(scratchRoot, { recursive: true, force: true }));
 const message = (at: number, text: string): ThreadMessage => ({ guid: `g${at}`, at, fromMe: false, sender: "Jesse Brennan", text, attachments: [], reactions: [] });
 
 const ELSEWHERE_LINE = {
-  at: 90, conversationId: fakeId<"comma_conversations">("conv-crew"), conversation: "Launch Crew", kind: "group", platform: "imessage", fromMe: false, sender: "Jesse Brennan", text: "see you at doors",
+  at: 90, conversationId: fakeId<ConversationId>("conv-crew"), conversation: "Launch Crew", kind: "group", platform: "imessage", fromMe: false, sender: "Jesse Brennan", text: "see you at doors",
 } as const;
 
 function harness(thread: ThreadMessage[] = [message(100, "Thanks brother. Rebecca Moreau - rebecca@guest.test")],
@@ -31,6 +31,8 @@ function harness(thread: ThreadMessage[] = [message(100, "Thanks brother. Rebecc
         const ids = (body as Routes["agentClaim"][0]).ids;
         const rows = pending.filter((row) => ids.includes(row._id) && !claimed.has(row._id));
         rows.forEach((row) => claimed.add(row._id));
+        // The subscription's next snapshot no longer holds a claimed row.
+        queueMicrotask(() => sessions.receive(pending.filter((row) => !claimed.has(row._id))));
         return rows as never;
       }
       if (route === "agentContext") {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { AgentSession } from "./session";
+import { AgentSession, INTERRUPT_MS } from "./session";
 import { fakeQueries, sdkResult, sdkText, settle } from "./query-fake";
 import type { AgentChatState, Item } from "./convex-port";
 
@@ -155,5 +155,44 @@ describe("AgentSession", () => {
     expect(sdk.closed).toBe(true);
     expect(session.state).toEqual({ kind: "ended", outcome: "closed" });
     expect(states).toEqual([]);
+  });
+  test("a CLI that never answers the interrupt is closed after INTERRUPT_MS, and the turn ends with the reason given", async () => {
+    const { session, sdk, items, states, errors } = harness();
+    sdk.interrupt = () => new Promise(() => {});
+    await session.send("long job", false);
+    const started = Date.now();
+    await session.close("Closed for room.");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(INTERRUPT_MS - 50);
+    expect(Date.now() - started).toBeLessThan(INTERRUPT_MS + 1_000);
+    expect(sdk.closed).toBe(true);
+    expect(String(errors[0])).toContain("did not answer an interrupt");
+    expect(turnEnds(items)).toEqual([expect.objectContaining({ outcome: "interrupted", error: "Closed for room." })]);
+    expect(states.at(-1)).toBe("interrupted");
+  }, 10_000);
+
+  test("onAnswer hears each answered question and onTurnEnd each turn's end", async () => {
+    const { query, queries } = fakeQueries();
+    const heard: unknown[] = [];
+    const session = new AgentSession({
+      sessionId: "session-1", selection: { model: "claude-opus-5-5", effort: "high" }, options: {}, query, now: () => 0,
+      writeItems: async () => {}, writeState: async () => {}, onError: () => {},
+      onAnswer: (answers) => heard.push(answers), onTurnEnd: () => heard.push("turn end"),
+    });
+    await session.send("add them", false);
+    const cancelled = queries[0].askTool("AskUserQuestion", { questions: [question] }, "toolu_1");
+    await settle();
+    await session.send("never mind, the first one", false);
+    await cancelled;
+    const answered = queries[0].askTool("AskUserQuestion", { questions: [question] }, "toolu_2");
+    await settle();
+    await session.answer("toolu_2", { "Which list?": "Freaquency 10/31" });
+    await answered;
+    expect(heard).toEqual([{ "Which list?": "Freaquency 10/31" }]);
+    queries[0].emit(sdkResult("r1", "Done.", { queued_turn_count: 1 }));
+    await settle();
+    expect(heard).toHaveLength(1);
+    queries[0].emit(sdkResult("r2", "Done."));
+    await settle();
+    expect(heard).toEqual([{ "Which list?": "Freaquency 10/31" }, "turn end"]);
   });
 });

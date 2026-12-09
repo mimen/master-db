@@ -1,9 +1,10 @@
 import type { CanUseTool, Options, PermissionResult, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { continuesTurn, Normalizer, questionItem, turnEndItem } from "./normalize";
-import type { UserContent } from "./attachments";
 import type { AgentChatState, Item, AgentQuestion } from "./convex-port";
 import { sameSelection, sdkModel, type Selection } from "./models";
+
+export type UserContent = SDKUserMessage["message"]["content"];
 
 export type QueryFactory = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) =>
   AsyncIterable<SDKMessage> & Pick<Query, "interrupt" | "close" | "setModel" | "applyFlagSettings">;
@@ -14,11 +15,17 @@ type PendingQuestion = { questions: AgentQuestion[]; resolve: (result: Permissio
 export type SessionState =
   | { kind: "idle" }
   | { kind: "running"; turn: Turn }
-  | { kind: "waiting_input"; turn: Turn; requests: Map<string, PendingQuestion> }
+  | { kind: "waiting_input"; turn: Turn; requests: Map<string, PendingQuestion>; since: number }
   | { kind: "ended"; outcome: "interrupted" | "failed" | "closed" };
 
 const CHAT_STATE: Record<SessionState["kind"], AgentChatState> = { idle: "idle", running: "running", waiting_input: "waiting_input", ended: "idle" };
 const chatState = (state: SessionState): AgentChatState => state.kind === "ended" && state.outcome !== "closed" ? state.outcome : CHAT_STATE[state.kind];
+
+/** How long the CLI gets to answer an interrupt, and a live model or effort switch, before the session gives up on it. */
+export const INTERRUPT_MS = 3_000;
+export const SELECT_MS = 10_000;
+
+export class SelectTimedOut extends Error {}
 
 const TURN_OUTPUT = new Set<SDKMessage["type"]>(["stream_event", "assistant", "user", "result"]);
 
@@ -67,6 +74,9 @@ export type SessionDeps = {
   writeItems: (items: Item[]) => Promise<unknown>;
   writeState: (state: AgentChatState) => Promise<unknown>;
   onError: (error: unknown) => void;
+  /** Runs as a question is answered, and as a turn ends; an app's own approval gate listens here. */
+  onAnswer?: (answers: Record<string, string>) => void;
+  onTurnEnd?: () => void;
 };
 
 /** One long-lived SDK query fed by an input queue, driving the chat's turn state machine. */
@@ -78,6 +88,7 @@ export class AgentSession {
   private normalizer = new Normalizer();
   private runtime: ReturnType<QueryFactory>;
   private writes: Promise<unknown> = Promise.resolve();
+  private queuedStarts: (() => void)[] = [];
 
   constructor(private deps: SessionDeps) {
     this.lastActivity = deps.now();
@@ -92,23 +103,34 @@ export class AgentSession {
    * Ported from T3 Code's live selection switch (ClaudeAdapterV2.ts at 05696c63, lines 9061-9082):
    * setModel, then the effort as a flag setting, on the running process. Only an idle session
    * switches; a message that arrives mid-turn runs on the turn's selection. A rejected switch
-   * throws, and the caller resumes the session in a new process instead.
+   * throws, and the caller resumes the session in a new process instead. One the CLI never
+   * answers throws SelectTimedOut after SELECT_MS.
    */
   async select(next: Selection): Promise<void> {
     if (this.state.kind !== "idle" || sameSelection(next, this.selection)) return;
-    if (next.model !== this.selection.model) await this.runtime.setModel(sdkModel(next.model));
-    await this.runtime.applyFlagSettings({ effortLevel: next.effort });
+    const switched = (async () => {
+      if (next.model !== this.selection.model) await this.runtime.setModel(sdkModel(next.model));
+      await this.runtime.applyFlagSettings({ effortLevel: next.effort });
+    })();
+    const unanswered = Bun.sleep(SELECT_MS).then(() => { throw new SelectTimedOut(`the CLI did not answer a switch to ${next.model} at ${next.effort} within ${SELECT_MS} ms`); });
+    await Promise.race([switched, unanswered]);
     this.selection = next;
   }
 
-  /** Starts a turn, or joins the running one: a steer interrupts it, a plain message queues behind it. */
-  async send(content: UserContent, steer: boolean): Promise<void> {
+  /**
+   * Starts a turn, or joins the running one: a steer interrupts it, a plain message queues behind it.
+   * onOwnTurnStart runs when the message's own turn begins: at once, or when the turn it queued behind ends.
+   */
+  async send(content: UserContent, steer: boolean, onOwnTurnStart: () => void = () => {}): Promise<void> {
     if (this.state.kind === "ended") throw new Error("Session has ended");
     this.lastActivity = this.deps.now();
     if (this.state.kind === "waiting_input") this.cancelQuestions("The user replied in the chat instead of answering.");
     const steering = steer && "turn" in this.state;
+    const starts = this.state.kind === "idle" || steering;
     if (this.state.kind === "idle") this.transition({ kind: "running", turn: this.newTurn() });
     else if (steering && "turn" in this.state) this.state.turn.steerPending = true;
+    if (starts) onOwnTurnStart();
+    else this.queuedStarts.push(onOwnTurnStart);
     this.input.push({
       type: "user",
       message: { role: "user", content },
@@ -125,21 +147,26 @@ export class AgentSession {
     await this.writes;
   }
 
-  /** Ported from T3 Code: interrupt the query, then close it so a late result cannot end the next turn. */
-  async interrupt(): Promise<void> {
+  /**
+   * Ported from T3 Code: interrupt the query, then close it so a late result cannot end the next turn.
+   * A CLI that never answers the interrupt is closed after INTERRUPT_MS. The reason, when given, shows on the turn's end.
+   */
+  async interrupt(reason?: string): Promise<void> {
     if (!("turn" in this.state)) return;
     const { turn } = this.state;
     this.cancelQuestions("User cancelled tool execution.");
+    this.deps.onTurnEnd?.();
     this.transition({ kind: "ended", outcome: "interrupted" });
-    await this.runtime.interrupt().catch(this.deps.onError);
+    const unanswered = Bun.sleep(INTERRUPT_MS).then(() => { throw new Error(`the CLI did not answer an interrupt within ${INTERRUPT_MS} ms`); });
+    await Promise.race([this.runtime.interrupt(), unanswered]).catch(this.deps.onError);
     this.shutdown();
     const now = this.deps.now();
-    this.emit([...this.normalizer.flush(now, "failed"), turnEndItem(`${turn.id}:interrupted`, "interrupted", now - turn.startedAt)]);
+    this.emit([...this.normalizer.flush(now, "failed"), turnEndItem(`${turn.id}:interrupted`, "interrupted", now - turn.startedAt, reason)]);
     await this.writes;
   }
 
-  async close(): Promise<void> {
-    if ("turn" in this.state) await this.interrupt();
+  async close(reason?: string): Promise<void> {
+    if ("turn" in this.state) await this.interrupt(reason);
     if (this.state.kind === "idle") {
       this.state = { kind: "ended", outcome: "closed" };
       this.shutdown();
@@ -182,9 +209,9 @@ export class AgentSession {
     if (this.state.kind === "ended" || options.signal.aborted) return { behavior: "deny", message: "The turn is no longer active." };
     const questions = questionsSchema.parse(input.questions);
     const turn = "turn" in this.state ? this.state.turn : this.newTurn();
-    const requests = this.state.kind === "waiting_input" ? this.state.requests : new Map<string, PendingQuestion>();
+    const { requests, since } = this.state.kind === "waiting_input" ? this.state : { requests: new Map<string, PendingQuestion>(), since: this.deps.now() };
     const answered = new Promise<PermissionResult>((resolve) => requests.set(options.toolUseID, { questions, resolve }));
-    this.transition({ kind: "waiting_input", turn, requests });
+    this.transition({ kind: "waiting_input", turn, requests, since });
     this.emit([questionItem(options.toolUseID, questions, "pending")]);
     const abort = () => this.settleQuestion(options.toolUseID, null);
     options.signal.addEventListener("abort", abort, { once: true });
@@ -201,6 +228,7 @@ export class AgentSession {
     if (!request) return;
     this.state.requests.delete(requestId);
     if (!this.state.requests.size) this.transition({ kind: "running", turn: this.state.turn });
+    if (answers) this.deps.onAnswer?.(answers);
     this.emit([questionItem(requestId, request.questions, answers ? "resolved" : "cancelled", answers ?? undefined)]);
     request.resolve(answers
       ? { behavior: "allow", updatedInput: { questions: request.questions, answers } }
@@ -225,7 +253,12 @@ export class AgentSession {
         if (message.type !== "result" || !turn) continue;
         const steered = turn.steerPending;
         turn.steerPending = false;
-        if (continuesTurn(message, steered)) continue;
+        if (continuesTurn(message, steered)) {
+          if (!steered) this.queuedStarts.shift()?.();
+          continue;
+        }
+        this.startQueuedTurns();
+        this.deps.onTurnEnd?.();
         if (message.is_error || message.subtype !== "success") {
           this.transition({ kind: "ended", outcome: "failed" });
           this.shutdown();
@@ -241,9 +274,14 @@ export class AgentSession {
     }
   }
 
+  private startQueuedTurns() {
+    this.queuedStarts.splice(0).forEach((start) => start());
+  }
+
   private fail(error: string) {
     const turn = "turn" in this.state ? this.state.turn : null;
     this.cancelQuestions("The Claude process exited.");
+    if (turn) this.deps.onTurnEnd?.();
     this.transition({ kind: "ended", outcome: turn ? "failed" : "closed" });
     this.shutdown();
     const now = this.deps.now();

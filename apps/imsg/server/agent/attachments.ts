@@ -6,10 +6,10 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
-import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentAttachmentLink } from "./convex-port";
+import type { UserContent } from "./session";
 
-export type UserContent = SDKUserMessage["message"]["content"];
+export type { UserContent };
 type ImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
 /** The pane refuses a larger file before upload; one that arrives anyway is not downloaded. */

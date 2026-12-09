@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import { makeAssistantStreamingFilter } from "./assistant-streaming";
 import type { AgentEntry, Item, AgentQuestion } from "./convex-port";
+import { APP_TOOL_SUMMARIES } from "./tool-summaries";
 
 type TextKind = "assistant" | "thinking";
 type TextBlock = { key: string; kind: TextKind; text: string; done: boolean };
@@ -13,6 +14,7 @@ const DETAIL_LIMIT = 4000;
 // AskUserQuestion surfaces as a question item through canUseTool, and TodoWrite as the turn's
 // todos item, not as tool steps. ToolSearch is Claude Code loading its own deferred tools.
 const UNSHOWN_TOOLS = new Set(["AskUserQuestion", "ToolSearch"]);
+const unshown = (name: string) => UNSHOWN_TOOLS.has(name) || APP_TOOL_SUMMARIES[name] === null;
 const TODO_TOOL = "TodoWrite";
 
 // A command word: the start of the command or of a pipeline, list, subshell, substitution, or
@@ -28,7 +30,7 @@ const CONVEX_FUNCTION = /^[\w./-]+:[\w.]+$/;
 /** The model's description when it names no secret; a credential step never shows its command. */
 function credentialSummary(input: Fields): string {
   const description = typeof input.description === "string" ? input.description.replace(/\s+/g, " ").trim() : "";
-  return description && !SECRET_WORDS.test(description) ? description.slice(0, 160) : "Used a credential";
+  return description && !SECRET_WORDS.test(description) ? codePointSlice(description, 160) : "Used a credential";
 }
 
 /** `bunx convex run [flags] <module>:<fn> [args]` names its function; the label is the function's own name. */
@@ -68,17 +70,6 @@ export function todoList(input: unknown): Todo[] {
   });
 }
 
-const COMMA_TOOL_SUMMARIES: Record<string, (input: Record<string, unknown>) => string> = {
-  read_thread: () => "Read the thread",
-  search_thread: (input) => `Searched: ${String(input.query ?? "")}`,
-  get_people: () => "Looked up people",
-  read_person: (input) => input.handle ? `Read other conversations with ${String(input.handle)}` : "Read their other conversations",
-  get_attachment: () => "Opened an attachment",
-  send_message: () => "Asked to send a message",
-  set_draft: () => "Drafted a reply",
-  attach_file: () => "Attached a file",
-};
-
 const TOOL_SUMMARIES: Record<string, (input: Fields) => string> = {
   Read: readSummary,
   Edit: (input) => `Edited ${basename(String(input.file_path ?? ""))}`,
@@ -96,13 +87,15 @@ const TOOL_SUMMARIES: Record<string, (input: Fields) => string> = {
 
 export function toolSummary(name: string, input: unknown): string {
   const fields = typeof input === "object" && input !== null ? input as Fields : {};
-  const comma = name.startsWith("mcp__comma__") ? COMMA_TOOL_SUMMARIES[name.slice("mcp__comma__".length)] : undefined;
-  const summarize = comma ?? TOOL_SUMMARIES[name];
+  const summarize = APP_TOOL_SUMMARIES[name] ?? TOOL_SUMMARIES[name];
   const summary = summarize ? summarize(fields) : name.replace(/^mcp__/, "").replaceAll("__", " · ");
-  return summary.replace(/\s+/g, " ").trim().slice(0, 160);
+  return codePointSlice(summary.replace(/\s+/g, " ").trim(), 160);
 }
 
-const clip = (text: string) => text.length > DETAIL_LIMIT ? `${text.slice(0, DETAIL_LIMIT)}…` : text;
+/** The first `end` UTF-16 units of the text, one fewer when the cut would split a surrogate pair. */
+export const codePointSlice = (text: string, end: number) => text.slice(0, /[\uD800-\uDBFF]/.test(text[end - 1] ?? "") ? end - 1 : end);
+
+const clip = (text: string) => text.length > DETAIL_LIMIT ? `${codePointSlice(text, DETAIL_LIMIT)}…` : text;
 
 function resultText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -127,7 +120,7 @@ export function turnEndItem(key: string, outcome: "completed" | "interrupted" | 
   return { key, entry: { kind: "turn_end", outcome, ...(durationMs === undefined ? {} : { durationMs }), ...(error ? { error } : {}) } };
 }
 
-/** Maps the SDK message stream to comma_agent_items upserts, one per paragraph, thinking summary, or tool step. */
+/** Maps the SDK message stream to agent item upserts, one per paragraph, thinking summary, or tool step. */
 export class Normalizer {
   private filter = makeAssistantStreamingFilter("paragraph");
   private streamMessageId: string | null = null;
@@ -215,7 +208,7 @@ export class Normalizer {
       } else if (block.type === "tool_use" && block.name === TODO_TOOL) {
         this.todosKey ??= `${block.id}:todos`;
         items.push({ key: this.todosKey, entry: { kind: "todos", todos: todoList(block.input) } });
-      } else if (block.type === "tool_use" && !UNSHOWN_TOOLS.has(block.name)) {
+      } else if (block.type === "tool_use" && !unshown(block.name)) {
         const fields = typeof block.input === "object" && block.input !== null ? block.input as Fields : {};
         const credential = this.isCredential(block.name, fields);
         if (credential) this.credentialTools.add(block.id);

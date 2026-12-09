@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import type { ChatId, ConversationId } from "./convex-port";
 import { agentEnabled, childEnv, loadAgentConfig, queryOptions } from "./main";
 import { fakeId } from "./query-fake";
 import { commaServer } from "./tools";
@@ -45,10 +46,10 @@ describe("comma agent main", () => {
     const config = loadAgentConfig(env, "gateway-key");
     const mcp = commaServer({ port: { post: async () => null as never, upload: async () => fakeId("") }, chatId: fakeId("c"), conversationId: fakeId("v"), scratchDir: "/tmp", timeZone: "UTC", fetch });
     const base = {
-      chatId: fakeId<"comma_agent_chats">("c"), sessionId: "s-1", append: "You are a Comma agent", cwd: "/tmp/c", mcp,
+      chatId: fakeId<ChatId>("c"), sessionId: "s-1", append: "You are a Comma agent", cwd: "/tmp/c", mcp,
       env: childEnv(config, { PROCID: "comma:agent", PATH: "/bin", CLAUDE_CODE_SUBAGENT_MODEL: "x", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1" }),
     };
-    const chat = { conversationId: fakeId<"comma_conversations">("v"), model: "claude-opus-5-5", effort: "high" as const, state: "pending" as const };
+    const chat = { conversationId: fakeId<ConversationId>("v"), model: "claude-opus-5-5", effort: "high" as const, state: "pending" as const };
     const selection = { model: "claude-opus-5-5", effort: "high" as const };
     const fresh = queryOptions({ ...base, chat, selection, resume: false });
     expect(fresh).toMatchObject({
