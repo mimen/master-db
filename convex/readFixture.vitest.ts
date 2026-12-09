@@ -130,7 +130,8 @@ export async function seedInbox(ctx: Ctx, seed = 1) {
       platform: "imessage", accountId, conversationKey: key, primaryChatGuid: chatGuids[0], chatGuids,
       displayName: isGroup ? "" : handles[0]!, rawDisplayName: isGroup && c % 12 === 5 ? `Group ${c}` : "",
       kind: isGroup ? "group" : "dm", isGroup, participants: handles.map((address) => ({ address, name: null })),
-      lastMessage: { guid: `m-${c}`, text: "synthetic", dateCreated: at, isFromMe: !inbound, senderName: null, hasAttachments: false },
+      lastMessage: { guid: `m-${c}`, text: "synthetic", dateCreated: at, isFromMe: !inbound, senderName: null, senderAddress: inbound ? sender : null,
+        hasAttachments: false },
       lastMessageAt: at, isSpam: false, hasGroupPhoto: false, updatedAt: at,
       ...(isUnread ? { unread: { count: counts.reduce((a, b) => a + b, 0), firstAt: at } } : {}),
     });
@@ -194,7 +195,8 @@ export async function seedSlackThreads(ctx: Ctx) {
     const conversationId = await ctx.db.insert("comma_conversations", {
       platform: "slack", accountId, conversationKey: `th:${channel}:${threadTs}`, displayName: `#channel-${i}`, rawDisplayName: `#channel-${i}`,
       kind: "thread", isGroup: true, participants: inbound ? [{ address: `slack:U0PEER${i}`, name: null }] : [],
-      lastMessage: { guid: lastGuid, text: "synthetic", dateCreated: at, isFromMe: !inbound, senderName: null, hasAttachments: false },
+      lastMessage: { guid: lastGuid, text: "synthetic", dateCreated: at, isFromMe: !inbound, senderName: null,
+        senderAddress: inbound ? `slack:U0PEER${i}` : null, hasAttachments: false },
       lastMessageAt: at, isSpam: false, slack: { channel, threadTs, following: true, inChannel: true }, updatedAt: at,
     });
     await ctx.db.insert("comma_messages", { ...message(`${channel}:${threadTs}`, at - 60_000, false), conversationId, replyCount: 3 });

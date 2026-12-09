@@ -471,7 +471,7 @@ describe("agent chats follow the conversation", () => {
   const rows = (t: T, ids: Id<"comma_agent_chats">[]) => t.run(async (ctx) => Promise.all(ids.map((id) => ctx.db.get(id))));
   const commands = (t: T) => t.run(async (ctx) => (await ctx.db.query("comma_agent_commands").collect()).map(({ chatId, command }) => [chatId, command.kind]));
   const withLastMessage = (t: T, c: Id<"comma_conversations">) => t.run((ctx) => ctx.db.patch(c, {
-    lastMessage: { guid: "m", text: "hi", dateCreated: 1, isFromMe: false, senderName: null, hasAttachments: false },
+    lastMessage: { guid: "m", text: "hi", dateCreated: 1, isFromMe: false, senderName: null, senderAddress: null, hasAttachments: false },
   }));
 
   test("settling a conversation settles a working, a waiting and an idle chat, stopping only the waiting one and closing only the idle one", async () => {

@@ -14,7 +14,7 @@ async function fixture(isGroup = true) {
       conversationKey: "g:group", primaryChatGuid: "iMessage;+;group", chatGuids: ["iMessage;+;group", "SMS;+;group"],
       displayName: "Group", rawDisplayName: "Group", isGroup, participants: [], hasGroupPhoto: false,
       isSpam: false, lastMessageAt: 1, updatedAt: 1,
-      lastMessage: { guid: "m", dateCreated: 1, text: "Hi", senderName: null, isFromMe: true, hasAttachments: false },
+      lastMessage: { guid: "m", dateCreated: 1, text: "Hi", senderName: null, senderAddress: null, isFromMe: true, hasAttachments: false },
     });
     for (const service of ["iMessage", "SMS"]) await ctx.db.insert("comma_chat_aliases", { chatGuid: `${service};+;group`, service, conversationId: id });
     return id;

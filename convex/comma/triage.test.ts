@@ -79,7 +79,7 @@ describe("settle", () => {
     const { t, as, c } = await setup();
     await ingest(t, c, { guid: "in-1", at: 10, fromMe: false }, { guid: "event-1", at: 20, fromMe: false, groupEvent: true });
     // As ingest stored it before group events were skipped: the event is the preview, and Milad settled it.
-    await t.run((ctx) => ctx.db.patch(c, { lastMessage: { guid: "event-1", text: "", dateCreated: 20, isFromMe: false, senderName: null, hasAttachments: false } }));
+    await t.run((ctx) => ctx.db.patch(c, { lastMessage: { guid: "event-1", text: "", dateCreated: 20, isFromMe: false, senderName: null, senderAddress: null, hasAttachments: false } }));
     await as.mutation(api.comma.triage.settle, { conversationId: c, anchor: "event-1" });
 
     expect(await t.action(internal.comma.migrations.runGroupEventPreviewsBackfill, { dryRun: true })).toEqual({ scanned: 1, changed: 1 });

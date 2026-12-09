@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { internal } from "../_generated/api";
+import type { Doc } from "../_generated/dataModel";
 import { countReads, report } from "../readCounter.vitest";
 import { readTest, SCALE, seedInbox } from "../readFixture.vitest";
 
@@ -15,13 +16,15 @@ beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 7,
 afterEach(() => vi.useRealTimers());
 
 test("upsertConversations billed reads for the bridge's hourly re-post of 200 held chats", async () => {
+  // The bridge posts a preview without the sender address the stored one carries.
+  const posted = ({ senderAddress: _stored, ...preview }: NonNullable<Doc<"comma_conversations">["lastMessage"]>) => preview;
   const t = readTest();
   const { accountId } = await t.run((ctx) => seedInbox(ctx));
   const inputs = await t.run(async (ctx) => (await ctx.db.query("comma_conversations").withIndex("by_lastMessageAt").order("desc").take(BATCH))
     .map((row) => ({
       conversationKey: row.conversationKey, chats: (row.chatGuids ?? []).map((chatGuid, i) => ({ chatGuid, lastMessageAt: row.lastMessageAt - i })),
       displayName: row.displayName, rawDisplayName: row.rawDisplayName, isGroup: row.isGroup, participants: row.participants,
-      isSpam: row.isSpam, hasGroupPhoto: row.hasGroupPhoto ?? false, lastMessage: row.lastMessage, lastMessageAt: row.lastMessageAt,
+      isSpam: row.isSpam, hasGroupPhoto: row.hasGroupPhoto ?? false, lastMessage: row.lastMessage && posted(row.lastMessage), lastMessageAt: row.lastMessageAt,
     })));
   const post = () => t.mutation(internal.comma.internal.upsertConversations, { platform: "imessage", accountId, conversations: inputs });
   const snapshot = () => t.run(async (ctx) => ({

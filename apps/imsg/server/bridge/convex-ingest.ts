@@ -3,7 +3,6 @@ import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { internal } from "../../../../convex/_generated/api";
 import type {
   CommaAttachmentInput,
-  CommaConversationDoc,
   CommaMessageInput,
   syncStateDoc,
 } from "../../../../convex/schema/comma/validators";
@@ -16,9 +15,7 @@ export type ExecutorStatus = Infer<typeof executorStatusValue>;
 export type EphemeralState = ({ kind: "presence" } & Infer<typeof presenceValue>) | ({ kind: "executorStatus" } & ExecutorStatus) | { kind: "typingCurrent"; clientKey: string; claimToken: string };
 
 type Fields<T> = Omit<T, "_id" | "_creationTime">;
-export type ConversationInput = Omit<Fields<CommaConversationDoc>, "primaryChatGuid" | "chatGuids" | "updatedAt" | "platform" | "accountId" | "kind"> & {
-  chats: { chatGuid: string; lastMessageAt: number }[];
-};
+export type ConversationInput = FunctionArgs<typeof internal.comma.internal.upsertConversations>["conversations"][number];
 export type MessageRow = CommaMessageInput;
 export type AttachmentRow = CommaAttachmentInput;
 

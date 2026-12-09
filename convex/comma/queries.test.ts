@@ -30,6 +30,7 @@ function conversation(key: string, date: number): Omit<Doc<"comma_conversations"
       dateCreated: date,
       isFromMe: false,
       senderName: key,
+      senderAddress: key,
       hasAttachments: false,
     },
     lastMessageAt: date,
@@ -365,7 +366,7 @@ describe("Comma read queries", () => {
       return id;
     });
     expect((await t.query(api.comma.queries.getConversation, { conversationId: id }))?.flags.waiting).toBe(false);
-    await t.run((ctx) => ctx.db.patch(id, { lastMessage: { guid: "new-outbound", text: "Again", dateCreated: 2, isFromMe: true, senderName: null, hasAttachments: false } }));
+    await t.run((ctx) => ctx.db.patch(id, { lastMessage: { guid: "new-outbound", text: "Again", dateCreated: 2, isFromMe: true, senderName: null, senderAddress: null, hasAttachments: false } }));
     expect((await t.query(api.comma.queries.getConversation, { conversationId: id }))?.flags.waiting).toBe(true);
   });
 

@@ -34,7 +34,7 @@ async function slackMessage(ctx: MutationCtx, kind: "dm" | "channel", guid: stri
   const conversationId = await ctx.db.insert("comma_conversations", {
     platform: "slack", conversationKey: `slack:${kind}:${guid}`, kind, isGroup: kind !== "dm", displayName: kind === "dm" ? "Alex Rivera" : "#production",
     slack: { channel: `C-${guid}` }, participants: [{ address: SLACK_ALEX, name: "Alex Rivera" }], isSpam: false, updatedAt: 1,
-    lastMessage: { guid, text: "slack", dateCreated: Date.now(), isFromMe: fromMe, senderName: null, hasAttachments: false }, lastMessageAt: Date.now(),
+    lastMessage: { guid, text: "slack", dateCreated: Date.now(), isFromMe: fromMe, senderName: null, senderAddress: fromMe ? null : sender, hasAttachments: false }, lastMessageAt: Date.now(),
   });
   await ctx.db.insert("comma_messages", {
     platform: "slack", conversationId, guid, dateCreated: Date.now(), isFromMe: fromMe, sender: { address: sender, name: null },

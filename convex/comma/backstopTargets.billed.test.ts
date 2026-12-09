@@ -38,7 +38,7 @@ test("backstopTargets billed reads with a week of mixed-platform activity", asyn
       await ctx.db.insert("comma_conversations", {
         platform, accountId: accounts[platform], conversationKey: `${platform}:${c}`, displayName: `Conversation ${c}`, rawDisplayName: "",
         kind, isGroup: kind !== "dm", participants: [{ address: `h${c}`, name: null }], isSpam: false, hasGroupPhoto: false,
-        lastMessage: { guid: `m-${c}`, text: "synthetic", dateCreated: lastMessageAt, isFromMe: false, senderName: null, hasAttachments: false },
+        lastMessage: { guid: `m-${c}`, text: "synthetic", dateCreated: lastMessageAt, isFromMe: false, senderName: null, senderAddress: null, hasAttachments: false },
         lastMessageAt, updatedAt: lastMessageAt,
         ...(platform === "slack" ? { slack: { channel: `C${c}`, ...(kind === "thread" ? { threadTs: `${c}.000100`, following: c % 3 !== 0 } : {}) } } : {}),
       });

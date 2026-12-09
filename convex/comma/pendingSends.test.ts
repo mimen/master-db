@@ -21,7 +21,7 @@ async function setup(primaryChatGuid = "iMessage;-;+15550001111") {
   const c = await t.run((ctx) => ctx.db.insert("comma_conversations", {
     conversationKey: "dm:+15550001111", primaryChatGuid, chatGuids: [primaryChatGuid], displayName: "Alex", isGroup: false,
     participants: [], lastMessageAt: 1, isSpam: false, hasGroupPhoto: false, updatedAt: 1,
-    lastMessage: { guid: "earlier", text: "earlier", dateCreated: 1, isFromMe: false, senderName: null, hasAttachments: false },
+    lastMessage: { guid: "earlier", text: "earlier", dateCreated: 1, isFromMe: false, senderName: null, senderAddress: null, hasAttachments: false },
   }));
   await t.run((ctx) => ctx.db.insert("comma_messages", {
     guid: "earlier", conversationId: c, chatGuid: primaryChatGuid, dateCreated: 1, isFromMe: false, text: "earlier", service: "iMessage",

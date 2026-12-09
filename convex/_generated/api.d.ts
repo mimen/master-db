@@ -6122,12 +6122,6 @@ export declare const internal: {
         { cursor: string | null; dryRun: boolean; limit?: number },
         { changed: number; cursor: string; isDone: boolean; scanned: number }
       >;
-      backfillLastMessageSendersPage: FunctionReference<
-        "mutation",
-        "internal",
-        { cursor: string | null; dryRun: boolean; limit?: number },
-        { changed: number; cursor: string; isDone: boolean; scanned: number }
-      >;
       backfillMentionAnchorsPage: FunctionReference<
         "mutation",
         "internal",
@@ -6180,12 +6174,6 @@ export declare const internal: {
         { changed: number; scanned: number }
       >;
       runKindsBackfill: FunctionReference<
-        "action",
-        "internal",
-        { dryRun: boolean; limit?: number },
-        { changed: number; scanned: number }
-      >;
-      runLastMessageSendersBackfill: FunctionReference<
         "action",
         "internal",
         { dryRun: boolean; limit?: number },

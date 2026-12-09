@@ -26,7 +26,7 @@ async function fixture() {
     const conversationId = await ctx.db.insert("comma_conversations", {
       conversationKey: "dm:test", primaryChatGuid: CHAT, chatGuids: [CHAT], displayName: "Alex", isGroup: false,
       participants: [{ address: "+15550001111", name: "Alex" }], isSpam: false, hasGroupPhoto: false,
-      lastMessage: { guid: "m1", text: "hey?", dateCreated: 1, isFromMe: false, senderName: "Alex", hasAttachments: false },
+      lastMessage: { guid: "m1", text: "hey?", dateCreated: 1, isFromMe: false, senderName: "Alex", senderAddress: "+15550001111", hasAttachments: false },
       lastMessageAt: 1, updatedAt: 1,
     });
     await ctx.db.insert("comma_chat_aliases", { chatGuid: CHAT, conversationId, service: "iMessage" });

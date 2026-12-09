@@ -44,7 +44,7 @@ async function seed(ctx: MutationCtx & { storage: StorageActionWriter }) {
     if (i % 3 === 0) await ctx.db.insert("tags", { person_id: personId, tag: `tag-${i % 4}`, created_at: "x" });
   }
   let at = 1_000_000;
-  const insert = async (key: string, isGroup: boolean, participants: string[], inbound: boolean, extra: {
+  const insert = async (key: string, isGroup: boolean, participants: string[], inbound: boolean, sender: string | null, extra: {
     rawDisplayName?: string; groupPhotoStorageId?: Id<"_storage">;
   } = {}) => {
     at -= 1000;
@@ -52,7 +52,8 @@ async function seed(ctx: MutationCtx & { storage: StorageActionWriter }) {
     const id = await ctx.db.insert("comma_conversations", {
       conversationKey: `${isGroup ? "g" : "dm"}:${key}`, primaryChatGuid: chatGuid, chatGuids: [chatGuid],
       displayName: key, isGroup, participants: participants.map((address) => ({ address, name: null })),
-      lastMessage: { guid: `last-${key}`, text: "hi", dateCreated: at, isFromMe: !inbound, senderName: inbound ? "Mirrored" : null, hasAttachments: false },
+      lastMessage: { guid: `last-${key}`, text: "hi", dateCreated: at, isFromMe: !inbound, senderName: inbound ? "Mirrored" : null, senderAddress: sender,
+        hasAttachments: false },
       lastMessageAt: at, isSpam: false, hasGroupPhoto: extra.groupPhotoStorageId !== undefined, updatedAt: at,
       unread: inbound ? { count: 2, firstAt: at - 10 } : undefined,
       ...extra,
@@ -66,22 +67,23 @@ async function seed(ctx: MutationCtx & { storage: StorageActionWriter }) {
   for (let g = 0; g < 20; g++) {
     const members = [0, 1, 2, 3, 4].map((k) => phone((g * 3 + k * 7) % 60));
     const groupPhotoStorageId = g % 2 === 0 ? await ctx.storage.store(new Blob([`group-${g}`])) : undefined;
-    const { id, chatGuid } = await insert(`group-${g}`, true, [...members, `+1858000${g}`], true,
+    const sender = g % 2 === 0 ? `${members[g % 5]} (smsfp)` : members[g % 5]!;
+    const { id, chatGuid } = await insert(`group-${g}`, true, [...members, `+1858000${g}`], true, sender,
       { ...(g % 3 === 0 ? {} : { rawDisplayName: "" }), ...(groupPhotoStorageId ? { groupPhotoStorageId } : {}) });
     await ctx.db.insert("comma_messages", {
       conversationId: id, guid: `last-group-${g}`, chatGuid, dateCreated: at, isFromMe: false, text: "hi",
       service: "iMessage", error: 0, edited: false, retracted: false, isTapback: false, reactions: [],
       isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 1,
-      sender: { address: g % 2 === 0 ? `${members[g % 5]} (smsfp)` : members[g % 5], name: "Mirrored" },
+      sender: { address: sender, name: "Mirrored" },
     });
     if (g % 4 === 0) {
       await ctx.db.insert("chat_crm", { chat_guid: chatGuid, conversation_id: id, priority: 2, created_at: "x", updated_at: "x" });
       await ctx.db.insert("tags", { chat_guid: chatGuid, conversation_id: id, tag: "crew", created_at: "x" });
     }
   }
-  for (let i = 0; i < 60; i++) await insert(`dm-${i}`, false, [phone(i)], i % 2 === 0);
-  for (let i = 0; i < 15; i++) await insert(`dm-mail-${i}`, false, [email(i)], i % 2 === 1);
-  for (let i = 0; i < 5; i++) await insert(`dm-unknown-${i}`, false, [`+1760000${i}`], true);
+  for (let i = 0; i < 60; i++) await insert(`dm-${i}`, false, [phone(i)], i % 2 === 0, null);
+  for (let i = 0; i < 15; i++) await insert(`dm-mail-${i}`, false, [email(i)], i % 2 === 1, null);
+  for (let i = 0; i < 5; i++) await insert(`dm-unknown-${i}`, false, [`+1760000${i}`], true, null);
 }
 
 type Tally = Record<string, number>;
@@ -174,7 +176,7 @@ test("listConversations reads per page on a 100-conversation inbox, with byte-id
   // e357f707 made 110 identity lookups, 85 people gets, 95 tag reads and 98 getUrl calls here.
   // The 101st identities lookup is the once-per-query Apple-contacts check.
   expect(all.lookups).toEqual({
-    chat_crm: 20, comma_conversation_state: 100, comma_conversations: 1, comma_messages: 20,
+    chat_crm: 20, comma_conversation_state: 100, comma_conversations: 1,
     identities: 101, "people.get": 60, "storage.getUrl": 40, tags: 80,
   });
 });
@@ -192,7 +194,7 @@ async function seedBusyChannel(ctx: MutationCtx & { storage: StorageActionWriter
     return {
       platform: "slack" as const, accountId, conversationKey, kind, isGroup: true, slack, displayName: "#ops", rawDisplayName: "#ops",
       participants: kind === "channel" ? [] : [{ address: "slack:USAM", name: null }, { address: "slack:UDANA", name: null }],
-      lastMessage: { guid: `C1:${at}`, text: "update", dateCreated: at, isFromMe, senderName: null, hasAttachments: false, ...(mentionsMe ? { mentionsMe } : {}) },
+      lastMessage: { guid: `C1:${at}`, text: "update", dateCreated: at, isFromMe, senderName: null, senderAddress: null, hasAttachments: false, ...(mentionsMe ? { mentionsMe } : {}) },
       lastMessageAt: at, isSpam: false, updatedAt: at,
     };
   };
@@ -237,7 +239,7 @@ test("an opted-in busy Slack channel's threads Milad doesn't follow cost the lis
   // it took five while it read those threads and dropped them. Each thread he follows reads its state to decide (21), and
   // the one shown reuses it with its row and reads its parent and root.
   expect(first.lookups).toEqual({
-    chat_crm: 22, comma_conversation_state: 100 + 1 + 21, comma_conversations: 2 + 5, comma_messages: 26,
+    chat_crm: 22, comma_conversation_state: 100 + 1 + 21, comma_conversations: 2 + 5, comma_messages: 2,
     identities: 119, "people.get": 75, "storage.getUrl": 48, tags: 82,
   });
 

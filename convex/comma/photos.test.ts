@@ -78,7 +78,7 @@ test("people and conversation queries expose photo URLs without changing stored 
   const conversationId = await t.run((ctx) => ctx.db.insert("comma_conversations", {
     conversationKey: "dm:photo", primaryChatGuid: "photo", chatGuids: ["photo"], displayName: "Photos",
     isGroup: true, participants: [{ address: "+16195551234", name: "Photo Person" }, { address: "unknown@example.com", name: null }],
-    lastMessage: { guid: "m1", text: "hello", dateCreated: 1, isFromMe: false, senderName: null, hasAttachments: false },
+    lastMessage: { guid: "m1", text: "hello", dateCreated: 1, isFromMe: false, senderName: null, senderAddress: null, hasAttachments: false },
     lastMessageAt: 1, isSpam: false, hasGroupPhoto: false, updatedAt: 1,
   }));
   const { api } = await import("../_generated/api");

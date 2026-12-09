@@ -119,12 +119,11 @@ export const lastMessagePreview = v.object({
 
 /**
  * The stored preview. `senderAddress` is an inbound message row's sender, null on Milad's own or when no row names one,
- * so a list names a group's sender without reading the message. Absent only on rows from
- * before it, until the sender backfill stamps them.
+ * so a list names a group's sender without reading the message.
  */
 export const lastMessageSummary = v.object({
   ...lastMessagePreview.fields,
-  senderAddress: v.optional(v.union(v.string(), v.null())),
+  senderAddress: v.union(v.string(), v.null()),
 });
 
 /** What a tapback the bridge posts does. Ingest writes it to comma_reactions and stores no message row. */
