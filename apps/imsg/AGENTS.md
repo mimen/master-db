@@ -67,6 +67,16 @@ shell runtime is restricted to `/Users/mimen/Applications/Comma.app`; the Mini m
 that artifact but never launches it. Web and shell updates activate through the in-app Reload
 and Restart banners.
 
+## The agent runner's shared core
+
+Other runners vendor part of `server/agent/` and check their copies against this one, so these
+files stay free of anything Comma-specific: `assistant-streaming.ts`, `models.ts`, `normalize.ts`,
+`query-fake.ts`, `session.ts`, `sessions-core.ts`, `title.ts`, their tests, `agent-core.ts`, and
+`server/bridge/retry.ts`. What Comma adds lives beside them in `sessions.ts` (how a session starts
+and what a message sends), `tool-summaries.ts`, `context.ts`, `tools.ts`, `attachments.ts` and
+`convex-port.ts`. A fix to the core lands here first; each vendoring repository then runs
+`agent-core.ts sync <commit>`, whose header explains the check.
+
 ## Convex architecture
 
 - The [bridge](server/bridge/) (`comma:server`) mirrors Messages history, BlueBubbles events and media

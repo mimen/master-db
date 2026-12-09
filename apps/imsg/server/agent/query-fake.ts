@@ -1,5 +1,4 @@
 import type { CanUseTool, Options, PermissionResult, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { GenericId } from "convex/values";
 import type { QueryFactory } from "./session";
 
 /** A scriptable stand-in for the SDK's query(): tests emit SDK messages and read what the runner pushed. */
@@ -82,4 +81,4 @@ export const sdkText = (id: string, text: string) =>
   ({ type: "assistant", uuid: `${id}-frame`, parent_tool_use_id: null, message: { id, content: [{ type: "text", text }] } });
 
 /** Test ids: the runner only ever compares them. */
-export const fakeId = <Table extends string>(value: string) => value as GenericId<Table>;
+export const fakeId = <Id extends string>(value: string) => value as Id;

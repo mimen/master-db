@@ -2,8 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { toolSummary } from "./normalize";
 import { commaTools, scratchPath } from "./tools";
-import type { Port, Routes } from "./convex-port";
+import type { ConversationId, Port, Routes } from "./convex-port";
 import { fakeId } from "./query-fake";
 
 const roots: string[] = [];
@@ -95,7 +96,7 @@ describe("comma tools", () => {
   });
 
   test("read_person reads the named person beyond this thread, fenced, with the paging point", async () => {
-    const line = { conversationId: fakeId<"comma_conversations">("crew"), conversation: "Launch Crew", kind: "group" as const, platform: "imessage" as const, fromMe: false, sender: "Alex" };
+    const line = { conversationId: fakeId<ConversationId>("crew"), conversation: "Launch Crew", kind: "group" as const, platform: "imessage" as const, fromMe: false, sender: "Alex" };
     const h = harness({ agentPersonContext: { name: "Alex", more: true, lines: [{ ...line, at: 200, text: "coming?" }, { ...line, at: 100, text: "hi" }] } });
     const result = await h.call("read_person", { handle: "+15550001111", limit: 2 });
     expect(h.calls[0]).toEqual({ route: "agentPersonContext", body: { conversationId: "conv-1", address: "+15550001111", beforeAt: undefined, limit: 2, maxChars: 12_000 } });
@@ -108,5 +109,9 @@ describe("comma tools", () => {
   test("read_person in a group without a person asks for one", async () => {
     const result = await harness().call("read_person", { limit: 5 });
     expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("pass the person's handle or personId") }] });
+  });
+
+  test("a Comma tool's step reads in plain words", () => {
+    expect(toolSummary("mcp__comma__search_thread", { query: "guest list" })).toBe("Searched: guest list");
   });
 });
