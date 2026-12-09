@@ -53,7 +53,6 @@ export const identities = defineTable({
   .index("by_source_contact", ["source", "source_contact_id"])
   .index("by_value", ["value"])
   .index("by_normalized", ["normalized"])
-  .index("by_normalized_person", ["normalized", "person_id"])
   .index("by_person", ["person_id"])
   .index("by_kind_normalized", ["kind", "normalized"])
   .index("by_unresolved", ["person_id", "normalized"]);

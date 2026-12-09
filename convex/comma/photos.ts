@@ -18,9 +18,9 @@ export async function personForNormalized(
   normalized: string,
   getPerson = (id: Id<"people">) => ctx.db.get(id),
 ) {
-  // Linked rows only: unlinked ones sort first by person, so an unknown handle reads nothing.
   const linked = () => ctx.db.query("identities")
-    .withIndex("by_normalized_person", (q) => q.eq("normalized", normalized).gt("person_id", undefined));
+    .withIndex("by_normalized", (q) => q.eq("normalized", normalized))
+    .filter((q) => q.neq(q.field("person_id"), undefined));
   const live = async (personId: Id<"people"> | undefined) => {
     const person = personId ? await getPerson(personId) : null;
     return person && !person.merged_into ? person : null;

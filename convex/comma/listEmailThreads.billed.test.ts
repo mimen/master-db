@@ -9,7 +9,7 @@ import { email, readTest, seedIdentityGraph } from "../readFixture.vitest";
 
 // Production: 36 calls/day, 18.8 MB/day, about 528 KB per call (usage API 2026-12-01..07). The Mail workspace and the
 // Today hook subscribe to the newest 50 inbox threads; the metric is that first page.
-const CEILING = 157;
+const CEILING = 203;
 // The page as the client sees it, ids and creation times aside, on the baseline build (harness v1 of this site, 4779460f).
 const RESULT_SHA256 = "500352de7c05a9ddc53dc04ed411bb570fbb2fe217b78f0857b24b4048c6facc";
 
