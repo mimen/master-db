@@ -8,7 +8,7 @@ import { readTest } from "../readFixture.vitest";
 // Production: 96 calls/day (the 15-minute Slack backstop cron), 18.8 MB/day, about 196 KB per call (usage API
 // 2026-12-01..07), so about 190 documents at roughly 1 KB per conversation: every platform's conversations active in the
 // last 7 days. The fixture has 200 active (120 iMessage, 40 Gmail, 40 Slack) and 300 older ones.
-const CEILING = 203;
+const CEILING = 33;
 
 const NOW = Date.UTC(2026, 11, 7, 12);
 const DAY = 86_400_000;
