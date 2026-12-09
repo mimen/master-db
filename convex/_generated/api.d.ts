@@ -9491,6 +9491,20 @@ export declare const internal: {
         getSyncState: FunctionReference<"query", "internal", any, any>;
       };
     };
+    migrations: {
+      backfillMetadataMarkerPage: FunctionReference<
+        "mutation",
+        "internal",
+        { cursor: string | null; dryRun: boolean; limit?: number },
+        { changed: number; cursor: string; isDone: boolean; scanned: number }
+      >;
+      runMetadataMarkerBackfill: FunctionReference<
+        "action",
+        "internal",
+        { dryRun: boolean; limit?: number },
+        { changed: number; scanned: number }
+      >;
+    };
     mutations: {
       reorderProjectSiblings: {
         reorderProjectSiblings: FunctionReference<

@@ -2,6 +2,7 @@ import { v } from "convex/values";
 
 import { internalMutation } from "../../_generated/server";
 import { sameFields } from "../../_lib/sameFields";
+import { isMetadataTask } from "../helpers/computedProperties";
 import { syncItemSchema } from "../types/syncApi";
 
 export const upsertItem = internalMutation({
@@ -48,13 +49,14 @@ export const upsertItem = internalMutation({
       user_id: item.user_id || "",
       sync_version: currentVersion,
     };
+    const row = { ...itemData, is_project_metadata: isMetadataTask(itemData) };
 
     // An equal version re-applies, so a retried delivery converges instead of being dropped.
     if (existing && !force && existing.sync_version > itemData.sync_version) return false;
     // Incremental sync re-posts every item it is sent with force; an unchanged one needs no patch.
-    if (existing && sameFields(existing, itemData)) return true;
-    if (existing) await ctx.db.patch(existing._id, itemData);
-    else await ctx.db.insert("todoist_items", itemData);
+    if (existing && sameFields(existing, row)) return true;
+    if (existing) await ctx.db.patch(existing._id, row);
+    else await ctx.db.insert("todoist_items", row);
     return true;
   },
 });
