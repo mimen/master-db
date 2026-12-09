@@ -30,3 +30,21 @@ H28	2026-12-08	1	docs/call identity/canonicalReconciliation:reconcileBatch	prior
 H29	2026-12-08	1	docs/call identity/canonicalReconciliation:reconcileBatch	one reconciled set across the batch	shared set	68293ec6	29	29	0	0	billed green	reverted	-	fixture cards are distinct people
 H30	2026-12-08	1	docs/call identity/queries:nameDirectory	personCrmMaps scans chat tags and event links	by_person gt undefined	68293ec6	1747	1747	0	0	billed green	reverted	-	gain equals prod chat-row count; fixture has none
 H31	2026-12-08	1	docs/call identity/queries:nameDirectory	people scan reads merged tombstones	by_merged_into eq undefined	68293ec6	1747	1747	0	0	billed green	reverted	-	gain equals prod tombstone count; fixture has none
+H32	2026-12-08	2	docs/call comma/queries:listConversations	fixture had no followed Slack threads	39 followed threads at production positions in the newest 125 rows; digest re-pinned	4779460f	639	503	-	-	test green	harness	dcbff271	sized read-only via convex data; v1 numbers do not compare
+H33	2026-12-08	2	docs/call extractProjectMetadata#projectId	action callers pass projectId; no such case	projectId case with exact stored-row assertion	dcbff271	-	4486	-	-	test green	harness	ebd01213	full pass unchanged at 4508
+H34	2026-12-08	2	docs/call comma/queries:listConversations	followed thread reads state twice	state read memoized in listReader	ebd01213	503	499	-4	0	typecheck, lint, test green	kept	5d920cc7	digest unchanged
+H35	2026-12-08	2	docs/call extractProjectMetadata#projectId	projectId calls scan every live item	active_by_project when projectId given	5d920cc7	4486	49	-4437	0	typecheck, lint, test green	kept	1624c93a	full pass stays 4508
+H36	2026-12-08	1	docs/call comma/internal:upsertMessages	one findMessage per row	range per conversation into a guid map	1624c93a	42	42	0	0	billed green	reverted	-	same rows by another index
+H37	2026-12-08	1	docs/call comma/internal:upsertMessages	re-posted tapback misses twice	skip findMessage for tapbacks	1624c93a	42	42	0	0	billed green	reverted	-	empty ranges bill 0
+H38	2026-12-08	1	docs/call comma/gmailSync:worthKeeping	baseline	harness	4779460f	-	1	-	-	test green	harness	839c6a02	matches prod median
+H39	2026-12-08	1	docs/call todoist upsertItem	baseline	harness	4779460f	-	2	-	-	test green	harness	839c6a02	matches prod
+H40	2026-12-08	1	docs/call comma/internal:upsertConversations	baseline	harness	4779460f	-	422	-	-	test green	harness	839c6a02	prod 469-520; fewer sibling chats in fixture
+H41	2026-12-08	1	docs/call comma/queries:listEmailThreads	baseline	harness	4779460f	-	228	-	-	test green	harness	839c6a02	prod median 260.5; fixture docs smaller
+H42	2026-12-08	1	docs/call comma/slackSync:backstopTargets	baseline	harness	4779460f	-	203	-	-	test green	harness	839c6a02	prod 196
+H43	2026-12-08	1	docs/call identity sourceState	baseline	harness	4779460f	-	4210	-	-	test green	harness	839c6a02	prod 4412
+H44	2026-12-08	1	docs/pass comma/today:todayCandidates	baseline	harness	4779460f	-	3514	-	-	test green	harness	839c6a02	no log sample; settled mix guessed
+H45	2026-12-08	1	docs/call todoist upsertItem	forced unchanged re-post patches for nothing	skip patch when sameFields	839c6a02	2	1	-1	0	typecheck, lint, test green	kept	2dcc25e1	247 of 275 prod calls wrote nothing
+H46	2026-12-08	1	docs/call comma/queries:listEmailThreads	one-participant email thread reads its message for the sender	take participants[0]	2dcc25e1	228	203	-25	0	typecheck, lint, test green	kept	6f0cbf59	edge: sender later added to self handles
+H47	2026-12-08	1	docs/pass comma/today:todayCandidates	state read twice per candidate	pass screen's state into withConversationState	6f0cbf59	3514	3364	-150	0	typecheck, lint, test green	kept	0010933a	
+H48	2026-12-08	1	docs/call comma/slackSync:backstopTargets	walks every platform to keep 30 Slack	additive index by_platform_account_lastMessageAt	0010933a	203	33	-170	0	typecheck, lint, test green	kept	7fbf2e2f	1,000-row cross-platform cap gone
+H49	2026-12-08	1	docs/call identity sourceState	people scan reads unlinked people	by_airtable_human gte "", re-sort by _creationTime	7fbf2e2f	4210	3870	-340	0	typecheck, lint, test green	kept	6930565e	order test added
