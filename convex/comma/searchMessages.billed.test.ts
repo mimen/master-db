@@ -11,7 +11,7 @@ import { email, readTest, rng, seedIdentityGraph, seedInbox } from "../readFixtu
 // 2026-12-08, so documents per call are unmeasured. The Messages sidebar's deep search fires a pair per settled query,
 // every platform but Gmail and Gmail alone (use-conversation-search.ts). The metric is that pair for one word that
 // appears in a few dozen chats and a few hundred emails.
-const CEILING = 383;
+const CEILING = 358;
 // Both result lists as the client sees them, ids and creation times aside, on the baseline build (harness v1 of this site).
 const RESULT_SHA256 = "3983ea7aa715ace1639f6e99119befb7e0860763acdbde6976bb691c5b0121b8";
 
