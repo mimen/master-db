@@ -30,11 +30,11 @@
     "@auth/core": "^0.37.0",
     "@convex-dev/auth": "^0.0.92",
     "@doist/todoist-api-typescript": "^5.5.0",
-    "convex": "^1.39.1",
+    "convex": "^1.42.3",
     "dotenv": "^17.2.2",
     "libphonenumber-js": "^1.13.14",
     "parse5": "^8.0.1",
-    "zod": "^4.1.9"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",
@@ -42,8 +42,8 @@
     "@testing-library/jest-dom": "^6.9.1",
     "@types/jsdom": "^28.0.3",
     "@types/node": "^24.5.2",
-    "@typescript-eslint/eslint-plugin": "^8.44.0",
-    "@typescript-eslint/parser": "^8.44.0",
+    "@typescript-eslint/eslint-plugin": "^8.75.0",
+    "@typescript-eslint/parser": "^8.75.0",
     "@vitejs/plugin-react": "4",
     "@vitest/ui": "^3.2.4",
     "convex-test": "^0.0.38",
@@ -51,11 +51,10 @@
     "eslint": "^9.36.0",
     "eslint-import-resolver-typescript": "^4.4.4",
     "eslint-plugin-import": "^2.32.0",
-    "glob": "^11.0.3",
     "globals": "^16.4.0",
     "jsdom": "^29.1.1",
     "typescript": "^5.9.2",
-    "vite": "^7.2.2",
-    "vitest": "^4.0.9"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
   }
 }
