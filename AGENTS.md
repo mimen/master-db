@@ -7,11 +7,11 @@ Call me Milad and tell me a fun fact when starting conversations.
 ## Essential Commands
 
 ```bash
-# Setup
-bun install && bunx convex dev
+# Setup (fresh clone or worktree): installs all six bun.lock packages, writes schema-only Convex types
+bun run setup
 
 # Validation (REQUIRED after ALL changes)
-bun run typecheck && bun run lint && bun run test   # typecheck needs `bunx convex codegen` (or scripts/ci-convex-generated.sh) first
+bun run typecheck && bun run lint && bun run test
 
 # Todoist Operations
 bunx convex run todoist:sync.runInitialSync        # Initial sync
