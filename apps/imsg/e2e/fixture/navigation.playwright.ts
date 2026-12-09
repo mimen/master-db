@@ -25,7 +25,9 @@ test("navigation: the view's name is a menu of every view, ⌘N follows its orde
   await page.keyboard.press("Meta+2");
   await expect(heading(page, "To review")).toBeAttached();
   await page.getByRole("button", { name: "View, To review" }).click();
-  await expect(page.getByRole("option")).toHaveCount(9);
+  await expect(page.getByRole("option")).toHaveText(
+    ["Today", "To review", "Waiting", "Unread", "Snoozed", "Drafts", "To talk to", "Agents", "All", "Settled"].map((label) => new RegExp(label)),
+  );
   await page.getByRole("option", { name: /Waiting/ }).click();
   await expect(heading(page, "Waiting")).toBeAttached();
 });
