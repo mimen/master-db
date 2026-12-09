@@ -247,7 +247,7 @@ export async function seedTodoist(ctx: Ctx, seed = 1) {
       child_order: i, priority: 1 + Math.floor(random() * 4),
       ...(due ? { due: { date: "2026-12-15", is_recurring: random() < 0.2, string: "Dec 15", lang: "en", timezone: null } } : {}),
       labels: metadata ? ["project-metadata", ...(p % 8 === 0 ? ["area-of-responsibility"] : [])] : random() < 0.5 ? [pick(labels)] : [],
-      comment_count: 0, checked, is_deleted: !metadata && random() < 0.05, added_at: NOW, updated_at: NOW,
+      comment_count: 0, checked, is_deleted: !metadata && random() < 0.05, is_project_metadata: metadata, added_at: NOW, updated_at: NOW,
       ...(checked ? { completed_at: NOW } : {}), user_id: "50000001", sync_version: 1,
     });
     if (metadata) {

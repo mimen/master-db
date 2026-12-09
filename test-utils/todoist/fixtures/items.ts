@@ -21,6 +21,7 @@ export function createMockTodoistItem(overrides: Record<string, unknown> = {}) {
     completed_at: undefined,
     user_id: 'test-user',
     sync_version: 1,
+    is_project_metadata: false,
     ...overrides,
   };
 }

@@ -19,7 +19,7 @@ test.each(cases)("overdue items judge the day in the caller's timezone ($name)",
   const t = convexTest(schema, modules).withIdentity({ email: ALLOWED_EMAIL });
   await t.run((ctx) => ctx.db.insert("todoist_items", {
     todoist_id: "task", content: "Due Oct 15", child_order: 0, priority: 1, labels: [], comment_count: 0,
-    checked: false, is_deleted: false, added_at: "2026-01-01T00:00:00Z", user_id: "u1", sync_version: 1,
+    checked: false, is_deleted: false, added_at: "2026-01-01T00:00:00Z", user_id: "u1", sync_version: 1, is_project_metadata: false,
     due: { date: due, is_recurring: false, string: "Oct 15" },
   }));
 
