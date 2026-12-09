@@ -12,6 +12,9 @@ async function openToday(page: Page): Promise<void> {
     Date.now = () => realNow() + offset;
   }, FIXTURE_NOW);
   await page.goto("/", { waitUntil: "domcontentloaded" });
+  // The list renders its tail in a later batch. Until it does, a spacer taller than the tail pads the list, so a click
+  // aimed at a fold near the bottom lands after the content shrinks and the fold has slid out from under it.
+  await expect(page.getByTestId("today-fold").filter({ hasText: "Below the line" })).toBeAttached();
 }
 
 const newSince = (page: Page) => page.getByTestId("today-fold").filter({ hasText: "New since" });
