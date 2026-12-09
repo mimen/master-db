@@ -11,7 +11,7 @@ import { protectedLegacy } from "./protectedLegacy";
 
 // Production: 42 calls/week, 13.4 MB/day, about 2.23 MB per call (usage API 2026-12-01..07). The contract's log sample
 // read 4,412 documents: every person, every airtable_human identity, and the 7 protected gets. Once per sync run.
-const CEILING = 4_210;
+const CEILING = 3_870;
 // The result on the baseline build (harness v1 of this site, 4779460f).
 const RESULT_SHA256 = "bf66dad0913421faf6f7203c1243eb591e35a062a34ef8b93b02fe187806551e";
 
@@ -50,3 +50,15 @@ test("sourceState billed reads on the production-size identity graph", async () 
   expect(run.errors).toBe(0);
   expect(run.docs).toBeLessThanOrEqual(CEILING);
 }, 120_000);
+
+test("sourceState lists people-only Human ids in creation order", async () => {
+  const t = readTest();
+  await t.run(async (ctx) => {
+    for (const airtable_human_id of ["recZ", "recA", undefined, "recM"]) {
+      await ctx.db.insert("people", { display_name: "Linked", normalized_phones: [], normalized_emails: [], identity_count: 0, message_count: 0,
+        is_self: false, auto_clustered: false, ...(airtable_human_id ? { airtable_human_id } : {}), created_at: NOW, updated_at: NOW });
+    }
+  });
+  protectedLegacy.clear();
+  expect(await t.query(internal.identity.canonicalReconciliation.sourceState, {})).toEqual({ humanIds: ["recZ", "recA", "recM"], legacyCount: 0 });
+});
