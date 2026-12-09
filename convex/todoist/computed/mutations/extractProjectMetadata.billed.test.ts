@@ -8,6 +8,9 @@ import { readTest, seedTodoist, TODOIST } from "../../../readFixture.vitest";
 // row count). triggerMetadataExtraction schedules it with no projectId after each sync; on an unchanged account every
 // metadata row is already current, so the call reads and writes nothing else.
 const CEILING = 4_508;
+// The five metadata actions (priority, description, type, ensure, refresh) sync one metadata task, then call it with
+// that task's projectId, so its row is stale and gets one patch. Harness v2 adds this case.
+const PROJECT_CEILING = 4_486;
 
 // convex-test stamps _creationTime from Date.now(), so a frozen clock keeps the byte counts identical across runs.
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 7, 12) }));
@@ -24,6 +27,28 @@ test("extractProjectMetadata billed reads for an unchanged full-account pass", a
   expect(run.patches + run.writes).toBe(0);
   expect(run.errors).toBe(0);
   expect(run.docs).toBeLessThanOrEqual(CEILING);
+}, 120_000);
+
+test("extractProjectMetadata billed reads for one project after its metadata task synced", async () => {
+  const t = readTest();
+  const project_id = "prj00000000000000";
+  await t.run(async (ctx) => {
+    await seedTodoist(ctx);
+    const task = await ctx.db.query("todoist_items").withIndex("by_todoist_id", (q) => q.eq("todoist_id", "itm00000000000000")).unique();
+    await ctx.db.patch(task!._id, { priority: 4, sync_version: Date.now() });
+  });
+  const run = await countReads(() => t.mutation(internal.todoist.computed.mutations.extractProjectMetadata.extractProjectMetadata, { projectId: project_id }));
+  report("todoist/computed/mutations/extractProjectMetadata:extractProjectMetadata#projectId", { rows: TODOIST.items, errors: run.errors,
+    work: run.result.processedProjects, queries: run.queries, examined: run.examined, gets: run.gets, patches: run.patches,
+    examinedBytes: run.examinedBytes, docs: run.docs });
+  expect(run.result).toEqual({ processedProjects: 1, metadataTasksFound: 1 });
+  expect(run.patches).toBe(1);
+  expect(run.writes).toBe(0);
+  expect(run.errors).toBe(0);
+  const rows = await t.run((ctx) => ctx.db.query("todoist_project_metadata").withIndex("by_project", (q) => q.eq("project_id", project_id)).collect());
+  expect(rows.map(({ _id, _creationTime, ...row }) => row)).toEqual([{ project_id, priority: 4, description: expect.any(String),
+    source_task_id: "itm00000000000000", project_type: "area-of-responsibility", last_updated: Date.now(), sync_version: Date.now() }]);
+  expect(run.docs).toBeLessThanOrEqual(PROJECT_CEILING);
 }, 120_000);
 
 test("extractProjectMetadata writes the same metadata rows", async () => {
