@@ -40,7 +40,7 @@ describe("every writer of a conversation's preview stamps its sender's address",
     const id = await group(t);
     await t.mutation(internal.comma.internal.upsertMessages, { messages: [message(id, "m1", 2000, `${MAE} (smsfp)`)] });
     expect(await preview(t, id)).toMatchObject({ guid: "m1", senderAddress: `${MAE} (smsfp)` });
-    await t.mutation(internal.comma.internal.upsertMessages, { messages: [message(id, "m2", 3000, null)] });
+    await t.mutation(internal.comma.internal.upsertMessages, { messages: [{ ...message(id, "m2", 3000, "+15550000000"), isFromMe: true }] });
     expect(await preview(t, id)).toMatchObject({ guid: "m2", isFromMe: true, senderAddress: null });
   });
 
@@ -116,7 +116,7 @@ describe("the preview senders backfill", () => {
       const groupChat = await conversation("g:crew", true, last("g-1"));
       await imessage(groupChat, "g-1", `${SAM} (smsfp)`);
       const mine = await conversation("g:mine", true, last("mine-1", true));
-      await imessage(mine, "mine-1", null);
+      await imessage(mine, "mine-1", "+15550000000", { isFromMe: true });
       const retracted = await conversation("g:unsent", true, last("unsent-1"));
       await imessage(retracted, "unsent-1", MAE, { retracted: true });
       const unbacked = await conversation("g:snapshot", true, last("snapshot-1"));

@@ -441,7 +441,7 @@ export const runGroupEventPreviewsBackfill = internalAction({
 
 /**
  * The preview senders backfill: stamps `lastMessage.senderAddress` on every preview from before it, with the sender of
- * the message row the preview names, or null when no row backs it, exactly as the lists resolve it today. Idempotent
+ * the message row an inbound preview names, or null for Milad's own or when no row backs it, as the lists resolve it today. Idempotent
  * and paged. Run the dry run first, then the real run, then a dry run that must report zero changes before the field
  * becomes required:
  *
@@ -458,7 +458,7 @@ export const backfillLastMessageSendersPage = internalMutation({
       if (!row.lastMessage || row.lastMessage.senderAddress !== undefined) continue;
       changed++;
       if (dryRun) continue;
-      const senderAddress = (await findMessage(ctx, scopeOf(row), row.lastMessage.guid))?.sender?.address ?? null;
+      const senderAddress = row.lastMessage.isFromMe ? null : (await findMessage(ctx, scopeOf(row), row.lastMessage.guid))?.sender?.address ?? null;
       await ctx.db.patch(row._id, { lastMessage: { ...row.lastMessage, senderAddress } });
     }
     return { scanned: page.page.length, changed, cursor: page.continueCursor, isDone: page.isDone };

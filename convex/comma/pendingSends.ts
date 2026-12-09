@@ -125,7 +125,7 @@ export function lastMessageOf(message: Doc<"comma_messages">) {
     dateCreated: message.dateCreated,
     isFromMe: message.isFromMe,
     senderName: message.sender?.name ?? null,
-    senderAddress: message.sender?.address ?? null,
+    senderAddress: message.isFromMe ? null : message.sender?.address ?? null,
     hasAttachments: message.attachmentGuids.length > 0,
     ...(message.mentionsMe ? { mentionsMe: true } : {}),
   };

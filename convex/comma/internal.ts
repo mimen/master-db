@@ -88,7 +88,8 @@ export const upsertConversations = internalMutation({
       }
       // Messages keep lastMessage current; a conversation snapshot only fills a gap, naming the sender its row does.
       const lastMessage = existing?.lastMessage ?? (input.lastMessage && {
-        ...input.lastMessage, senderAddress: (await findMessage(ctx, scope, input.lastMessage.guid))?.sender?.address ?? null,
+        ...input.lastMessage,
+        senderAddress: input.lastMessage.isFromMe ? null : (await findMessage(ctx, scope, input.lastMessage.guid))?.sender?.address ?? null,
       });
       const kind = imessage.kind(input);
       const fields = {
