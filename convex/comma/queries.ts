@@ -145,7 +145,8 @@ export async function withConversationState(
   const lastMessage = conversation.lastMessage;
   let senderName = lastMessage?.senderName ?? null;
   if (lastMessage && !lastMessage.isFromMe) {
-    const senderAddress = !conversation.isGroup && conversation.participants.length === 1
+    // An email thread's participants are every sender and recipient but Milad, so with one, an inbound message is theirs.
+    const senderAddress = (!conversation.isGroup || ruled.kind === "emailThread") && conversation.participants.length === 1
       ? conversation.participants[0].address
       : (await findMessage(ctx, scopeOf(conversation), lastMessage.guid))?.sender?.address;
     if (senderAddress) senderName = personName(await read.person(senderAddress)) ?? formatAddress(senderAddress);
