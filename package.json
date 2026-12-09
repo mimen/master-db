@@ -27,8 +27,8 @@
     "typecheck:imsg": "cd apps/imsg && bunx tsc -b && cd client && bunx tsc --noEmit"
   },
   "dependencies": {
-    "@auth/core": "^0.37.0",
-    "@convex-dev/auth": "^0.0.92",
+    "@auth/core": "^0.41.3",
+    "@convex-dev/auth": "^0.0.99",
     "@doist/todoist-api-typescript": "^5.5.0",
     "convex": "^1.42.3",
     "libphonenumber-js": "^1.13.14",
