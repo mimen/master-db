@@ -49,6 +49,8 @@ export const todoist_items = defineTable({
   updated_at: v.optional(v.string()),
   user_id: v.string(),
   sync_version: v.number(),
+  // Derived from labels and content by every writer (isMetadataTask), so metadata tasks can be read by index.
+  is_project_metadata: v.optional(v.boolean()),
 })
   .index("by_todoist_id", ["todoist_id"])
   .index("by_project", ["project_id"])
@@ -57,4 +59,5 @@ export const todoist_items = defineTable({
   .index("by_assignee", ["assignee_id"])
   .index("by_priority", ["priority", "is_deleted", "checked"])
   .index("active_by_project", ["project_id", "is_deleted", "checked"])
-  .index("active_by_assignee", ["assignee_id", "is_deleted", "checked"]);
+  .index("active_by_assignee", ["assignee_id", "is_deleted", "checked"])
+  .index("project_metadata", ["is_project_metadata", "is_deleted", "project_id"]);
