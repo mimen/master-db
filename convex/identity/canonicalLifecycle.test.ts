@@ -2,6 +2,7 @@ import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { internal } from "../_generated/api";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
 
@@ -195,4 +196,17 @@ test("unchanged aggregates still clear an unsupported selected primary", async (
   await t.run(ctx => ctx.db.patch(person._id, { primary_handle: "stale@example.test" }));
   await t.run(ctx => ingestOneCard(ctx, "apple_contact", { emails: ["secondary@example.test"], phones: [] }, false));
   expect((await t.run(ctx => ctx.db.get(person._id)))?.primary_handle).toBeUndefined();
+});
+
+test("a redirected Human's card writes onto the canonical Human's own rows, not a duplicate", async () => {
+  const t = convexTest(schema, modules);
+  await t.run(async ctx => {
+    await ingestOneCard(ctx, "airtable_human", { airtable_record_id: a, source_contact_id: a, phones: [], emails: ["loser@example.test"] }, false);
+    await ingestOneCard(ctx, "airtable_human", { airtable_record_id: c, source_contact_id: c, phones: [], emails: ["survivor@example.test"] }, false);
+  });
+  const result = await t.mutation(internal.identity.canonicalReconciliation.reconcileBatch, {
+    cards: [{ humanId: a, canonicalHumanId: c, phones: [], emails: ["survivor@example.test"] }] });
+  expect(result).toMatchObject({ peopleReused: 1, identitiesWritten: 1, identitiesRemoved: 1, linksUpdated: 1 });
+  const rows = await t.run(ctx => ctx.db.query("identities").collect());
+  expect(rows.map(r => [r.value, r.source_contact_id])).toEqual([["survivor@example.test", c]]);
 });

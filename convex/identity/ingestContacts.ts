@@ -82,6 +82,8 @@ export async function ingestOneCard(
   card: ContactCard,
   link_only: boolean,
   reconciled?: Set<Id<"people">>,
+  /** The Airtable card's own identity rows, when the caller has already read them. */
+  airtableRows?: Doc<"identities">[],
 ): Promise<IngestCardResult> {
   const now = new Date().toISOString();
   const handles: Array<{ value: string; kind: "phone" | "email"; normalized: string }> = [];
@@ -110,10 +112,12 @@ export async function ingestOneCard(
   const rowsByValue = new Map<string, Doc<"identities">[]>();
   if (source === "airtable_human" && card.source_contact_id) {
     // Only same-source rows are ever used, and an Airtable card's are one index range; a value's other sources are not.
-    const own = await ctx.db
-      .query("identities")
-      .withIndex("by_source_contact", (q) => q.eq("source", source).eq("source_contact_id", card.source_contact_id))
-      .collect();
+    const own =
+      airtableRows ??
+      (await ctx.db
+        .query("identities")
+        .withIndex("by_source_contact", (q) => q.eq("source", source).eq("source_contact_id", card.source_contact_id))
+        .collect());
     for (const h of handles) rowsByValue.set(h.value, own.filter((row) => row.value === h.value));
   }
   for (const h of handles) {

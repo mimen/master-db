@@ -62,8 +62,10 @@ export const reconcileBatch = internalMutation({
         }
       }
       if (card.canonicalHumanId) {
+        // With no link move, prior is exactly the canonical card's own rows, read before any write.
         const ingested = await ingestOneCard(ctx, "airtable_human", { ...card,
-          source_contact_id: card.canonicalHumanId, airtable_record_id: card.canonicalHumanId }, true);
+          source_contact_id: card.canonicalHumanId, airtable_record_id: card.canonicalHumanId }, true, undefined,
+          card.canonicalHumanId === card.humanId ? prior : undefined);
         if (ingested.outcome === "reused") {
           result.peopleReused++;
           result.identitiesWritten += ingested.identitiesWritten;
