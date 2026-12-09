@@ -52,7 +52,15 @@ jobs:
           IMSG_FIXTURE_PREBUILT: "1"
         run: |
           bunx playwright install chromium-headless-shell
-          bunx playwright test --config e2e/fixture.playwright.config.ts
+          bunx playwright test --config e2e/fixture.playwright.config.ts --reporter=line,html
+      # The HTML report carries each failed test's trace (the config retains traces on failure).
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: imsg-fixture-playwright-report
+          path: apps/imsg/playwright-report
+          retention-days: 14
       - name: Test desktop production guard
         env:
           COMMA_DEV_GUARDED: "1"
