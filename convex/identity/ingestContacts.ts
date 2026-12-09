@@ -4,7 +4,7 @@ import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, type MutationCtx } from "../_generated/server";
 
-import { recomputePersonAggregates } from "./internal";
+import { recomputeAggregatesOf, recomputePersonAggregates } from "./internal";
 
 /**
  * Ingest for any source that natively groups multiple handles into one
@@ -99,10 +99,11 @@ export async function ingestOneCard(
   // same source (re-ingest) — checked first so re-syncing a known card
   // doesn't spawn a duplicate person if its cross-source match logic below
   // would otherwise find nothing.
-  let personId: Id<"people"> | null = null;
+  // Whichever path finds the person keeps its doc, so the airtable link and the aggregates below need no re-read.
+  let person: Doc<"people"> | null = null;
   if (source === "airtable_human" && card.airtable_record_id) {
     const linked = await ctx.db.query("people").withIndex("by_airtable_human", (q) => q.eq("airtable_human_id", card.airtable_record_id)).collect();
-    personId = linked.find((person) => !person.merged_into)?._id ?? null;
+    person = linked.find((p) => !p.merged_into) ?? null;
   }
   const sameSourceCard = (row: Doc<"identities">): boolean => row.source === source &&
     (source !== "airtable_human" || row.source_contact_id === card.source_contact_id);
@@ -114,10 +115,10 @@ export async function ingestOneCard(
       .collect();
     rowsByValue.set(h.value, rows);
     const sameSource = rows.find(sameSourceCard);
-    if (!personId && sameSource?.person_id) {
+    if (!person && sameSource?.person_id) {
       const p = await ctx.db.get(sameSource.person_id);
       if (p && !p.merged_into) {
-        personId = sameSource.person_id;
+        person = p;
         break;
       }
     }
@@ -126,7 +127,7 @@ export async function ingestOneCard(
   // Otherwise, cross-source link: if any handle's normalized value already
   // belongs to a person from another source (e.g. a Beeper WhatsApp
   // identity), join that person instead of creating a new one.
-  if (!personId) {
+  if (!person) {
     for (const h of handles) {
       if (!h.normalized) continue;
       const match = await ctx.db
@@ -136,16 +137,17 @@ export async function ingestOneCard(
       if (match?.person_id) {
         const p = await ctx.db.get(match.person_id);
         if (p && !p.merged_into) {
-          personId = match.person_id;
+          person = p;
           break;
         }
       }
     }
   }
 
-  const wasReused = personId !== null;
-  if (!personId && link_only) return { outcome: "skipped_no_match" };
+  const wasReused = person !== null;
+  if (!person && link_only) return { outcome: "skipped_no_match" };
 
+  let personId = person?._id ?? null;
   if (!personId) {
     personId = await ctx.db.insert("people", {
       display_name: undefined,
@@ -237,10 +239,12 @@ export async function ingestOneCard(
   }
 
   if (card.airtable_record_id) {
-    const p = await ctx.db.get(personId);
+    const p = person ?? (await ctx.db.get(personId));
     if (p && !p.airtable_human_id) {
       reconciled?.delete(personId);
-      await ctx.db.patch(personId, { airtable_human_id: card.airtable_record_id, updated_at: now });
+      const link = { airtable_human_id: card.airtable_record_id, updated_at: now };
+      await ctx.db.patch(personId, link);
+      if (person) person = { ...person, ...link };
     }
   }
 
@@ -249,7 +253,8 @@ export async function ingestOneCard(
     reconciled?.add(previous);
   }
   if (!reconciled?.has(personId)) {
-    await recomputePersonAggregates(ctx, personId);
+    if (person) await recomputeAggregatesOf(ctx, person);
+    else await recomputePersonAggregates(ctx, personId);
     reconciled?.add(personId);
   }
   return wasReused
