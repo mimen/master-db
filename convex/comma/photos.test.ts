@@ -7,6 +7,8 @@ import { listPeopleRef, TEST_KEY, whoIsRef } from "../identity/testRefs.vitest";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
 
+import { personForAddress } from "./photos";
+
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
 const hash = "a".repeat(64);
 beforeEach(() => { process.env.IMSG_IDENTITY_KEY = TEST_KEY; });
@@ -85,4 +87,21 @@ test("people and conversation queries expose photo URLs without changing stored 
   expect((await authed.query(api.comma.queries.getConversation, { conversationId }))?.participants).toEqual(expected);
   expect((await authed.query(api.comma.queries.listConversations, { paginationOpts: { numItems: 5, cursor: null } })).page[0].participants).toEqual(expected);
   expect((await t.run((ctx) => ctx.db.get(conversationId)))?.participants[0]).not.toHaveProperty("photoUrl");
+});
+
+test("a handle whose first linked identity names a merged person resolves to the next live one", async () => {
+  const { t, personId } = await fixture();
+  const found = await t.run(async (ctx) => {
+    const gone = await ctx.db.insert("people", {
+      display_name: "Gone", normalized_phones: [], normalized_emails: [], merged_into: personId,
+      identity_count: 0, message_count: 0, is_self: false, auto_clustered: false, created_at: "x", updated_at: "x",
+    });
+    const [unlinked, linked] = await ctx.db.query("identities").collect();
+    await ctx.db.patch(unlinked!._id, { person_id: gone });
+    await ctx.db.patch(linked!._id, { person_id: undefined });
+    const { _id, _creationTime, ...fields } = unlinked!;
+    await ctx.db.insert("identities", { ...fields, person_id: personId });
+    return await personForAddress(ctx, "+16195551234");
+  });
+  expect(found?._id).toBe(personId);
 });
