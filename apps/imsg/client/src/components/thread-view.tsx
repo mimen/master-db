@@ -750,6 +750,9 @@ export function ThreadView({
           ref={assignListRef}
           data={rows}
           inverted
+          // Hands each cell the same renderItem until its inputs change, so a cell whose row kept its identity skips the render.
+          // A spread: React Native's TypeScript types omit FlatList's strictMode, which its Flow types declare.
+          {...{ strictMode: true }}
           // A sent message keeps its optimistic row's key, so settling never remounts it.
           keyExtractor={(row) => row.message.clientKey ?? row.message.guid}
           onEndReached={() => {

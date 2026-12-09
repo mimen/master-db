@@ -58,6 +58,7 @@
   },
   "private": true,
   "patchedDependencies": {
-    "react-native-gesture-handler@2.32.0": "patches/react-native-gesture-handler@2.32.0.patch"
+    "react-native-gesture-handler@2.32.0": "patches/react-native-gesture-handler@2.32.0.patch",
+    "react-native-web@0.21.2": "patches/react-native-web@0.21.2.patch"
   }
 }

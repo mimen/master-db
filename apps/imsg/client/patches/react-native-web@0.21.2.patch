@@ -1,0 +1,141 @@
+diff --git a/node_modules/react-native-web/.bun-tag-a8b5b95591cf6b0c b/.bun-tag-a8b5b95591cf6b0c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/dist/cjs/vendor/react-native/VirtualizedList/VirtualizedListCellRenderer.js b/dist/cjs/vendor/react-native/VirtualizedList/VirtualizedListCellRenderer.js
+index 2099ca6ca059a420542fbff0982699f1ffb17802..3836c647541f63d352819cfa5d114fb754bef805 100644
+--- a/dist/cjs/vendor/react-native/VirtualizedList/VirtualizedListCellRenderer.js
++++ b/dist/cjs/vendor/react-native/VirtualizedList/VirtualizedListCellRenderer.js
+@@ -21,7 +21,7 @@ var React = _interopRequireWildcard(require("react"));
+  * @format
+  */
+ 
+-class CellRenderer extends React.Component {
++class CellRenderer extends React.PureComponent {
+   constructor() {
+     super(...arguments);
+     this.state = {
+@@ -54,11 +54,16 @@ class CellRenderer extends React.Component {
+         this.props.onUpdateSeparators([select === 'leading' ? prevCellKey : cellKey], newProps);
+       }
+     };
++    this._onCellFocusCapture = () => {
++      this.props.onCellFocusCapture && this.props.onCellFocusCapture(this.props.cellKey);
++    };
+     this._onLayout = nativeEvent => {
+       this.props.onCellLayout && this.props.onCellLayout(nativeEvent, this.props.cellKey, this.props.index);
+     };
+   }
+   static getDerivedStateFromProps(props, prevState) {
++    // Unchanged state lets the pure cell skip the render, as @react-native/virtualized-lists' cell does.
++    if (props.item === prevState.separatorProps.leadingItem) return null;
+     return {
+       separatorProps: (0, _objectSpread2.default)((0, _objectSpread2.default)({}, prevState.separatorProps), {}, {
+         leadingItem: props.item
+@@ -129,7 +134,7 @@ class CellRenderer extends React.Component {
+     var cellStyle = inversionStyle ? horizontal ? [styles.rowReverse, inversionStyle] : [styles.columnReverse, inversionStyle] : horizontal ? [styles.row, inversionStyle] : inversionStyle;
+     var result = !CellRendererComponent ? /*#__PURE__*/React.createElement(_View.default, (0, _extends2.default)({
+       style: cellStyle,
+-      onFocusCapture: onCellFocusCapture
++      onFocusCapture: this._onCellFocusCapture
+     }, onCellLayout && {
+       onLayout: this._onLayout
+     }), element, itemSeparator) : /*#__PURE__*/React.createElement(CellRendererComponent, (0, _extends2.default)({
+@@ -137,7 +142,7 @@ class CellRenderer extends React.Component {
+       index: index,
+       item: item,
+       style: cellStyle,
+-      onFocusCapture: onCellFocusCapture
++      onFocusCapture: this._onCellFocusCapture
+     }, onCellLayout && {
+       onLayout: this._onLayout
+     }), element, itemSeparator);
+diff --git a/dist/cjs/vendor/react-native/VirtualizedList/index.js b/dist/cjs/vendor/react-native/VirtualizedList/index.js
+index 84eee173e582a8fd4ae5d3bba98f9eb5744e48c0..650e54c15681e2c5fa6e84d6d74e0cbd72e02a69 100644
+--- a/dist/cjs/vendor/react-native/VirtualizedList/index.js
++++ b/dist/cjs/vendor/react-native/VirtualizedList/index.js
+@@ -383,6 +383,7 @@ class VirtualizedList extends _StateSafePureComponent.default {
+         return /*#__PURE__*/React.createElement(_ScrollView.default, props);
+       }
+     };
++    this._onCellFocusCaptureBound = cellKey => this._onCellFocusCapture(cellKey);
+     this._onCellLayout = (e, cellKey, index) => {
+       var layout = e.nativeEvent.layout;
+       var next = {
+@@ -959,7 +960,7 @@ class VirtualizedList extends _StateSafePureComponent.default {
+         key: key,
+         prevCellKey: prevCellKey,
+         onUpdateSeparators: _this._onUpdateSeparators,
+-        onCellFocusCapture: e => _this._onCellFocusCapture(key),
++        onCellFocusCapture: _this._onCellFocusCaptureBound,
+         onUnmount: _this._onCellUnmount,
+         ref: _ref => {
+           _this._cellRefs[key] = _ref;
+diff --git a/dist/vendor/react-native/VirtualizedList/VirtualizedListCellRenderer.js b/dist/vendor/react-native/VirtualizedList/VirtualizedListCellRenderer.js
+index 813b005adc5b83d8126addf6cda3183e020677cc..e900b84b586073781e62c1d54a372520a66bd86f 100644
+--- a/dist/vendor/react-native/VirtualizedList/VirtualizedListCellRenderer.js
++++ b/dist/vendor/react-native/VirtualizedList/VirtualizedListCellRenderer.js
+@@ -15,7 +15,7 @@ import StyleSheet from '../../../exports/StyleSheet';
+ import { VirtualizedListCellContextProvider } from './VirtualizedListContext.js';
+ import invariant from 'fbjs/lib/invariant';
+ import * as React from 'react';
+-export default class CellRenderer extends React.Component {
++export default class CellRenderer extends React.PureComponent {
+   constructor() {
+     super(...arguments);
+     this.state = {
+@@ -48,11 +48,16 @@ export default class CellRenderer extends React.Component {
+         this.props.onUpdateSeparators([select === 'leading' ? prevCellKey : cellKey], newProps);
+       }
+     };
++    this._onCellFocusCapture = () => {
++      this.props.onCellFocusCapture && this.props.onCellFocusCapture(this.props.cellKey);
++    };
+     this._onLayout = nativeEvent => {
+       this.props.onCellLayout && this.props.onCellLayout(nativeEvent, this.props.cellKey, this.props.index);
+     };
+   }
+   static getDerivedStateFromProps(props, prevState) {
++    // Unchanged state lets the pure cell skip the render, as @react-native/virtualized-lists' cell does.
++    if (props.item === prevState.separatorProps.leadingItem) return null;
+     return {
+       separatorProps: _objectSpread(_objectSpread({}, prevState.separatorProps), {}, {
+         leadingItem: props.item
+@@ -123,7 +128,7 @@ export default class CellRenderer extends React.Component {
+     var cellStyle = inversionStyle ? horizontal ? [styles.rowReverse, inversionStyle] : [styles.columnReverse, inversionStyle] : horizontal ? [styles.row, inversionStyle] : inversionStyle;
+     var result = !CellRendererComponent ? /*#__PURE__*/React.createElement(View, _extends({
+       style: cellStyle,
+-      onFocusCapture: onCellFocusCapture
++      onFocusCapture: this._onCellFocusCapture
+     }, onCellLayout && {
+       onLayout: this._onLayout
+     }), element, itemSeparator) : /*#__PURE__*/React.createElement(CellRendererComponent, _extends({
+@@ -131,7 +136,7 @@ export default class CellRenderer extends React.Component {
+       index: index,
+       item: item,
+       style: cellStyle,
+-      onFocusCapture: onCellFocusCapture
++      onFocusCapture: this._onCellFocusCapture
+     }, onCellLayout && {
+       onLayout: this._onLayout
+     }), element, itemSeparator);
+diff --git a/dist/vendor/react-native/VirtualizedList/index.js b/dist/vendor/react-native/VirtualizedList/index.js
+index e5618992adb5890fd11fc2670e0c1e4488c63804..14bb8e917fa596d75f402ab3f2ac6e45ac801372 100644
+--- a/dist/vendor/react-native/VirtualizedList/index.js
++++ b/dist/vendor/react-native/VirtualizedList/index.js
+@@ -377,6 +377,7 @@ class VirtualizedList extends StateSafePureComponent {
+         return /*#__PURE__*/React.createElement(ScrollView, props);
+       }
+     };
++    this._onCellFocusCaptureBound = cellKey => this._onCellFocusCapture(cellKey);
+     this._onCellLayout = (e, cellKey, index) => {
+       var layout = e.nativeEvent.layout;
+       var next = {
+@@ -953,7 +954,7 @@ class VirtualizedList extends StateSafePureComponent {
+         key: key,
+         prevCellKey: prevCellKey,
+         onUpdateSeparators: _this._onUpdateSeparators,
+-        onCellFocusCapture: e => _this._onCellFocusCapture(key),
++        onCellFocusCapture: _this._onCellFocusCaptureBound,
+         onUnmount: _this._onCellUnmount,
+         ref: _ref => {
+           _this._cellRefs[key] = _ref;
