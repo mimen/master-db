@@ -156,6 +156,57 @@ export async function seedInbox(ctx: Ctx, seed = 1) {
 }
 
 /**
+ * Where followed Slack threads sit among the newest 125 listed conversations, one character per row: production's
+ * layout on 2026-12-08 (39 threads, 4 of them shown), read once with `convex data` for sizing. `.` an iMessage row,
+ * `o` owed a reply (inbound, triage state anchors a mention of Milad: shown), `m` his own last message, no state,
+ * `q` inbound without a mention, no state, `s` inbound with an unread state row, `r` his own with a read state row.
+ */
+export const SLACK_THREAD_LAYOUT =
+  "oqm..q...........mmm..m.q..mmmmmmmmmmm...m.s.o..q.......oo..........m.mm.mmmmmmmm......................mr....................";
+
+/**
+ * Followed Slack threads interleaved into seedInbox's newest conversations at SLACK_THREAD_LAYOUT, each with its last
+ * message and root message stored. Production holds no channel conversations, so a thread has no parent row.
+ */
+export async function seedSlackThreads(ctx: Ctx) {
+  const accountId = await ctx.db.insert("comma_accounts", {
+    platform: "slack", externalId: "T0SYNTH", label: "Slack", selfHandles: ["slack:U0SELF"], health: "ok", createdAt: 1,
+  });
+  const imessage = await ctx.db.query("comma_conversations").withIndex("by_unlisted_lastMessageAt", (q) => q.eq("unlisted", undefined))
+    .order("desc").take(SLACK_THREAD_LAYOUT.length);
+  let next = 0;
+  let at = imessage[0]!.lastMessageAt + SLACK_THREAD_LAYOUT.length;
+  for (const [i, profile] of [...SLACK_THREAD_LAYOUT].entries()) {
+    if (profile === ".") {
+      at = imessage[next++]!.lastMessageAt;
+      continue;
+    }
+    at -= 1;
+    const channel = `C0SYNTH${String(i).padStart(4, "0")}`;
+    const threadTs = `1765000000.${String(i).padStart(6, "0")}`;
+    const inbound = profile === "o" || profile === "q" || profile === "s";
+    const message = (guid: string, dateCreated: number, isFromMe: boolean) => ({
+      platform: "slack" as const, accountId, guid, dateCreated, isFromMe, text: "synthetic", edited: false, retracted: false,
+      isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 1,
+      ...(isFromMe ? {} : { sender: { address: `slack:U0PEER${i}`, name: null } }),
+    });
+    const lastGuid = `${channel}:1765000001.${String(i).padStart(6, "0")}`;
+    const conversationId = await ctx.db.insert("comma_conversations", {
+      platform: "slack", accountId, conversationKey: `th:${channel}:${threadTs}`, displayName: `#channel-${i}`, rawDisplayName: `#channel-${i}`,
+      kind: "thread", isGroup: true, participants: inbound ? [{ address: `slack:U0PEER${i}`, name: null }] : [],
+      lastMessage: { guid: lastGuid, text: "synthetic", dateCreated: at, isFromMe: !inbound, senderName: null, hasAttachments: false },
+      lastMessageAt: at, isSpam: false, slack: { channel, threadTs, following: true, inChannel: true }, updatedAt: at,
+    });
+    await ctx.db.insert("comma_messages", { ...message(`${channel}:${threadTs}`, at - 60_000, false), conversationId, replyCount: 3 });
+    await ctx.db.insert("comma_messages", { ...message(lastGuid, at, !inbound), conversationId });
+    if (profile === "o" || profile === "s" || profile === "r") {
+      await ctx.db.insert("comma_conversation_state", { conversationId, mutedUnresponded: false, markedUnread: false, pinned: false,
+        readAt: profile === "r" ? at : 0, updatedAt: at, ...(profile === "o" ? { mentionAnchor: lastGuid } : {}) });
+    }
+  }
+}
+
+/**
  * Todoist scale for todoist/computed/mutations/extractProjectMetadata, which collects every todoist_items row. No row
  * count is readable read-only; todoistItems is inferred so one call reads about 2.78 MB (116.6 MB/day over 42 calls).
  * Project counts are a guess at a heavy personal account.

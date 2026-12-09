@@ -3,7 +3,7 @@ import { v, type Infer } from "convex/values";
 
 import { formatAddress } from "../../apps/imsg/shared/address";
 import { conversationFlags, laterOf } from "../../apps/imsg/shared/chat-state";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import { query, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { groupCrm } from "../identity/groupCrm";
@@ -113,6 +113,8 @@ export function listReader(ctx: QueryCtx) {
     person: (address: string) => personByNormalized(normalizedAddress(address)),
     contactsAvailable: () => contactsAvailable ??= ctx.db.query("identities")
       .withIndex("by_source_contact", (q) => q.eq("source", "apple_contact")).first().then((row) => row !== null),
+    state: memo((id: Id<"comma_conversations">) => ctx.db.query("comma_conversation_state")
+      .withIndex("by_conversationId", (q) => q.eq("conversationId", id)).unique()),
     personTags: memo((id: Id<"people">) => ctx.db.query("tags").withIndex("by_person", (q) => q.eq("person_id", id)).collect()),
     storageUrl: memo((id: Id<"_storage">) => ctx.storage.getUrl(id)),
   };
@@ -126,11 +128,10 @@ export async function withConversationState(
   ctx: QueryCtx,
   conversation: CommaConversationDoc,
   read = listReader(ctx),
+  /** The conversation's triage state when the caller already read it in this execution; null when it has none. */
+  stateRow?: Doc<"comma_conversation_state"> | null,
 ) {
-  const state = await ctx.db
-    .query("comma_conversation_state")
-    .withIndex("by_conversationId", (q) => q.eq("conversationId", conversation._id))
-    .unique();
+  const state = stateRow !== undefined ? stateRow : await read.state(conversation._id);
   const ruled = ruledOf(conversation);
   // A mark-read in Comma lands here before chat.db catches up.
   const { flags, unreadCount } = conversationFlags(ruled, state ?? undefined, conversation.lastMessage ?? null,
@@ -145,7 +146,8 @@ export async function withConversationState(
   const lastMessage = conversation.lastMessage;
   let senderName = lastMessage?.senderName ?? null;
   if (lastMessage && !lastMessage.isFromMe) {
-    const senderAddress = !conversation.isGroup && conversation.participants.length === 1
+    // An email thread's participants are every sender and recipient but Milad, so with one, an inbound message is theirs.
+    const senderAddress = (!conversation.isGroup || ruled.kind === "emailThread") && conversation.participants.length === 1
       ? conversation.participants[0].address
       : (await findMessage(ctx, scopeOf(conversation), lastMessage.guid))?.sender?.address;
     if (senderAddress) senderName = personName(await read.person(senderAddress)) ?? formatAddress(senderAddress);
@@ -159,6 +161,9 @@ export async function withConversationState(
     ...(ruled.kind === "thread" ? { thread: await threadSummary(ctx, conversation) } : {}),
   };
 }
+
+export const stateOf = (ctx: QueryCtx, conversationId: Id<"comma_conversations">) =>
+  ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", conversationId)).unique();
 
 async function threadSummary(ctx: QueryCtx, conversation: CommaConversationDoc) {
   const { channel, threadTs } = conversation.slack!;
@@ -174,11 +179,10 @@ async function threadSummary(ctx: QueryCtx, conversation: CommaConversationDoc) 
  * marked unread, or pinned. A thread he doesn't follow is its channel's alone and costs the list no read; one he
  * follows reads only its triage state to decide.
  */
-async function listed(ctx: QueryCtx, conversation: CommaConversationDoc): Promise<boolean> {
+async function listed(read: ListReader, conversation: CommaConversationDoc): Promise<boolean> {
   if (!conversation.slack?.threadTs) return true;
   if (conversation.slack.following === false) return false;
-  const state = await ctx.db.query("comma_conversation_state")
-    .withIndex("by_conversationId", (q) => q.eq("conversationId", conversation._id)).unique();
+  const state = await read.state(conversation._id);
   const { flags } = conversationFlags(ruledOf(conversation), state ?? undefined,
     conversation.lastMessage ?? null, conversation.lastMessageAt, unreadOf(conversation));
   return flags.unresponded || flags.unread || flags.pinned;
@@ -197,7 +201,7 @@ export const listConversations = query({
       .filter((q) => q.and(q.neq(q.field("lastMessage"), undefined), q.neq(q.field("kind"), "emailThread")))
       .paginate(args.paginationOpts);
     const read = listReader(ctx);
-    const shown = (await Promise.all(result.page.map(async (conversation) => (await listed(ctx, conversation) ? conversation : null))))
+    const shown = (await Promise.all(result.page.map(async (conversation) => (await listed(read, conversation) ? conversation : null))))
       .filter((conversation) => conversation !== null);
     return {
       ...result,
