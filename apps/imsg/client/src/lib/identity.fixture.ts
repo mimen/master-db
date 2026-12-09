@@ -431,8 +431,10 @@ const guestLists: GuestListEvent[] = [
   },
 ];
 
+const loadGuestLists = async (): Promise<GuestListEvent[]> => guestLists.map((e) => ({ ...e, guestEmails: [...e.guestEmails] }));
+
 export function useUpcomingGuestLists(): () => Promise<GuestListEvent[]> {
-  return async () => guestLists.map((e) => ({ ...e, guestEmails: [...e.guestEmails] }));
+  return loadGuestLists;
 }
 
 export function useAddToGuestList(): (args: { eventId: string; firstName: string; lastName: string; email: string }) => Promise<GuestAddResult> {

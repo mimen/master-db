@@ -76,10 +76,9 @@ export function authedQuery<
 }) {
   return query({
     args: (def.args ?? {}) as ArgsValidator,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    handler: async (ctx: QueryCtx, args: any) => {
+    handler: async (ctx: QueryCtx, args: ObjectType<ArgsValidator>) => {
       await assertAllowed(ctx);
-      return def.handler(ctx, args as ObjectType<ArgsValidator>);
+      return def.handler(ctx, args);
     },
   });
 }
@@ -93,10 +92,9 @@ export function authedMutation<
 }) {
   return mutation({
     args: (def.args ?? {}) as ArgsValidator,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    handler: async (ctx: MutationCtx, args: any) => {
+    handler: async (ctx: MutationCtx, args: ObjectType<ArgsValidator>) => {
       await assertAllowed(ctx);
-      return def.handler(ctx, args as ObjectType<ArgsValidator>);
+      return def.handler(ctx, args);
     },
   });
 }
@@ -110,10 +108,9 @@ export function authedAction<
 }) {
   return action({
     args: (def.args ?? {}) as ArgsValidator,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    handler: async (ctx: ActionCtx, args: any) => {
+    handler: async (ctx: ActionCtx, args: ObjectType<ArgsValidator>) => {
       await assertAllowed(ctx);
-      return def.handler(ctx, args as ObjectType<ArgsValidator>);
+      return def.handler(ctx, args);
     },
   });
 }

@@ -379,8 +379,7 @@ export function ThreadView({
     const guid = rows[idx]?.message.guid ?? null;
     listRef.current?.scrollToIndex({ index: idx, viewPosition: 0.5, animated: true });
     setHighlightGuid(guid);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchOpen, searchMatches, matchIndex]);
+  }, [searchOpen, searchMatches, matchIndex, rows]);
 
   // Jump-to-message: once the around-window loads, scroll the target into view.
   const jumped = useRef<string | null>(null);
@@ -394,7 +393,6 @@ export function ThreadView({
       setHighlightGuid(jumpTarget.guid);
       setTimeout(() => setHighlightGuid(null), 2600);
     }, 150);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jumpTarget, rows]);
 
   // Open at the first unread message when there are several (iMessage behavior).
@@ -418,7 +416,6 @@ export function ThreadView({
         listRef.current?.scrollToIndex({ index: target, viewPosition: 0.8, animated: false });
       }, 150);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstUnreadAt, rows, jumpTarget]);
 
   const latestOutgoingGuid = useMemo(

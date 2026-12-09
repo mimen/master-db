@@ -229,11 +229,12 @@ function WebMenu<T extends string | number>({ label, anchor, options, value, act
   }, [visible, progress]);
 
   const place = anchor && size ? placeMenu(anchor, size, viewport, align) : null;
+  const placed = place !== null;
   useEffect(() => {
-    if (!place) return;
+    if (!placed) return;
     progress.value = reduceMotion ? 1 : withSpring(1, Springs.snappy);
     listRef.current?.focus();
-  }, [place !== null, reduceMotion, progress]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [placed, reduceMotion, progress]);
 
   const animated = useAnimatedStyle(() => ({
     opacity: progress.value,

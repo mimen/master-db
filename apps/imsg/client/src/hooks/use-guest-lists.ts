@@ -14,8 +14,7 @@ export function useGuestLists(): { events: GuestListEvent[] | null; update: (eve
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load is a fresh closure each render; this fetch runs once per mount.
-  }, []);
+  }, [load]);
   const update = (next: GuestListEvent) => setEvents((current) => current?.map((e) => (e.eventId === next.eventId ? next : e)) ?? current);
   return { events, update };
 }

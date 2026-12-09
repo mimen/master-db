@@ -1,3 +1,4 @@
+import type { TableNames } from "../../_generated/dataModel";
 import { internalMutation } from "../../_generated/server";
 
 export const clearAllData = internalMutation({
@@ -10,21 +11,15 @@ export const clearAllData = internalMutation({
       "todoist_sections",
       "todoist_labels",
       "todoist_notes",
-      "todoist_project_collaborators",
       "todoist_project_metadata",
       "todoist_reminders",
-      "todoist_sync_state"
-    ];
+    ] as const satisfies readonly TableNames[];
 
     // Clear each table
     for (const table of tables) {
       console.warn(`Clearing table: ${table}`);
 
-      // Get all documents from the table
-      // Note: We use 'any' here because we're iterating over multiple table names
-      // and TypeScript can't verify all tables exist in the schema
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const documents = await ctx.db.query(table as any).collect();
+      const documents = await ctx.db.query(table).collect();
 
       // Delete each document
       for (const doc of documents) {

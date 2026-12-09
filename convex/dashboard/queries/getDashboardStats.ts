@@ -105,11 +105,13 @@ export function extractStartTime(
  * docs rather than re-querying. The Convex handler below fetches once then
  * passes everything in.
  */
+type DashboardItem = Pick<Doc<"todoist_items">, "todoist_id" | "content" | "priority" | "project_id" | "due">;
+
 export function aggregateDashboardStats(input: {
-  items: Doc<"todoist_items">[];
-  projects: Doc<"todoist_projects">[];
-  routines: Doc<"routines">[];
-  projectMetadata: Doc<"todoist_project_metadata">[];
+  items: DashboardItem[];
+  projects: Pick<Doc<"todoist_projects">, "todoist_id" | "name" | "color" | "inbox_project" | "parent_id">[];
+  routines: Pick<Doc<"routines">, "defer" | "completionRateOverall">[];
+  projectMetadata: Pick<Doc<"todoist_project_metadata">, "project_id" | "priority" | "scheduled_date">[];
   overdueRoutineTaskCount: number;
   todayISO: string;
   sevenDaysISO: string;
@@ -242,7 +244,7 @@ export function aggregateDashboardStats(input: {
   // Focus queue: surface what to work on next. Rank by priority (P1 > P2 > P3
   // > P4), tiebreaker by dueness (overdue > today > this week > future > no
   // date). Inbox tasks excluded since the Inbox card already surfaces them.
-  function duenessScore(item: Doc<"todoist_items">): number {
+  function duenessScore(item: DashboardItem): number {
     const dateOnly = item.due?.date?.includes("T")
       ? item.due.date.split("T")[0]
       : item.due?.date;

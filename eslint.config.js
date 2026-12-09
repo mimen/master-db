@@ -86,6 +86,15 @@ export default [
     },
   },
   {
+    // The engine server runs under Bun.
+    files: ['engine/**/*.ts'],
+    languageOptions: {
+      globals: {
+        Bun: 'readonly',
+      },
+    },
+  },
+  {
     // CLI scripts run under Bun — full Node globals + console output IS the UX.
     files: ['scripts/**/*.ts'],
     languageOptions: {

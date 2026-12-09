@@ -12,7 +12,7 @@ import { internalAction } from "../_generated/server";
  */
 export const dailyRoutineGeneration = internalAction({
   handler: async (ctx) => {
-    console.log("[CRON] Starting daily routine generation...");
+    console.warn("[CRON] Starting daily routine generation...");
 
     try {
       const result = await ctx.runAction(
@@ -20,7 +20,7 @@ export const dailyRoutineGeneration = internalAction({
           .generateDailyRoutineTasks
       );
 
-      console.log(
+      console.warn(
         `[CRON] Daily routine generation complete in ${result.duration}ms`,
         result
       );

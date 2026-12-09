@@ -1,6 +1,32 @@
+import { convexTest } from "convex-test";
 import { describe, test, expect } from 'vitest';
 
+import { internal } from "../../_generated/api";
+import schema from "../../schema";
+import { normalizeModules } from "../../test-utils.vitest";
+
+const modules = normalizeModules(import.meta.glob("../../**/*.*s"), import.meta.url);
+
 describe('updateItem', () => {
+  test('a null clears a clearable field, a value sets it, and an absent field stays', async () => {
+    const t = convexTest(schema, modules);
+    const id = await t.run((ctx) => ctx.db.insert("todoist_items", {
+      todoist_id: "item-1", content: "Old", description: "Keep", section_id: "s1", parent_id: "p1",
+      child_order: 0, priority: 1, labels: [], comment_count: 0, checked: false, is_deleted: false,
+      added_at: "2026-01-01T00:00:00Z", user_id: "u1", sync_version: 1,
+      due: { date: "2026-01-02" }, deadline: { date: "2026-01-03", lang: "en" }, completed_at: "2026-01-04T00:00:00Z",
+    }));
+
+    await t.mutation(internal.todoist.internalMutations.updateItem.updateItem, {
+      todoistId: "item-1",
+      updates: { content: "New", priority: 4, due: null, deadline: null, completed_at: null, section_id: null, parent_id: "p2" },
+    });
+
+    const item = await t.run((ctx) => ctx.db.get(id));
+    expect(item).toMatchObject({ content: "New", priority: 4, description: "Keep", parent_id: "p2" });
+    for (const cleared of ["due", "deadline", "completed_at", "section_id"]) expect(item).not.toHaveProperty(cleared);
+  });
+
   test('validates todoistId parameter', () => {
     const args = {
       todoistId: "item-123",
@@ -47,39 +73,6 @@ describe('updateItem', () => {
     expect(typeof updates.completed_at).toBe("string");
     expect(typeof updates.updated_at).toBe("string");
     expect(typeof updates.sync_version).toBe("number");
-  });
-
-  test('filters out null values correctly', () => {
-    const updates = {
-      content: "Valid content",
-      description: null,
-      project_id: "proj-123",
-      section_id: null,
-      priority: 2,
-      due: null,
-      labels: ["test"],
-      checked: null,
-    };
-
-    // Simulate the filtering logic from the mutation
-    const patchUpdates: Record<string, unknown> = {};
-
-    for (const [key, value] of Object.entries(updates)) {
-      if (value !== null) {
-        patchUpdates[key] = value;
-      }
-    }
-
-    expect(patchUpdates.content).toBe("Valid content");
-    expect(patchUpdates.project_id).toBe("proj-123");
-    expect(patchUpdates.priority).toBe(2);
-    expect(patchUpdates.labels).toEqual(["test"]);
-
-    // Null values should be filtered out
-    expect("description" in patchUpdates).toBe(false);
-    expect("section_id" in patchUpdates).toBe(false);
-    expect("due" in patchUpdates).toBe(false);
-    expect("checked" in patchUpdates).toBe(false);
   });
 
   test('handles due date structure variants', () => {
@@ -198,48 +191,6 @@ describe('updateItem', () => {
     }
 
     expect(Object.keys(patchUpdates)).toHaveLength(0);
-  });
-
-  test('handles mixed null and valid values with clearable fields', () => {
-    const updates = {
-      content: "New content",
-      description: null,
-      priority: 3,
-      due: null,
-      deadline: null,
-      labels: ["work"],
-      checked: null,
-      is_deleted: 0,
-    };
-
-    const patchUpdates: Record<string, unknown> = {};
-    const clearableFields = new Set(['due', 'deadline', 'completed_at']);
-
-    for (const [key, value] of Object.entries(updates)) {
-      if (value === null) {
-        // For clearable fields, convert null to undefined to remove the field
-        if (clearableFields.has(key)) {
-          patchUpdates[key] = undefined;
-        }
-        // For other fields, skip null (preserve existing value)
-      } else {
-        // Non-null values are set directly
-        patchUpdates[key] = value;
-      }
-    }
-
-    const expectedKeys = ["content", "priority", "labels", "is_deleted", "due", "deadline"];
-    expect(Object.keys(patchUpdates).sort()).toEqual(expectedKeys.sort());
-    expect(patchUpdates.content).toBe("New content");
-    expect(patchUpdates.priority).toBe(3);
-    expect(patchUpdates.labels).toEqual(["work"]);
-    expect(patchUpdates.is_deleted).toBe(0);
-    // Clearable fields should be set to undefined (to clear them)
-    expect(patchUpdates.due).toBeUndefined();
-    expect(patchUpdates.deadline).toBeUndefined();
-    // Non-clearable null fields should not be in the patch
-    expect(patchUpdates.description).toBeUndefined();
-    expect(patchUpdates.checked).toBeUndefined();
   });
 
   test('sync_version handling', () => {

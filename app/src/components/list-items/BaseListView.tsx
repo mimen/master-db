@@ -342,9 +342,11 @@ export function BaseListView<T>({
     [visibleEntities, getEntityId]
   )
 
+  const latestVisibleEntities = useRef(visibleEntities)
+  latestVisibleEntities.current = visibleEntities
   useEffect(() => {
-    onEntitiesChange?.(list.id, visibleEntities)
-  }, [list.id, onEntitiesChange, visibleEntityIds]) // Use visibleEntityIds instead of visibleEntities
+    onEntitiesChange?.(list.id, latestVisibleEntities.current)
+  }, [list.id, onEntitiesChange, visibleEntityIds])
 
   // Sync isExpanded state with isDismissed prop
   useEffect(() => {

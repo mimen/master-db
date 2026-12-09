@@ -366,8 +366,7 @@ const viewPatterns: ViewPattern[] = [
         icon: getViewIcon("view:priority-queue", { size: "sm" }),
       },
       buildLists: (viewKey, index, context) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const lists: ListInstance<any>[] = []
+        const lists: ListInstance<ViewParams>[] = []
         let currentIndex = index
 
         lists.push(...expandTimeRange(viewKey, currentIndex++, "overdue"))
@@ -405,8 +404,7 @@ const viewPatterns: ViewPattern[] = [
         lists.push(...expandTimeRange(viewKey, currentIndex++, "upcoming"))
 
         // Fix indexInView for all lists
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        lists.forEach((list: ListInstance<any>, i: number) => {
+        lists.forEach((list, i) => {
           list.indexInView = i
         })
 
@@ -527,8 +525,7 @@ const viewPatterns: ViewPattern[] = [
           icon: project ? getProjectIcon(project.color, { size: "sm", isProjectType }) : undefined
         },
         buildLists: (viewKey) => {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const lists: ListInstance<any>[] = []
+          const lists: ListInstance<ViewParams>[] = []
 
           // Tasks list (non-collapsible, primary content)
           lists.push(...expandProject(viewKey, 0, projectId, {
@@ -709,8 +706,7 @@ const viewPatterns: ViewPattern[] = [
           description: multi.description,
         },
         buildLists: (viewKey, _index, context) => {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const lists: ListInstance<any>[] = []
+          const lists: ListInstance<ViewParams>[] = []
 
           multi.sequence.forEach((item, sequenceIndex) => {
             const targetKey = normalizeViewKey(item.view)
