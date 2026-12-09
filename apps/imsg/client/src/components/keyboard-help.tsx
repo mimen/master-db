@@ -1,5 +1,5 @@
 import type { JSX } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { Type } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
@@ -11,22 +11,24 @@ export function KeyboardHelp(): JSX.Element {
   const entries = helpEntries();
   return (
     <>
-      <Text style={[styles.helpTitle, { color: theme.text }]}>Keyboard Shortcuts</Text>
-      {entries.map(({ title, keys }) => (
-        <View key={title} style={styles.helpRow}>
-          <Text style={[styles.helpLabel, { color: theme.textSecondary }]}>{title}</Text>
-          <View style={styles.helpKeys}>
-            {keys.map((key) => (
-              <View
-                key={key}
-                style={[styles.kbd, { backgroundColor: theme.backgroundElement, borderColor: theme.cardBorder }]}
-              >
-                <Text style={[styles.kbdText, { color: theme.text }]}>{key}</Text>
-              </View>
-            ))}
+      <Text role="heading" style={[styles.helpTitle, { color: theme.text }]}>Keyboard shortcuts</Text>
+      <ScrollView testID="keyboard-help-list" tabIndex={0} contentContainerStyle={styles.helpList}>
+        {entries.map(({ title, keys }) => (
+          <View key={title} style={styles.helpRow}>
+            <Text style={[styles.helpLabel, { color: theme.textSecondary }]}>{title}</Text>
+            <View style={styles.helpKeys}>
+              {keys.map((key) => (
+                <View
+                  key={key}
+                  style={[styles.kbd, { backgroundColor: theme.backgroundElement, borderColor: theme.cardBorder }]}
+                >
+                  <Text style={[styles.kbdText, { color: theme.text }]}>{key}</Text>
+                </View>
+              ))}
+            </View>
           </View>
-        </View>
-      ))}
+        ))}
+      </ScrollView>
     </>
   );
 }
@@ -35,6 +37,10 @@ const styles = StyleSheet.create({
   helpKeys: {
     flexDirection: "row",
     gap: 5,
+  },
+  helpList: {
+    paddingHorizontal: 22,
+    paddingBottom: 10,
   },
   helpLabel: {
     flex: 1,
@@ -47,8 +53,9 @@ const styles = StyleSheet.create({
   },
   helpTitle: {
     fontSize: Type.title,
-    fontWeight: "700",
+    fontWeight: "600",
     marginBottom: 14,
+    paddingHorizontal: 22,
   },
   kbd: {
     borderRadius: 5,

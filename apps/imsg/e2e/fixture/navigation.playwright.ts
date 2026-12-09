@@ -52,3 +52,21 @@ test("navigation: an empty view carries no count", async ({ desk }) => {
   await expect(page.getByRole("option").filter({ hasText: "Waiting" })).toHaveText(/Waiting3$/);
   await expect(page.getByRole("option").filter({ hasText: "Snoozed" })).toHaveText(/Snoozed$/);
 });
+
+test("navigation: the shortcut list fits the window and scrolls to its last shortcut", async ({ desk }) => {
+  const page = desk.page;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await expect(page.getByTestId("conversation-row").first()).toBeVisible();
+  await page.keyboard.press("Meta+/");
+  const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(dialog.getByText("Back to list", { exact: true })).toBeInViewport();
+  const card = (await dialog.boundingBox())!;
+  expect(card.y + card.height, "the card ends inside the window").toBeLessThanOrEqual(900);
+
+  const last = dialog.getByTestId("keyboard-help-list").locator("> div > div").last();
+  await expect(last).not.toBeInViewport();
+  await page.mouse.move(card.x + card.width / 2, card.y + card.height / 2);
+  await page.mouse.wheel(0, 4000);
+  await expect(last).toBeInViewport({ ratio: 1 });
+});

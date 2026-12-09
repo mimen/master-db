@@ -514,9 +514,10 @@ const styles = StyleSheet.create({
   helpCard: {
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
+    maxHeight: "100%",
     maxWidth: "90%",
-    paddingHorizontal: 22,
-    paddingVertical: 20,
+    paddingBottom: 10,
+    paddingTop: 20,
     width: 360,
   },
   // No color here: OverlayShell's default is the scheme's scrim (tokens `backdrop`).
@@ -524,7 +525,7 @@ const styles = StyleSheet.create({
     justifyContent: "flex-start",
     paddingTop: 96,
   },
-  helpBackdrop: { backgroundColor: "rgba(18,18,22,0.34)" },
+  helpBackdrop: { backgroundColor: "rgba(18,18,22,0.34)", paddingBottom: 48 },
   paletteCard: {
     maxHeight: "80%",
     maxWidth: 620,
