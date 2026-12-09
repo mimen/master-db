@@ -470,8 +470,7 @@ export function ConversationListPane({
           // Until the first listConversations page lands, Today's plan would claim the queue is cleared.
           data={loading ? [] : rows}
           keyExtractor={rowKey}
-          // Web's FlatList hands each cell the same renderItem until its inputs change, so an unchanged row skips the render.
-          {...(Platform.OS === "web" ? { strictMode: true } : { getItemType: (row: InboxRow) => row.kind })}
+          {...(Platform.OS === "web" ? {} : { getItemType: (row: InboxRow) => row.kind })}
           // Native-only: FlatList has no drawDistance, and FlashList's is what
           // keeps a fast iOS flick from showing blanks (default is 250px).
           {...(Platform.OS === "web" ? {} : { drawDistance: 1500 })}
