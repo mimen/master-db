@@ -67,6 +67,10 @@ export function conversationRow(chat: ChatSummary): Conversation {
  */
 const IMESSAGE_ACCOUNT_ID = id<"comma_accounts">("account-imessage");
 
+const browserClockNow = (): number => performance.timeOrigin + performance.now();
+const DAY_MS = 86_400_000;
+const MIDWAY_THROUGH_DAY_FIVE_MS = 4.5 * DAY_MS;
+
 function reactionsByGuid(raw: BBMessage[], chatGuid: string, names: FixtureIdentity): (guid: string) => CommaReaction[] {
   const tapbacks = raw.filter((m) => m.associatedMessageGuid && m.associatedMessageType);
   let states: CommaReactionState[] = [];
@@ -614,11 +618,9 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
         _id: "account-gmail", platform: "gmail", label: "milad@afternoonumbrellafriends.com", health: "ok", connected: gmailAccount.connected, createdAt: 3,
         gmailApp: "workspace", selfHandles: ["milad@afternoonumbrellafriends.com", "milad@auf.network"],
       }] : []),
-      // A gmail.com mailbox through the Testing-mode app, granted 2 days ago. The browser counts down on the real clock,
-      // not the server's pinned Date.now, so the deadline is read off the real one.
       ...(personalGmail.ever ? [{
         _id: "account-gmail-personal", platform: "gmail", label: "miladmaaan@gmail.com", health: "ok", connected: personalGmail.connected, createdAt: 4,
-        gmailApp: "personal", selfHandles: ["miladmaaan@gmail.com"], ...(personalGmail.connected ? { reconnectBy: performance.timeOrigin + performance.now() + 5 * 86_400_000 } : {}),
+        gmailApp: "personal", selfHandles: ["miladmaaan@gmail.com"], ...(personalGmail.connected ? { reconnectBy: browserClockNow() + MIDWAY_THROUGH_DAY_FIVE_MS } : {}),
       }] : []),
     ],
     // The fixture's Google consent screen approves at once, as the real callback lands the mailbox.
