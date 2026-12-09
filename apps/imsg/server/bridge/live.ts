@@ -14,6 +14,9 @@ export function bbValue<T>(result: Result<T>): T {
   return result.value;
 }
 
+/** Reconcile's rescan window, and how often the bridge posts every row again whether it changed or not. */
+export const RESCAN_MS = 24 * 60 * 60_000;
+
 export function batches<T>(rows: T[]): T[][] {
   const parts: T[][] = [];
   for (let i = 0; i < rows.length; i += 200) parts.push(rows.slice(i, i + 200));
@@ -55,6 +58,7 @@ export class MessageWriter {
     bb: BlueBubbles;
     db: OverlayDb;
     ingest: Pick<ConvexIngest, "post">;
+    now?: () => number;
   }) {}
 
   /** Set by the bridge so every mirrored attachment reaches the media upload queue. */
@@ -80,25 +84,38 @@ export class MessageWriter {
     await this.upsertChats();
   }
 
-  private posted = new Map<string, string>();
+  /**
+   * What Convex accepted, so a row goes again only when it changed: each conversation row as posted, by key, and
+   * each message's version, by guid. Reconcile re-reads every chat and the last day of messages every two minutes,
+   * and almost all of it is unchanged.
+   */
+  private postedChats = new Map<string, string>();
+  private postedVersions = new Map<string, number>();
   private postedSince = 0;
 
+  /**
+   * Forgets what Convex accepted once per RESCAN_MS, and on restart, so every row is posted again. That restores a
+   * row deleted in Convex and refreshes the chat ids a server-side merge (mergeDuplicateConversations) moved;
+   * a message posted under the moved id gets a new version from its new conversationId and moves with it.
+   */
+  private forgetPostedDaily(): void {
+    const now = (this.deps.now ?? Date.now)();
+    if (now - this.postedSince < RESCAN_MS) return;
+    this.postedChats.clear();
+    this.postedVersions.clear();
+    this.postedSince = now;
+  }
+
   private async upsertChats(): Promise<void> {
-    // Reconcile re-reads every chat every two minutes. Re-posting all ~1,000 took about ten seconds
-    // of ingest, and live messages waited behind it in the shared queue, so only changed rows go.
-    // ponytail: an hourly full post refreshes ids a server-side merge may have moved; restart also does.
-    if (Date.now() - this.postedSince > 60 * 60_000) {
-      this.posted.clear();
-      this.postedSince = Date.now();
-    }
+    this.forgetPostedDaily();
     const changed = toConversationInputs([...this.chats.values()])
       .map((row) => ({ row, json: JSON.stringify(row) }))
-      .filter(({ row, json }) => this.posted.get(row.conversationKey) !== json ||
+      .filter(({ row, json }) => this.postedChats.get(row.conversationKey) !== json ||
         row.chats.some((chat) => !this.conversationIds.has(chat.chatGuid)));
     for (const batch of batches(changed)) {
       const resolved = await this.deps.ingest.post("conversations", { conversations: batch.map(({ row }) => row) });
       for (const [guid, id] of Object.entries(resolved)) this.conversationIds.set(guid, id);
-      for (const { row, json } of batch) this.posted.set(row.conversationKey, json);
+      for (const { row, json } of batch) this.postedChats.set(row.conversationKey, json);
     }
     this.onChats?.([...this.chats.values()]);
   }
@@ -109,7 +126,9 @@ export class MessageWriter {
     await this.upsertChats();
   }
 
+  /** Posts each message whose version Convex has not accepted yet, with its attachments, and returns those rows. */
   async postMessages(raw: BBMessage[]): Promise<MessageRow[]> {
+    this.forgetPostedDaily();
     const messages: MessageRow[] = [];
     const attachments: AttachmentRow[] = [];
     for (const message of raw) {
@@ -127,11 +146,13 @@ export class MessageWriter {
       const files = toAttachmentRows(message, id, 0);
       const fingerprint = createHash("sha256").update(JSON.stringify({ row, files })).digest("hex");
       const version = this.deps.db.bridgeVersion(message.guid, fingerprint, base);
+      if (this.postedVersions.get(message.guid) === version) continue;
       messages.push({ ...row, sourceVersion: version });
       attachments.push(...files.map((file) => ({ ...file, sourceVersion: version })));
     }
     for (const batch of batches(messages)) await this.deps.ingest.post("messages", { messages: batch });
     for (const batch of batches(attachments)) await this.deps.ingest.post("attachments", { attachments: batch });
+    for (const row of messages) this.postedVersions.set(row.guid, row.sourceVersion);
     if (attachments.length) this.onAttachments?.(attachments, Date.now());
     return messages;
   }

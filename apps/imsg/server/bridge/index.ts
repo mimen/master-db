@@ -62,7 +62,7 @@ export function startBridge(deps: {
     const selfHandles = readSelfHandles(deps.chatDbPath);
     const accountId = await base.post("account", { ...IMESSAGE_ACCOUNT, ...(selfHandles ? { selfHandles } : {}) });
     const ingest = withAccount(base, { platform: IMESSAGE_ACCOUNT.platform, accountId });
-    const writer = new MessageWriter({ bb: deps.bb, db: deps.db, ingest });
+    const writer = new MessageWriter({ bb: deps.bb, db: deps.db, ingest, now: deps.now });
     try {
       groupPhotos = new GroupPhotoMirror(deps.bb, deps.db, ingest);
       writer.onChats = (chats) => groupPhotos?.observe(chats);
