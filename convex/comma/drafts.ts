@@ -139,14 +139,16 @@ export const generateUploadUrl = internalMutation({
 export const recordUpload = internalMutation({
   args: { storageId: v.id("_storage"), filename: v.string(), mimeType: v.string() },
   returns: v.object({ storageId: v.id("_storage"), size: v.number() }),
-  handler: async (ctx, upload) => {
-    if (!upload.filename.trim() || !upload.mimeType.trim()) throw new Error("Filename and MIME type are required");
-    const stored = await ctx.db.system.get(upload.storageId);
-    if (!stored || stored.size === 0) throw new Error("Stored file is missing or empty");
-    await ctx.db.insert("comma_uploads", { ...upload, totalBytes: stored.size, createdAt: Date.now() });
-    return { storageId: upload.storageId, size: stored.size };
-  },
+  handler: async (ctx, upload) => await recordUploadRow(ctx, upload),
 });
+
+export async function recordUploadRow(ctx: MutationCtx, upload: { storageId: Id<"_storage">; filename: string; mimeType: string }) {
+  if (!upload.filename.trim() || !upload.mimeType.trim()) throw new Error("Filename and MIME type are required");
+  const stored = await ctx.db.system.get(upload.storageId);
+  if (!stored || stored.size === 0) throw new Error("Stored file is missing or empty");
+  await ctx.db.insert("comma_uploads", { ...upload, totalBytes: stored.size, createdAt: Date.now() });
+  return { storageId: upload.storageId, size: stored.size };
+}
 
 /** Stores an agent's attachment bytes and finalizes the upload the way the composer's upload does. */
 export const storeAttachment = internalAction({

@@ -12,6 +12,7 @@ import { handleGoogleCallback } from "./comma/googleAuth";
 import { handleIngest as handleCommaIngest, handleUploadUrl as handleCommaUploadUrl } from "./comma/ingest";
 import { handleCallback as handleSlackCallback, handleInstall as handleSlackInstall } from "./comma/slackAuth";
 import { handleSlackEvents } from "./comma/slackEvents";
+import { handleT3Drafts } from "./comma/t3Drafts";
 import { handleIngestContacts } from "./identity/sync/handleIngestContacts";
 import {
   handleIngest as handleSavedIngest,
@@ -138,6 +139,12 @@ http.route({ path: "/comma/gmail/push", method: "POST", handler: handleGmailPush
 
 /** Slack's Events API, signed with SLACK_SIGNING_SECRET. The Slack app's Event Subscriptions request URL. */
 http.route({ path: "/comma/slack/events", method: "POST", handler: handleSlackEvents });
+
+/**
+ * T3 Code's drafts: POST /comma/t3-drafts/<upload-url|prepare|update|send|discard>, Bearer COMMA_T3_SECRET.
+ * Contracts in convex/comma/t3Drafts.ts.
+ */
+http.route({ pathPrefix: "/comma/t3-drafts/", method: "POST", handler: handleT3Drafts });
 
 /**
  * Saved items inbox: the X and Instagram importers and the triage pass on the
