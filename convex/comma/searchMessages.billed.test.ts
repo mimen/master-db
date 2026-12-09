@@ -11,9 +11,9 @@ import { email, readTest, rng, seedIdentityGraph, seedInbox } from "../readFixtu
 // 2026-12-08, so documents per call are unmeasured. The Messages sidebar's deep search fires a pair per settled query,
 // every platform but Gmail and Gmail alone (use-conversation-search.ts). The metric is that pair for one word that
 // appears in a few dozen chats and a few hundred emails.
-const CEILING = 383;
-// Both result lists as the client sees them, ids and creation times aside, on the baseline build (harness v1 of this site).
-const RESULT_SHA256 = "3983ea7aa715ace1639f6e99119befb7e0860763acdbde6976bb691c5b0121b8";
+const CEILING = 408;
+// Both result lists as the client sees them, ids and creation times aside, on the baseline build (harness v2 of this site).
+const RESULT_SHA256 = "3f466e439aa633f087891bd2100a79792f8c1503014a7da3ccd1898c1c71362c";
 
 const NOW = Date.UTC(2026, 11, 7, 12);
 const SELF = "me@example.test";
@@ -60,6 +60,12 @@ test("searchMessages billed reads for the Messages sidebar's deep search pair", 
       ...(isFromMe ? {} : { sender: { address: conversation.handles[chat % conversation.handles.length]!, name: null } }),
     }));
   }
+
+  // Harness v2. The daily beeper-identity-resolve cron gives every unowned identity cluster a person, so a sender
+  // first seen over a day ago is linked; v1 left the new senders' gmail identities unlinked.
+  const unlinked = await base.run((ctx) => ctx.db.query("identities").withIndex("by_unresolved", (q) => q.eq("person_id", undefined))
+    .filter((q) => q.eq(q.field("source"), "gmail")).collect());
+  for (const identity of unlinked) await base.mutation(internal.identity.internal.assignCluster, { identityIds: [identity._id] });
 
   const t = base.withIdentity({ email: ALLOWED_EMAIL });
   const run = await countReads(() => Promise.all([
