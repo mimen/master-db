@@ -2,7 +2,6 @@ import { authTables } from "@convex-dev/auth/server";
 import { defineSchema } from "convex/server";
 
 // Service table definitions
-import * as agentic from "./schema/agentic";
 import * as beeper from "./schema/beeper";
 import * as comma from "./schema/comma";
 import * as identity from "./schema/identity";
@@ -22,9 +21,6 @@ export default defineSchema({
 
   // Routines tables
   ...routines,
-
-  // Agentic engine tables
-  ...agentic,
 
   // Beeper tables
   ...beeper,

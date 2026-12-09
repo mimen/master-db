@@ -24,9 +24,6 @@ deployment_targets:
   - component: imsg desktop shell
     where: local-install
     detail: Comma.app installed in ~/Applications; Mini publishes immutable shell releases for laptop staging and activation
-  - component: Agentic Engine
-    where: mac-mini
-    detail: Parked 2026-12-03. launchd com.milad.agentic-engine is unloaded and its plist archived; engine/ and convex/agentic/ are deleted in stage 2
 ---
 
 # Master DB deployment

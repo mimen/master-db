@@ -9,23 +9,22 @@ aliases:
 
 Milad's personal data hub. A Convex backend mirrors external services into one queryable
 store, and several clients sit on top of it: a Todoist web app, a self-hosted iMessage
-client, an agentic decision engine, and a Beeper archive pipeline. It began as a Todoist
-mirror in September 2025 and has since absorbed a routines engine, an identity graph, a
-message archive, and the agentic run state. Single user, single operator, no external
-consumers.
+client, and a Beeper archive pipeline. It began as a Todoist mirror in September 2025
+and has since absorbed a routines engine, an identity graph, and a message archive. An
+agentic engine (`engine/`) lived here until its retirement in December 2026. Single user,
+single operator, no external consumers.
 
 ## Components
 
-Seven, in seven directories. They share a repository and a Convex deployment.
+Six, in six directories. They share a repository and a Convex deployment.
 
 | Component | Path | What it is | Surfaces | Stack |
 |---|---|---|---|---|
-| Convex backend | `convex/` | Schema, functions, crons, HTTP routes. The center of gravity and the only cloud-deployed thing. Six domains: `todoist`, `routines`, `identity`, `beeper`, `agentic`, `dashboard`. | backend-data, api | ts, convex |
-| Todoist web app | `app/` | Vite and React 19 SPA with an agent drawer. Deployed to Heroku via Docker. | web | ts, react, vite, tailwind, bun, docker, heroku |
+| Convex backend | `convex/` | Schema, functions, crons, HTTP routes. The center of gravity and the only cloud-deployed thing. Five domains: `todoist`, `routines`, `identity`, `beeper`, `dashboard`. | backend-data, api | ts, convex |
+| Todoist web app | `app/` | Vite and React 19 SPA. Deployed to Heroku via Docker. | web | ts, react, vite, tailwind, bun, docker, heroku |
 | imsg server | `apps/imsg/server/` | Bun and Hono API fronting BlueBubbles and serving the exported client. Runs on the Mac Mini. | api, resident | ts, hono, bun, launchd |
 | imsg client | `apps/imsg/client/` | Shared Expo and React Native client for mobile and web. Its web export is served by the imsg server. | mobile, web | ts, react, react-native, expo, bun |
 | imsg desktop shell | `apps/imsg/desktop/` | Native Tauri shell loading the hosted imsg web client, with its own Rust build and release path. | desktop | rust, tauri, bun |
-| Agentic Engine | `engine/` | Bun and Hono HTTP service wrapping the Claude Agent SDK for async, durable, multi-entity runs. Runs on the Mac Mini. | api, resident | ts, hono, bun, launchd |
 | Beeper sync CLI | `scripts/` | An operator-run Bun CLI pair that pulls Beeper chats and attachments and POSTs them to a Convex ingest endpoint. Not deployed; run by hand from a trusted machine. | cli-tui | ts, bun |
 
 `test-utils/` is a shared test-support library, not a component. `docs/` is documentation.
@@ -40,19 +39,15 @@ flowchart LR
   ac["Apple Contacts,<br/>Airtable"] --> C
   bb["BlueBubbles<br/>Mac Mini"] --> I
   bp["Beeper Desktop<br/>Mac Mini"] --> B
-  sdk["Claude Agent SDK"] --> E
   B["Beeper sync CLI<br/>scripts/"] -->|ingest HTTP| C
   I["imsg<br/>apps/imsg/"] -->|identity mirror| C
-  E["Agentic Engine<br/>engine/"] <-->|run + thread state| C
   C[("Convex backend<br/>shiny-gerbil-853")] -->|subscriptions| A["Todoist web app<br/>app/ Heroku"]
-  A -->|agent drawer| E
 ```
 
 Convex is the only shared store, and every client reaches every other client through it.
-The Beeper CLI and imsg write into Convex; the engine keeps its run and thread state
-there; the Todoist web app reads Convex and calls the engine for its agent drawer. imsg
-and the engine run on the Mac Mini under launchd, the web app deploys to Heroku, and the
-Beeper CLI runs by hand.
+The Beeper CLI and imsg write into Convex, and the Todoist web app reads Convex. imsg runs
+on the Mac Mini under launchd, the web app deploys to Heroku, and the Beeper CLI runs by
+hand.
 
 ## What the components share
 
@@ -73,7 +68,7 @@ against an authenticated deployment. `app/src/convex/_generated/` is committed, 
 frontend's copy of the generated API can drift silently from the backend's.
 
 **Credentials resolve at runtime, never from a tracked file.** Backend secrets are set with
-`bunx convex env set`, the engine reads its secrets through `op read`, and the Beeper CLI
+`bunx convex env set`, and the Beeper CLI
 sources a 1Password item. No `.env` is tracked, so a local run of any component needs its
 variables supplied first. Bun is the runtime throughout.
 
@@ -95,11 +90,10 @@ not resolve it by guessing.
 ## Repo-level gaps
 
 No CI beyond `.github/workflows/deploy-imsg.yml`, which only deploys and is path-scoped to
-`apps/imsg/**`, so changes to the other four components trigger nothing. The root
+`apps/imsg/**`, so changes to the other components trigger nothing. The root
 `README.md` still describes a Todoist-only project, calls the frontend "Next.js (planned)"
 when it is Vite and React 19, links three docs that do not exist, and tells a fresh clone to
 copy a `.env.example` that is not there. No root `DEPLOY.md` points at the good
-per-component runbooks (`engine/runbook.md`, `apps/imsg`), so the deployment registry has no
-root to read from. Five third-party seams (Todoist, BlueBubbles, Beeper, Airtable, the
-Claude Agent SDK) are covered by hand-authored mocks with zero recorded provider responses,
+per-component runbook (`apps/imsg`), so the deployment registry has no
+root to read from. Four third-party seams (Todoist, BlueBubbles, Beeper, Airtable) are covered by hand-authored mocks with zero recorded provider responses,
 so a provider changing shape surfaces as a broken run rather than a failing test.

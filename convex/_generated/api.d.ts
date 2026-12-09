@@ -20,132 +20,6 @@ import type { GenericId as Id } from "convex/values";
  * ```
  */
 export declare const api: {
-  agentic: {
-    actions: {
-      postInterrupt: {
-        default: FunctionReference<
-          "action",
-          "public",
-          { entity_ref: string },
-          any
-        >;
-      };
-      postRun: {
-        default: FunctionReference<
-          "action",
-          "public",
-          {
-            entity_ref: string;
-            idempotency_key: string;
-            message: string | null;
-            multitask_strategy?: string;
-            webhook?: string;
-            webhook_token?: string;
-          },
-          any
-        >;
-      };
-    };
-    dev: {
-      seed: {
-        seedSpikeThread: FunctionReference<"mutation", "public", {}, any>;
-      };
-    };
-    mutations: {
-      appendThreadMessage: {
-        default: FunctionReference<
-          "mutation",
-          "public",
-          {
-            body_markdown: string | null;
-            checkpoint_id: string | null;
-            entity_ref: string;
-            error_json: any | null;
-            kind: string;
-            proposal_json: any | null;
-            run_id: string;
-            token_usage: any | null;
-          },
-          any
-        >;
-      };
-      recordActivity: {
-        resolve: FunctionReference<
-          "mutation",
-          "public",
-          {
-            id: Id<"agenticThreadActivities">;
-            output_json: any | null;
-            status: string;
-          },
-          any
-        >;
-        start: FunctionReference<
-          "mutation",
-          "public",
-          {
-            entity_ref: string;
-            input_json: any;
-            kind: string;
-            name: string;
-            run_id: string;
-          },
-          any
-        >;
-      };
-      updateRunStatus: {
-        default: FunctionReference<
-          "mutation",
-          "public",
-          {
-            entity_ref: string;
-            last_message_id: Id<"agenticThreadMessages"> | null;
-            resume_cursor: any | null;
-            status: string;
-          },
-          any
-        >;
-      };
-      upsertRun: {
-        default: FunctionReference<
-          "mutation",
-          "public",
-          {
-            backend: string;
-            entity_id: string;
-            entity_ref: string;
-            entity_type: string;
-            resume_cursor: any | null;
-            run_id: string;
-            status: string;
-            traceparent: string | null;
-          },
-          any
-        >;
-      };
-    };
-    queries: {
-      getActivities: {
-        default: FunctionReference<"query", "public", { run_id: string }, any>;
-      };
-      getRun: {
-        default: FunctionReference<
-          "query",
-          "public",
-          { entity_ref: string },
-          any
-        >;
-      };
-      getThread: {
-        default: FunctionReference<
-          "query",
-          "public",
-          { entity_ref: string },
-          any
-        >;
-      };
-    };
-  };
   auth: {
     isAuthenticated: FunctionReference<"query", "public", {}, any>;
     signIn: FunctionReference<
@@ -4364,14 +4238,6 @@ export declare const api: {
           any
         >;
       };
-      getItemByTodoistIdPublic: {
-        default: FunctionReference<
-          "query",
-          "public",
-          { todoistId: string },
-          any
-        >;
-      };
       getItemsByView: {
         getItemsByView: FunctionReference<
           "query",
@@ -4599,53 +4465,6 @@ export declare const api: {
  * ```
  */
 export declare const internal: {
-  agentic: {
-    mutations: {
-      _adminDeleteByEntityRef: {
-        default: FunctionReference<
-          "mutation",
-          "internal",
-          { entity_ref: string },
-          any
-        >;
-      };
-      _adminDeleteByRunId: {
-        default: FunctionReference<
-          "mutation",
-          "internal",
-          { run_id: string },
-          any
-        >;
-      };
-      _adminSetUrgency: {
-        default: FunctionReference<
-          "mutation",
-          "internal",
-          { entity_ref: string; urgency: number | null },
-          any
-        >;
-      };
-    };
-    queries: {
-      _adminDigest: {
-        default: FunctionReference<"query", "internal", {}, any>;
-      };
-      _adminGetThread: {
-        default: FunctionReference<
-          "query",
-          "internal",
-          { entity_ref: string },
-          any
-        >;
-      };
-      _adminListAll: {
-        default: FunctionReference<"query", "internal", {}, any>;
-      };
-      _adminOpenProposals: {
-        default: FunctionReference<"query", "internal", {}, any>;
-      };
-    };
-  };
   auth: {
     _getUserEmail: FunctionReference<
       "query",
