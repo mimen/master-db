@@ -438,7 +438,15 @@ async function openSeededThread(desk: Desk) {
   await expect(thread.getByText(`Seeded message ${SEEDED}`, { exact: true })).toBeVisible();
   // The list mounts the page ten rows a batch after first paint, and a mount counts as a row render. On a slow
   // runner the last batches landed inside the next measurement (PR #89: 20 of an arrival's 22 rows).
-  await expect(thread.getByTestId("message-bubble")).toHaveCount(FIRST_PAGE);
+  // The seeded run is unread, so the thread opens at its oldest unread message, near the oldest loaded one. Whether
+  // that asks for the next older page at once depends on the window's layout, so wait for whole pages to stop arriving.
+  let last = -1;
+  await expect.poll(async () => {
+    const count = await thread.getByTestId("message-bubble").count();
+    const settled = count === last && count >= FIRST_PAGE && count % FIRST_PAGE === 0;
+    last = count;
+    return settled;
+  }, { intervals: [600] }).toBe(true);
   await page.waitForTimeout(600);
   return thread;
 }
@@ -457,8 +465,9 @@ async function takeRenders(page: Page): Promise<Renders> {
  * flight. Returns the renders it cost, how far the bubble you were reading moved, and the read
  * receipts it sent.
  */
-async function landOlderPage(desk: Desk): Promise<{ renders: Renders; moved: number; reads: number }> {
+async function landOlderPage(desk: Desk): Promise<{ renders: Renders; moved: number; reads: number; shifts: Shift[] }> {
   const page = desk.page;
+  await page.addInitScript(census, REGIONS);
   let reads = 0;
   let released = false;
   page.on("request", (request) => {
@@ -484,6 +493,11 @@ async function landOlderPage(desk: Desk): Promise<{ renders: Renders; moved: num
     await page.waitForTimeout(50);
   }
   expect(asked, "scrolling up asks for the next older page").toBe(true);
+  // The reader keeps scrolling while the page is on its way, up to the oldest loaded message.
+  for (let step = 0; step < 10; step++) {
+    await page.mouse.wheel(0, -240);
+    await page.waitForTimeout(50);
+  }
   await page.waitForTimeout(300);
   const anchorText = await page.evaluate(() => {
     const box = document.querySelector('[data-testid="thread-message-list"]')!.getBoundingClientRect();
@@ -495,17 +509,60 @@ async function landOlderPage(desk: Desk): Promise<{ renders: Renders; moved: num
   const anchor = thread.getByTestId("message-bubble").filter({ hasText: anchorText }).first();
   const before = (await anchor.boundingBox())!.y;
   await takeRenders(page);
+  await page.evaluate(() => { (window as unknown as { __phase: string }).__phase = "page"; });
   released = true;
   release();
   await expect(thread.getByText("Seeded message 101", { exact: true })).toBeAttached();
   await page.waitForTimeout(500);
   const after = (await anchor.boundingBox())!.y;
-  return { renders: await takeRenders(page), moved: Math.abs(after - before), reads };
+  const shifts = await page.evaluate(() => (window as unknown as { __shifts: Shift[] }).__shifts.filter((shift) => shift.phase === "page"));
+  return { renders: await takeRenders(page), moved: Math.abs(after - before), reads, shifts };
 }
 
 test("an older page lands without moving the message you are reading", async ({ desk }) => {
   const { moved } = await landOlderPage(desk);
   expect(moved).toBeLessThanOrEqual(1);
+});
+
+// The seeded run is unread, so the oldest loaded row is where the old build drew the unread divider and took it away.
+test("an older page lands without moving any message on screen", async ({ desk }) => {
+  const { shifts } = await landOlderPage(desk);
+  expect(shifts.filter((shift) => shift.region === "thread-message-list")).toEqual([]);
+});
+
+test("ratchet: reading up a long thread at a steady pace never waits at the end of the loaded history", async ({ desk }) => {
+  const page = desk.page;
+  // Each older page takes 300 ms, a tailnet round trip with room to spare.
+  await page.route("**/__fixture/convex", async (route) => {
+    const body = route.request().postDataJSON() as { name: string; args: { paginationOpts?: { numItems: number } } };
+    if (body.name === "comma/queries:listMessages" && (body.args.paginationOpts?.numItems ?? 0) > FIRST_PAGE) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    await continueHeld(route);
+  });
+  for (let i = 1; i <= SEEDED; i++) await desk.receive(desk.chats.needs, `Seeded message ${i}`, desk.chats.needs.split(";").at(-1));
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await openView(page, "All");
+  await page.getByTestId("conversation-row").filter({ hasText: "Alex Rivera" }).first().click();
+  const thread = page.getByTestId("thread-view");
+  await expect(thread.getByText(`Seeded message ${SEEDED}`, { exact: true })).toBeAttached();
+  await page.waitForTimeout(600);
+  const list = await page.getByTestId("thread-message-list").boundingBox();
+  if (!list) throw new Error("thread list not on screen");
+  await page.mouse.move(list.x + list.width / 2, list.y + list.height / 2);
+  // 2,400 px a second, a quick skim. A step that finds the list already at its loaded end has waited on a page.
+  let waits = 0;
+  for (let step = 0; step < 120 && !(await thread.getByText("Seeded message 1", { exact: true }).isVisible()); step++) {
+    const atEnd = await page.evaluate(() => {
+      const node = document.querySelector('[data-testid="thread-message-list"]')!;
+      return node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+    });
+    if (atEnd) waits++;
+    await page.mouse.wheel(0, -240);
+    await page.waitForTimeout(100);
+  }
+  await expect(thread.getByText("Seeded message 1", { exact: true })).toBeVisible();
+  expect(waits, "steps that found the loaded history used up").toBe(0);
 });
 
 test("ratchet: an older page renders only its own rows", async ({ desk }) => {

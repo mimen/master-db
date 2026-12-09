@@ -336,13 +336,16 @@ export function ThreadView({
     const built = visible.map((message, index): Row => {
       const prev = visible[index - 1];
       const next = visible[index + 1];
-      const newDay = !prev || !sameDay(prev.dateCreated, message.dateCreated);
+      // While older history exists, the oldest loaded row's neighbor is unknown, so it continues the run above it. Drawing
+      // a day, group or unread divider there and removing it as the next page lands moves the row under the reader.
+      const continues = prev === undefined && hasMore;
+      const newDay = !continues && (!prev || !sameDay(prev.dateCreated, message.dateCreated));
       const samePrev =
-        prev !== undefined &&
+        continues || (prev !== undefined &&
         !newDay &&
         prev.isFromMe === message.isFromMe &&
         prev.sender?.address === message.sender?.address &&
-        message.dateCreated - prev.dateCreated < GROUP_GAP_MS;
+        message.dateCreated - prev.dateCreated < GROUP_GAP_MS);
       const sameNext =
         next !== undefined &&
         sameDay(next.dateCreated, message.dateCreated) &&
@@ -350,14 +353,14 @@ export function ThreadView({
         next.sender?.address === message.sender?.address &&
         next.dateCreated - message.dateCreated < GROUP_GAP_MS;
       const since = index < run.start ? null : { count: index === run.start ? run.count : null };
-      const unreadBoundary = firstUnreadAt !== null && !message.isFromMe && message.dateCreated >= firstUnreadAt &&
+      const unreadBoundary = firstUnreadAt !== null && !continues && !message.isFromMe && message.dateCreated >= firstUnreadAt &&
         (prev === undefined || prev.dateCreated < firstUnreadAt);
       const row = { message, groupStart: !samePrev, groupEnd: !sameNext, newDay, since, unreadBoundary };
       return keepRow(previous.get(rowKey(row)), row);
     });
     previousRows.current = new Map(built.map((row) => [rowKey(row), row]));
     return built.reverse(); // inverted list renders newest first
-  }, [messages, firstUnreadAt]);
+  }, [messages, firstUnreadAt, hasMore]);
 
   // In-thread search matches within the loaded window (newest-first `rows`).
   const searchMatches = useMemo(() => {
@@ -749,7 +752,9 @@ export function ThreadView({
           onEndReached={() => {
             if (hasMore && !loading) loadOlder();
           }}
-          onEndReachedThreshold={0.4}
+          // A screen ahead, so the next older page is in flight before the reader reaches the oldest loaded message. Not
+          // more: a first page is under two screens tall, and a wider margin asks for the second page on every open.
+          onEndReachedThreshold={1}
           onStartReached={() => {
             // Index 0 is where an inverted list rests, so an unguarded call here
             // refetches on open, on every settle at the bottom, and after each send.
