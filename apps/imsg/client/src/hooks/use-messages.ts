@@ -79,7 +79,8 @@ function useConvexMessages(conversationId: ConversationId | null, newest: readon
     loading: status === "LoadingFirstPage" && conversationId !== null && messages.length === 0,
     failed: false,
     retry: noop,
-    hasMore: status === "CanLoadMore",
+    // Older history still exists while its next page loads.
+    hasMore: status === "CanLoadMore" || status === "LoadingMore",
     hasNewer: false,
     loadOlder,
     loadNewer: noop,

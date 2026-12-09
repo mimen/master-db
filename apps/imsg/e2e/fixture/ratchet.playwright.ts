@@ -457,8 +457,9 @@ async function takeRenders(page: Page): Promise<Renders> {
  * flight. Returns the renders it cost, how far the bubble you were reading moved, and the read
  * receipts it sent.
  */
-async function landOlderPage(desk: Desk): Promise<{ renders: Renders; moved: number; reads: number }> {
+async function landOlderPage(desk: Desk): Promise<{ renders: Renders; moved: number; reads: number; shifts: Shift[] }> {
   const page = desk.page;
+  await page.addInitScript(census, REGIONS);
   let reads = 0;
   let released = false;
   page.on("request", (request) => {
@@ -484,6 +485,11 @@ async function landOlderPage(desk: Desk): Promise<{ renders: Renders; moved: num
     await page.waitForTimeout(50);
   }
   expect(asked, "scrolling up asks for the next older page").toBe(true);
+  // The reader keeps scrolling while the page is on its way, up to the oldest loaded message.
+  for (let step = 0; step < 10; step++) {
+    await page.mouse.wheel(0, -240);
+    await page.waitForTimeout(50);
+  }
   await page.waitForTimeout(300);
   const anchorText = await page.evaluate(() => {
     const box = document.querySelector('[data-testid="thread-message-list"]')!.getBoundingClientRect();
@@ -495,17 +501,25 @@ async function landOlderPage(desk: Desk): Promise<{ renders: Renders; moved: num
   const anchor = thread.getByTestId("message-bubble").filter({ hasText: anchorText }).first();
   const before = (await anchor.boundingBox())!.y;
   await takeRenders(page);
+  await page.evaluate(() => { (window as unknown as { __phase: string }).__phase = "page"; });
   released = true;
   release();
   await expect(thread.getByText("Seeded message 101", { exact: true })).toBeAttached();
   await page.waitForTimeout(500);
   const after = (await anchor.boundingBox())!.y;
-  return { renders: await takeRenders(page), moved: Math.abs(after - before), reads };
+  const shifts = await page.evaluate(() => (window as unknown as { __shifts: Shift[] }).__shifts.filter((shift) => shift.phase === "page"));
+  return { renders: await takeRenders(page), moved: Math.abs(after - before), reads, shifts };
 }
 
 test("an older page lands without moving the message you are reading", async ({ desk }) => {
   const { moved } = await landOlderPage(desk);
   expect(moved).toBeLessThanOrEqual(1);
+});
+
+// The seeded run is unread, so the oldest loaded row is where the old build drew the unread divider and took it away.
+test("an older page lands without moving any message on screen", async ({ desk }) => {
+  const { shifts } = await landOlderPage(desk);
+  expect(shifts.filter((shift) => shift.region === "thread-message-list")).toEqual([]);
 });
 
 test("ratchet: an older page renders only its own rows", async ({ desk }) => {
