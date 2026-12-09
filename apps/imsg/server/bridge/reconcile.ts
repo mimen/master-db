@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { BBMessage } from "../bb-types";
 import type { Config } from "../config";
 import { sourceVersion } from "./mapper";
-import { bbValue, MessageWriter } from "./live";
+import { bbValue, MessageWriter, RESCAN_MS } from "./live";
 import { RetryWork } from "./retry";
 
 type InventoryRow = { originalROWID: number; guid: string };
@@ -73,7 +73,7 @@ export class ReconcileBridge {
         await this.checkpoint(through);
       }
       // Bound ROWIDs as well as dates so arrivals cannot shift offset pages mid-scan.
-      const afterDate = now() - 24 * 60 * 60_000 - 1;
+      const afterDate = now() - RESCAN_MS - 1;
       for (let offset = 0; ; offset += 1000) {
         const page = bbValue(await writer.deps.bb.queryMessages({ limit: 1000, offset,
           rowidRange: { after: 0, through: max }, dateCreatedAfter: afterDate }));

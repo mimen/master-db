@@ -41,7 +41,7 @@ test("new messages use warmed conversation ids, batch bursts and preserve the ex
   expect(live.pending).toBe(0);
 });
 
-test("updates increase durable versions across restarts, identical retries keep their version", async () => {
+test("updates increase durable versions across restarts, and an update Convex already accepted is not posted again", async () => {
   const dir = await mkdtemp(join(tmpdir(), "comma-version-"));
   try {
     const path = join(dir, "overlay.db");
@@ -61,7 +61,7 @@ test("updates increase durable versions across restarts, identical retries keep 
     next.bb.emit({ kind: "updated-message", message: update });
     await restarted.flush();
     expect(next.ingest.calls.filter((call) => call.kind === "messages").map((call) =>
-      call.body.messages[0].sourceVersion)).toEqual([8002, 8002]);
+      call.body.messages[0].sourceVersion)).toEqual([8002]);
     for (let i = 0; i < 1001; i++) next.db.bridgeVersion("many", String(i), 1000);
     expect(next.db.bridgeVersion("many", "last", 1000)).toBe(2002);
   } finally { await rm(dir, { recursive: true, force: true }); }

@@ -105,7 +105,7 @@ export const upsertConversations = internalMutation({
         lastMessageAt: Math.max(existing?.lastMessageAt ?? 0, input.lastMessageAt),
       };
       const conversationId = existing ? existing._id : await ctx.db.insert("comma_conversations", { ...fields, updatedAt: now });
-      // The bridge re-sends every chat each reconcile. An unchanged row must not be written:
+      // The bridge re-sends every chat once a day. An unchanged row must not be written:
       // any write re-runs every live conversation-list page that read it.
       if (existing && !sameFields(existing, fields)) {
         await ctx.db.patch(existing._id, { ...fields, updatedAt: now });

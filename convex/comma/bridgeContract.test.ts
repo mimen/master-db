@@ -11,11 +11,13 @@ import { convexTest } from "convex-test";
 import { FakeBlueBubbles } from "../../apps/imsg/server/bluebubbles-fake";
 import { startBridge } from "../../apps/imsg/server/bridge";
 import { ConvexIngest, withAccount, type BridgeAccount } from "../../apps/imsg/server/bridge/convex-ingest";
+import { MessageWriter, RESCAN_MS } from "../../apps/imsg/server/bridge/live";
+import { ReconcileBridge } from "../../apps/imsg/server/bridge/reconcile";
 import { ChatCommands } from "../../apps/imsg/server/commands";
 import type { Config } from "../../apps/imsg/server/config";
 import { ContactBook } from "../../apps/imsg/server/contacts";
 import { OverlayDb } from "../../apps/imsg/server/db";
-import { api } from "../_generated/api";
+import { api, internal } from "../_generated/api";
 import { ALLOWED_EMAIL } from "../_lib/authed";
 import schema from "../schema";
 
@@ -202,4 +204,67 @@ test("flat legacy message rows, and a claim renewed and completed, pass through 
   expect(await ingest.post("renew", { clientKey: row!.clientKey, claimToken: row!.claimToken!, now: Date.now(), leaseMs: 30_000 })).toBe(true);
   expect(await ingest.post("complete", { clientKey: row!.clientKey, claimToken: row!.claimToken!, status: "failed", error: "contract" })).toBe(true);
   expect(await ingest.post("claim", { now: Date.now(), leaseMs: 30_000, limit: 1, lane: "imessage" })).toEqual([]);
+});
+
+test("the daily full re-post restores a row deleted in Convex and re-homes messages a server-side merge stranded", async () => {
+  const t = convexTest(schema, modules);
+  connect(t);
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  const warnings = spyOn(console, "warn").mockImplementation(() => {});
+  const T = Date.now();
+  let now = T;
+  const bb = new FakeBlueBubbles({ chats: [{ guid: DM, participants: [{ address: "+15550001111" }], messages: [
+    { guid: "m0", originalROWID: 1, text: "last month", dateCreated: T - 30 * 86_400_000, isFromMe: false, handle: { address: "+15550001111" } },
+  ] }] });
+  const base = new ConvexIngest(config);
+  const accountId: BridgeAccount["accountId"] = await base.post("account", IMESSAGE_ACCOUNT);
+  const ingest = withAccount(base, { platform: "imessage", accountId });
+  // The DM as an older key canonicalization stored it, with no alias. The bridge's current key misses it, so Convex
+  // inserts a second conversation for the same chat: the duplicate mergeDuplicateConversations repairs.
+  const older = await t.run(async (ctx) => await ctx.db.insert("comma_conversations", { platform: "imessage", accountId,
+    conversationKey: "dm:5550001111", primaryChatGuid: DM, chatGuids: [DM], displayName: "+15550001111", kind: "dm", isGroup: false,
+    participants: [{ address: "+15550001111", name: null }], isSpam: false, hasGroupPhoto: false, lastMessageAt: 1, updatedAt: 1 }));
+  const writer = new MessageWriter({ bb, db: new OverlayDb(":memory:"), ingest, now: () => now });
+  const reconcile = new ReconcileBridge(writer, config, { chatDbPath: "/nonexistent/chat.db", now: () => now });
+  const tick = async (at: number) => { now = at; reconcile.request(); await reconcile.flush(); };
+  const stored = async (guid: string) => await t.run(async (ctx) => (await ctx.db.query("comma_messages").collect()).find((row) => row.guid === guid) ?? null);
+  try {
+    await tick(T);
+    const duplicate = writer.conversationIds.get(DM)!;
+    expect(duplicate).not.toBe(older);
+
+    for (const [guid, rowid] of [["m1", 2], ["m2", 3]] as const) {
+      bb.appendMessage(DM, { guid, originalROWID: rowid, text: guid, dateCreated: T + rowid * 60_000, isFromMe: false,
+        handle: { address: "+15550001111" }, chats: [{ guid: DM }] });
+    }
+    await tick(T + 5 * 60_000);
+    const m2 = await stored("m2");
+    expect(m2).toMatchObject({ conversationId: duplicate });
+    await t.run(async (ctx) => await ctx.db.delete(m2!._id));
+    // The trade-off: an unchanged row is not posted again, so the deletion stands until the daily re-post.
+    await tick(T + 7 * 60_000);
+    expect(await stored("m2")).toBeNull();
+
+    expect(await t.mutation(internal.comma.internal.mergeDuplicateConversations, { dryRun: false }))
+      .toEqual([{ kept: older, removed: duplicate, key: expect.any(String) }]);
+    expect(await stored("m1")).toMatchObject({ conversationId: older });
+    // Editing a message other than the newest leaves the chat's row unchanged, so the bridge still holds the
+    // merged-away id and strands the message.
+    const thread = await bb.chatMessages(DM);
+    if (!thread.ok) throw new Error(thread.error);
+    Object.assign(thread.value.find((row) => row.guid === "m1")!, { text: "m1 edited", dateEdited: T + 8 * 60_000 });
+    await tick(T + 9 * 60_000);
+    expect(await stored("m1")).toMatchObject({ conversationId: duplicate, text: "m1 edited" });
+
+    await tick(T + RESCAN_MS + 60_000);
+    expect(writer.conversationIds.get(DM)).toBe(older);
+    expect(await stored("m1")).toMatchObject({ conversationId: older, text: "m1 edited" });
+    expect(await stored("m2")).toMatchObject({ conversationId: older, text: "m2" });
+    expect(await t.run(async (ctx) => await ctx.db.get(older))).toMatchObject({ lastMessage: { guid: "m2" } });
+    expect(errors.mock.calls).toEqual([]);
+  } finally {
+    reconcile.stop();
+    errors.mockRestore();
+    warnings.mockRestore();
+  }
 });
