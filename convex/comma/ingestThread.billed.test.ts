@@ -9,6 +9,8 @@ import { email, readTest } from "../readFixture.vitest";
 // Comma holds, one message, no new mail, under a newer historyId: the account, the thread, its patch, and one scan of
 // the thread's messages that both finds the held ones and retracts the absent ones.
 const CEILING = 4;
+// The same thread gaining one message, the calls above the median.
+const NEW_MESSAGE_CEILING = 13;
 
 const NOW = Date.UTC(2026, 11, 7, 12);
 const SELF = "me@example.test";
@@ -65,4 +67,5 @@ test("ingestThread billed reads on a held thread re-read with no new messages", 
   expect(grown.result).toEqual({ written: 1, skipped: 1 });
   expect(reread.errors + grown.errors).toBe(0);
   expect(reread.docs).toBeLessThanOrEqual(CEILING);
+  expect(grown.docs).toBeLessThanOrEqual(NEW_MESSAGE_CEILING);
 }, 30_000);
