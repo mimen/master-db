@@ -34,7 +34,7 @@ export const phone = (i: number) => `+1555${String(1_000_000 + i).slice(1)}`;
 export const email = (i: number) => `p${i}@example.test`;
 
 /**
- * Production row counts behind the fixtures, from read-only sources on 2026-12-08 (deployment shiny-gerbil-853).
+ * Production row counts behind the fixtures, from read-only sources on 2026-12-08 (the Comma deployment).
  * `identities` and `comma_messages` come from the usage API's per-table document counts; the rest are inferred from
  * `bunx convex logs` documents-read on full scans, so each is the scale that reproduces production's reads per call.
  */
