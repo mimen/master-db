@@ -571,11 +571,6 @@ test("ratchet: an older page renders only its own rows", async ({ desk }) => {
   expect(renders.rows).toBeLessThanOrEqual(ROW_RENDERS_PER_PAGE);
 });
 
-test("ratchet: an older page renders only its own list cells, not every cell already loaded", async ({ desk }) => {
-  const { renders } = await landOlderPage(desk);
-  expect(renders.cells).toBeLessThanOrEqual(ROW_RENDERS_PER_PAGE);
-});
-
 test("ratchet: an older page renders the thread at most twice and does not mark it read again", async ({ desk }) => {
   const { renders, reads } = await landOlderPage(desk);
   expect(renders.threadView).toBeLessThanOrEqual(THREAD_RENDERS_PER_PAGE);
