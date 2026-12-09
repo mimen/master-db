@@ -86,7 +86,7 @@ export function ScheduledContent({ showHeader = false, onClose }: ScheduledConte
       {loading ? (
         <CenteredSpinner />
       ) : groups.length === 0 ? (
-        <EmptyState message="Nothing scheduled. Long-press Send in a conversation to send a message later." />
+        <EmptyState message="Nothing scheduled" />
       ) : (
         <ScrollView contentContainerStyle={styles.list} onLayout={(e) => setListWidth(e.nativeEvent.layout.width)}>
           {groups.map((group) => (

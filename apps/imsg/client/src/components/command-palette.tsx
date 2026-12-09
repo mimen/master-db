@@ -346,8 +346,6 @@ function PaletteRoot({
         <FooterHint keys="↑↓" label="move" />
         <FooterHint keys="↵" label="open" />
         {!typed && <FooterHint keys="⌘E" label="settle" />}
-        <View style={{ flex: 1 }} />
-        {!typed && <Text style={[styles.footerText, { color: theme.popTertiary }]}>Commands appear as you type</Text>}
       </View>
     </PaletteFrame>
   );

@@ -33,7 +33,7 @@ Preconditions:
 - Alex Rivera (`desk.chats.needs`) has no agent chat after the reset.
 - `AGENT_CHAT_GUIDS` in `e2e/fixture/world.ts` seeds one chat per attention: Diego Santos needs you, Riley Chen ready with a draft in the pane, Taylor Morgan working (until Stop), Priya Shah failed, Marcus Reed open. Leah Kim (`several`) has Rideshare codes (ready), Hotel block for the crew (open), and two settled chats, Flyer feedback (yesterday) and Leah's birthday dinner (two days ago).
 
-- **Open.** Go to `/chat/<needs>`, click the composer, press `Meta+j`. `getByTestId("agent-pane")` is visible with the switcher `getByRole("button", { name: "Agent chat, New chat" })` and the empty line "Ask about Alex Rivera.", and `getByRole("textbox", { name: "Ask the agent" })` is focused. `Escape` focuses `getByPlaceholder("iMessage")`.
+- **Open.** Go to `/chat/<needs>`, click the composer, press `Meta+j`. `getByTestId("agent-pane")` is visible with the switcher `getByRole("button", { name: "Agent chat, New chat" })`, an empty transcript, and `getByRole("textbox", { name: "Ask the agent" })` focused. `Escape` focuses `getByPlaceholder("iMessage")`.
 - **Ask.** Fill the input and press Enter. `getByTestId("agent-user-message")` shows the text; after one scripted step `getByTestId("agent-reply")` shows the markdown reply and `getByTestId("agent-work")` reads `Worked for Ns · 2 steps`. Its button expands the steps.
 - **Question.** Ask anything containing "guest list". `getByTestId("agent-question")` shows radios `Freaquency 10/31`, `Afterparty 11/1` and `Other`. With the empty input focused, press `1`; the card resolves to `Freaquency 10/31`.
 - **Draft in the composer.** The composer's value becomes the drafted reply and `getByTestId("draft-note")` shows the agent's note.
