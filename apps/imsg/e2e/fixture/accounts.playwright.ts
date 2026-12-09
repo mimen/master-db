@@ -7,8 +7,9 @@ test("Settings connects Slack in a new tab and disconnects it after a confirm", 
   await page.getByRole("button", { name: "Settings", exact: true }).first().click();
 
   await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
-  await expect(page.getByText("Through the Mac mini.")).toBeVisible();
-  await expect(page.getByText("Read your AUF DMs, group DMs and threads in Comma.")).toBeVisible();
+  const account = (name: string) => page.getByRole("group", { name, exact: true });
+  await expect(account("iMessage")).toContainText("Connected");
+  await expect(account("Slack").getByRole("button", { name: "Connect Slack", exact: true })).toBeVisible();
 
   const tab = page.context().waitForEvent("page");
   await page.getByRole("button", { name: "Connect Slack", exact: true }).click();
@@ -16,7 +17,7 @@ test("Settings connects Slack in a new tab and disconnects it after a confirm", 
   await expect(consent.getByText("Slack is connected. You can close this tab.")).toBeVisible();
   await consent.close();
 
-  await expect(page.getByText("AUF. Comma reads your DMs, group DMs, threads and the channels you follow.")).toBeVisible();
+  await expect(account("Slack").getByText("AUF", { exact: true })).toBeVisible();
   await page.screenshot({ path: "/tmp/comma-settings-slack-connected.png", animations: "disabled" });
 
   await page.getByRole("button", { name: "Disconnect Slack", exact: true }).click();
@@ -30,7 +31,8 @@ test("Settings connects Gmail in a new tab and disconnects it after a confirm", 
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(page.getByText("Alex Rivera", { exact: true }).first()).toBeVisible();
   await page.getByRole("button", { name: "Settings", exact: true }).first().click();
-  await expect(page.getByText("Read your AUF mailbox in Comma's Mail.")).toBeVisible();
+  const gmail = page.getByRole("group", { name: "Gmail", exact: true });
+  await expect(gmail.getByRole("button", { name: "Connect Gmail", exact: true })).toBeVisible();
 
   const tab = page.context().waitForEvent("page");
   await page.getByRole("button", { name: "Connect Gmail", exact: true }).click();
@@ -38,7 +40,7 @@ test("Settings connects Gmail in a new tab and disconnects it after a confirm", 
   await expect(consent.getByText("Gmail is connected. You can close this tab.")).toBeVisible();
   await consent.close();
 
-  await expect(page.getByText("milad@afternoonumbrellafriends.com. Comma reads your inbox, and replies, forwards and archives from it.")).toBeVisible();
+  await expect(gmail.getByText("milad@afternoonumbrellafriends.com", { exact: true })).toBeVisible();
   await page.screenshot({ path: "/tmp/comma-settings-gmail-connected.png", animations: "disabled" });
   // Slack's row is untouched by Gmail's.
   await expect(page.getByRole("button", { name: "Connect Slack", exact: true })).toBeVisible();
@@ -55,14 +57,14 @@ test("a gmail.com mailbox connects beside the AUF one, counts down to its weekly
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(page.getByText("Alex Rivera", { exact: true }).first()).toBeVisible();
   await page.getByRole("button", { name: "Settings", exact: true }).first().click();
-  await expect(page.getByText("Read your gmail.com mailbox in Comma's Mail. Google asks you to reconnect it every week.")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Personal Gmail", exact: true }).getByRole("button", { name: "Connect Personal Gmail", exact: true })).toBeVisible();
 
   for (const name of ["Connect Gmail", "Connect Personal Gmail"]) {
     const tab = page.context().waitForEvent("page");
     await page.getByRole("button", { name, exact: true }).click();
     await (await tab).close();
   }
-  await expect(page.getByText("miladmaaan@gmail.com. Comma reads your inbox. Reconnect within 5 days, Google's weekly limit.")).toBeVisible();
+  await expect(page.getByText("miladmaaan@gmail.com. Reconnect within 5 days, Google's weekly limit.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Disconnect Gmail", exact: true })).toBeVisible();
   await page.screenshot({ path: "/tmp/comma-settings-personal-gmail.png", animations: "disabled" });
 
