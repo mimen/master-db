@@ -8,7 +8,7 @@ import { readTest, SCALE, seedIdentityGraph, seedInbox } from "../readFixture.vi
 
 // Production: 76 calls/day, 13.1 MB/day, about 172 KB per call (usage API 2026-12-01..07). The Today build pages
 // every conversation 100 at a time (apps/imsg/server/today/build.ts); the metric is one whole pass, every page summed.
-const CEILING = 3_514;
+const CEILING = 3_364;
 // Every page's candidates, on the baseline build (harness v1 of this site, 4779460f).
 const RESULT_SHA256 = "6ee55bf3f8a475499928d445c2374b666bbf2078e8d24e29bd63b8b4679d6f6b";
 

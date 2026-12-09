@@ -10,7 +10,7 @@ import { todayCandidate, todayMode, todayQueue, todayRun, todayView, type TodayC
 
 import { sameSecret } from "./bridgeAuth";
 import { ruledOf } from "./conversationIdentity";
-import { listReader, withConversationState } from "./queries";
+import { listReader, stateOf, withConversationState } from "./queries";
 
 /**
  * The Today queue: one row per LA day. `run` is the latest build attempt and `queue` the latest
@@ -169,8 +169,9 @@ export const todayCandidates = internalMutation({
     const read = listReader(ctx);
     const page: TodayCandidate[] = [];
     for (const conversation of result.page) {
-      if (!await mayBeCandidate(ctx, conversation, now)) continue;
-      const view = await withConversationState(ctx, conversation, read);
+      const conversationState = await stateOf(ctx, conversation._id);
+      if (!mayBeCandidate(conversation, conversationState, now)) continue;
+      const view = await withConversationState(ctx, conversation, read, conversationState);
       const platform = view.platform ?? "imessage";
       const state = todayCandidateState({ ...view, platform, bulk: view.gmail?.bulk }, now);
       if (!state) continue;
@@ -183,9 +184,7 @@ export const todayCandidates = internalMutation({
   },
 });
 
-async function mayBeCandidate(ctx: QueryCtx, conversation: Doc<"comma_conversations">, now: number): Promise<boolean> {
-  const state = await ctx.db.query("comma_conversation_state")
-    .withIndex("by_conversationId", (q) => q.eq("conversationId", conversation._id)).unique();
+function mayBeCandidate(conversation: Doc<"comma_conversations">, state: Doc<"comma_conversation_state"> | null, now: number): boolean {
   const platform = conversation.platform ?? "imessage";
   const { flags } = conversationFlags(ruledOf(conversation),
     state ?? undefined, conversation.lastMessage ?? null, conversation.lastMessageAt, 0);
