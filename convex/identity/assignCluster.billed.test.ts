@@ -8,7 +8,7 @@ import { phone, readTest, seedIdentityGraph } from "../readFixture.vitest";
 // Production: 3,656 calls/day in one burst from beeper-identity-resolve, 57.1 MB/day, so about 15.6 KB per call
 // (usage API 2026-12-01..07; no log sample). resolve.ts calls it once per normalized key with every identity id
 // sharing that key; on a daily re-run every one already points at the cluster's person.
-const CEILING = 28;
+const CEILING = 24;
 
 const NOW = "2026-12-01T00:00:00.000Z";
 // convex-test stamps _creationTime from Date.now(), so a frozen clock keeps the byte counts identical across runs.

@@ -1,6 +1,7 @@
 import { convexTest, type TestConvex } from "convex-test";
 import { describe, expect, test } from "vitest";
 
+import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
@@ -471,5 +472,52 @@ describe("upsertIdentityCandidate", () => {
         .collect(),
     );
     expect(rows).toHaveLength(2);
+  });
+});
+
+describe("assignCluster", () => {
+  const now = "2026-12-01T00:00:00.000Z";
+  const identity = (t: TestConvex<typeof schema>, person_id: Id<"people"> | undefined, value: string, display_name?: string) =>
+    t.run((ctx) => ctx.db.insert("identities", { person_id, kind: "phone", value, normalized: "+16195551234", display_name,
+      message_count: 1, chat_count: 0, is_self: false, source: "participant", created_at: now, updated_at: now }));
+  const cluster = (t: TestConvex<typeof schema>) =>
+    t.run((ctx) => ctx.db.query("identities").withIndex("by_normalized", (q) => q.eq("normalized", "+16195551234")).collect());
+
+  test("joins the first live person in id order, skipping unresolved, deleted and merged ones", async () => {
+    const t = convexTest(schema, modules);
+    const live = await seedPerson(t);
+    const merged = await seedPerson(t);
+    await t.run((ctx) => ctx.db.patch(merged, { merged_into: live }));
+    await seedIdentity(t, live, { value: "own-email", normalized: "a@example.test", display_name: "Ann" });
+    const gone = await identity(t, undefined, "gone");
+    await t.run((ctx) => ctx.db.delete(gone));
+    const ids = [gone, await identity(t, undefined, "loose"), await identity(t, merged, "stale"), await identity(t, live, "on-live")];
+    expect(await t.mutation(internal.identity.internal.assignCluster, { identityIds: ids })).toBe(live);
+    expect((await cluster(t)).map((i) => i.person_id)).toEqual([live, live, live]);
+    expect(await t.run((ctx) => ctx.db.get(live))).toMatchObject({ identity_count: 4, message_count: 3, display_name: "Ann",
+      normalized_phones: ["+16195551234"], normalized_emails: ["a@example.test"] });
+    expect(await t.run((ctx) => ctx.db.get(merged))).toMatchObject({ merged_into: live, identity_count: 0 });
+  });
+
+  test("creates a person for a cluster with none", async () => {
+    const t = convexTest(schema, modules);
+    const ids = [await identity(t, undefined, "x", "Xavier"), await identity(t, undefined, "y")];
+    const personId = await t.mutation(internal.identity.internal.assignCluster, { identityIds: ids });
+    expect((await cluster(t)).every((i) => i.person_id === personId)).toBe(true);
+    expect(await t.run((ctx) => ctx.db.get(personId!))).toMatchObject({ auto_clustered: true, identity_count: 2, message_count: 2,
+      display_name: "Xavier", normalized_phones: ["+16195551234"] });
+  });
+
+  test("a resolved cluster refreshes stale aggregates and leaves current ones untouched", async () => {
+    const t = convexTest(schema, modules);
+    const personId = await seedPerson(t, { display_name: "Old" });
+    await seedIdentity(t, personId, { value: "other", normalized: "+16195550000", display_name: "Bea" });
+    const ids = [await identity(t, personId, "a"), await identity(t, personId, "b")];
+    await t.mutation(internal.identity.internal.assignCluster, { identityIds: ids });
+    const refreshed = await t.run((ctx) => ctx.db.get(personId));
+    expect(refreshed).toMatchObject({ display_name: "Bea", identity_count: 3, message_count: 2 });
+    expect(new Set(refreshed?.normalized_phones)).toEqual(new Set(["+16195550000", "+16195551234"]));
+    await t.mutation(internal.identity.internal.assignCluster, { identityIds: ids });
+    expect(await t.run((ctx) => ctx.db.get(personId))).toEqual(refreshed);
   });
 });
