@@ -10,7 +10,7 @@ import { readTest, seedTodoist, TODOIST } from "../../../readFixture.vitest";
 const CEILING = 4_508;
 // The five metadata actions (priority, description, type, ensure, refresh) sync one metadata task, then call it with
 // that task's projectId, so its row is stale and gets one patch. Harness v2 adds this case.
-const PROJECT_CEILING = 4_486;
+const PROJECT_CEILING = 49;
 
 // convex-test stamps _creationTime from Date.now(), so a frozen clock keeps the byte counts identical across runs.
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 7, 12) }));
