@@ -151,8 +151,8 @@ in `comma_conversation_state` and `comma_triage_events` and is its only writer. 
 with `comma/triage` mutations whose optimistic updates show the change in the frame of the
 gesture; only a read goes on to the Mini, for iMessage's read receipt. A settle anchors on the
 conversation's last message in Convex, the one every client shows. Message ingest logs a reply
-when a real send follows an unsettled inbound message. `comma_triage_open` is retired: nothing
-reads or writes it.
+when a real send follows an unsettled inbound message. The retired `comma_triage_open` table is
+out of the schema; its old rows remain in the deployment.
 _Avoid_: overlay (for this state), local state
 
 **Overlay**:
