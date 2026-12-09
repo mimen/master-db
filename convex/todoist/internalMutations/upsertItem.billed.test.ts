@@ -7,7 +7,7 @@ import { readTest, seedTodoist, TODOIST } from "../../readFixture.vitest";
 // Production: 23,953 calls/day, 32.3 MB/day, 2 documents every call (convex logs n=275, 2026-12-08, about 684 bytes
 // each). All 275 came from one performIncrementalSync run, and 247 of them wrote 0 bytes: the sync re-posts items
 // Convex already holds unchanged, with force. The steady-state call is that re-post; a real edit is the second case.
-const CEILING = 2;
+const CEILING = 1;
 const CHANGED_CEILING = 2;
 
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 7, 12) }));
@@ -24,7 +24,7 @@ const synced = {
 test("upsertItem billed reads when incremental sync re-posts an item it holds", async () => {
   const t = readTest();
   await t.run((ctx) => seedTodoist(ctx));
-  const upsert = (item: typeof synced) => t.mutation(internal.todoist.internalMutations.upsertItem.upsertItem, { item, force: true });
+  const upsert = (item: Omit<typeof synced, "description"> & { description?: string }) => t.mutation(internal.todoist.internalMutations.upsertItem.upsertItem, { item, force: true });
   const stored = () => t.run((ctx) => ctx.db.query("todoist_items").withIndex("by_todoist_id", (q) => q.eq("todoist_id", synced.id)).unique());
   expect(await upsert(synced)).toBe(true);
   const held = await stored();
@@ -34,6 +34,10 @@ test("upsertItem billed reads when incremental sync re-posts an item it holds", 
   const edited = { ...synced, content: "follow up on venue contract today", updated_at: "2026-12-07T11:00:00.000000Z" };
   const changed = await countReads(() => upsert(edited));
   expect(await stored()).toEqual({ ...held, content: edited.content, updated_at: edited.updated_at, sync_version: Date.parse(edited.updated_at) });
+  // A field Todoist clears is an undefined in the patch, so it still differs from the held row.
+  const { description: _, ...cleared } = edited;
+  expect(await upsert(cleared)).toBe(true);
+  expect((await stored())!.description).toBeUndefined();
 
   report("todoist/internalMutations/upsertItem:upsertItem", { rows: TODOIST.items + 1, errors: run.errors + changed.errors, work: Number(run.result),
     changedDocs: changed.docs, examined: run.examined, gets: run.gets, patches: run.patches, writes: run.writes, docs: run.docs });
