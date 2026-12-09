@@ -563,13 +563,12 @@ export const backstopTargets = internalQuery({
     const now = Date.now();
     const accounts = (await ctx.db.query("comma_accounts").withIndex("by_platform_externalId", (q) => q.eq("platform", "slack")).collect())
       .filter((account) => account.credentials !== undefined);
-    // ponytail: scans every platform's recently active conversations; add a platform index if Slack's share gets small.
-    const recent = await ctx.db.query("comma_conversations").withIndex("by_lastMessageAt", (q) => q.gt("lastMessageAt", now - BACKSTOP_ACTIVE_MS))
-      .order("desc").take(1000);
     return await Promise.all(accounts.map(async (account) => {
       const last = (await syncRow(ctx, account._id, BACKSTOP_KEY))?.lastReconcileAt ?? now - 60 * 60_000;
-      const refs = recent.filter((conversation) => conversation.platform === "slack" && conversation.accountId === account._id && conversation.slack)
-        .slice(0, BACKSTOP_LIMIT).map(slackRefOf);
+      const recent = await ctx.db.query("comma_conversations").withIndex("by_platform_account_lastMessageAt",
+        (q) => q.eq("platform", "slack").eq("accountId", account._id).gt("lastMessageAt", now - BACKSTOP_ACTIVE_MS))
+        .order("desc").filter((q) => q.neq(q.field("slack"), undefined)).take(BACKSTOP_LIMIT);
+      const refs = recent.map(slackRefOf);
       return { accountId: account._id, since: last - BACKSTOP_OVERLAP_MS, refs };
     }));
   },

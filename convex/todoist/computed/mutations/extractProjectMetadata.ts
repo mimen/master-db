@@ -11,27 +11,20 @@ export const extractProjectMetadata = internalMutation({
     projectId: v.optional(v.string()), // If provided, only extract for this project
   },
   handler: async (ctx, args) => {
-    // Collect all items first (we'll filter in memory for complex conditions)
-    const allItems = await ctx.db
-      .query("todoist_items")
-      .withIndex("active_items", q => q.eq("is_deleted", false))
-      .collect();
+    const { projectId } = args;
+    const items = await (projectId
+      ? ctx.db.query("todoist_items").withIndex("active_by_project", q => q.eq("project_id", projectId).eq("is_deleted", false))
+      : ctx.db.query("todoist_items").withIndex("active_items", q => q.eq("is_deleted", false))
+    ).collect();
 
-    // Filter for metadata tasks
-    const metadataTasks = allItems.filter(item => {
-      // Check if specific project requested
-      if (args.projectId && item.project_id !== args.projectId) {
-        return false;
-      }
-
-      // Check if it's a metadata task
+    const metadataTasks = items.filter(item => {
       const hasMetadataLabel = item.labels.includes("project-metadata");
       const startsWithAsterisk = item.content.startsWith("*");
 
       return hasMetadataLabel || startsWithAsterisk;
     });
 
-    // The index returns unchecked before checked; creation order keeps the earliest task on a sync_version tie.
+    // Both indexes return unchecked before checked; creation order keeps the earliest task on a sync_version tie.
     metadataTasks.sort((a, b) => a._creationTime - b._creationTime);
 
     // Group by project

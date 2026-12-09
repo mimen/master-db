@@ -1,0 +1,133 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`backstopTargets billed reads with a week of mixed-platform activity 1`] = `
+[
+  {
+    "channel": "C3",
+    "type": "mpim",
+  },
+  {
+    "channel": "C8",
+    "type": "im",
+  },
+  {
+    "channel": "C13",
+    "type": "channel",
+  },
+  {
+    "channel": "C18",
+    "threadTs": "18.000100",
+    "type": "thread",
+  },
+  {
+    "channel": "C23",
+    "type": "mpim",
+  },
+  {
+    "channel": "C28",
+    "type": "im",
+  },
+  {
+    "channel": "C33",
+    "type": "channel",
+  },
+  {
+    "channel": "C38",
+    "threadTs": "38.000100",
+    "type": "thread",
+  },
+  {
+    "channel": "C43",
+    "type": "mpim",
+  },
+  {
+    "channel": "C48",
+    "type": "im",
+  },
+  {
+    "channel": "C53",
+    "type": "channel",
+  },
+  {
+    "channel": "C58",
+    "threadTs": "58.000100",
+    "type": "thread",
+  },
+  {
+    "channel": "C63",
+    "type": "mpim",
+  },
+  {
+    "channel": "C68",
+    "type": "im",
+  },
+  {
+    "channel": "C73",
+    "type": "channel",
+  },
+  {
+    "channel": "C78",
+    "threadTs": "78.000100",
+    "type": "thread",
+  },
+  {
+    "channel": "C83",
+    "type": "mpim",
+  },
+  {
+    "channel": "C88",
+    "type": "im",
+  },
+  {
+    "channel": "C93",
+    "type": "channel",
+  },
+  {
+    "channel": "C98",
+    "threadTs": "98.000100",
+    "type": "thread",
+  },
+  {
+    "channel": "C103",
+    "type": "mpim",
+  },
+  {
+    "channel": "C108",
+    "type": "im",
+  },
+  {
+    "channel": "C113",
+    "type": "channel",
+  },
+  {
+    "channel": "C118",
+    "threadTs": "118.000100",
+    "type": "thread",
+  },
+  {
+    "channel": "C123",
+    "type": "mpim",
+  },
+  {
+    "channel": "C128",
+    "type": "im",
+  },
+  {
+    "channel": "C133",
+    "type": "channel",
+  },
+  {
+    "channel": "C138",
+    "threadTs": "138.000100",
+    "type": "thread",
+  },
+  {
+    "channel": "C143",
+    "type": "mpim",
+  },
+  {
+    "channel": "C148",
+    "type": "im",
+  },
+]
+`;
