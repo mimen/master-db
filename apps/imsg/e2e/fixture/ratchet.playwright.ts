@@ -426,12 +426,8 @@ const THREAD_RENDERS_PER_PAGE = 2;
 
 type Desk = Parameters<Parameters<typeof test>[2]>[0]["desk"];
 
-/**
- * Opens a 200-message thread and waits for it to settle. The seeded run is unread, so the thread opens at its oldest
- * unread message, within a screen of the oldest loaded one, and asks for the next older page at once: `pages` is how
- * many the caller lets land.
- */
-async function openSeededThread(desk: Desk, pages = 1) {
+/** Opens a 200-message thread and waits for it to settle. */
+async function openSeededThread(desk: Desk) {
   const page = desk.page;
   await page.addInitScript(renderCounter);
   for (let i = 1; i <= SEEDED; i++) await desk.receive(desk.chats.needs, `Seeded message ${i}`, desk.chats.needs.split(";").at(-1));
@@ -442,7 +438,15 @@ async function openSeededThread(desk: Desk, pages = 1) {
   await expect(thread.getByText(`Seeded message ${SEEDED}`, { exact: true })).toBeVisible();
   // The list mounts the page ten rows a batch after first paint, and a mount counts as a row render. On a slow
   // runner the last batches landed inside the next measurement (PR #89: 20 of an arrival's 22 rows).
-  await expect(thread.getByTestId("message-bubble")).toHaveCount(FIRST_PAGE * pages);
+  // The seeded run is unread, so the thread opens at its oldest unread message, near the oldest loaded one. Whether
+  // that asks for the next older page at once depends on the window's layout, so wait for whole pages to stop arriving.
+  let last = -1;
+  await expect.poll(async () => {
+    const count = await thread.getByTestId("message-bubble").count();
+    const settled = count === last && count >= FIRST_PAGE && count % FIRST_PAGE === 0;
+    last = count;
+    return settled;
+  }, { intervals: [600] }).toBe(true);
   await page.waitForTimeout(600);
   return thread;
 }
@@ -582,7 +586,7 @@ test("ratchet: an older page renders the thread at most twice and does not mark 
 const ROW_RENDERS_PER_ARRIVAL = 6;
 
 test("ratchet: an arriving message renders only its row and its neighbour, not the thread", async ({ desk }) => {
-  const thread = await openSeededThread(desk, 2);
+  const thread = await openSeededThread(desk);
   await takeRenders(desk.page);
   await desk.receive(desk.chats.needs, "Arrived just now", desk.chats.needs.split(";").at(-1));
   await expect(thread.getByText("Arrived just now", { exact: true })).toBeVisible();
