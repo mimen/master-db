@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "setup": "bash scripts/setup.sh",
     "build": "tsc --noEmit",
     "dev": "bunx convex dev",
     "dev:imsg": "bun --cwd apps/imsg run dev:server",
