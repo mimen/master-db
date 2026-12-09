@@ -31,7 +31,7 @@
     "@auth/core": "^0.37.0",
     "@convex-dev/auth": "^0.0.92",
     "@doist/todoist-api-typescript": "^5.5.0",
-    "convex": "^1.39.1",
+    "convex": "^1.42.3",
     "dotenv": "^17.2.2",
     "libphonenumber-js": "^1.13.14",
     "parse5": "^8.0.1",
