@@ -42,3 +42,13 @@ test("navigation: on the phone the view menu sits above the conversations", asyn
   await expect(heading(page, "To review")).toBeVisible();
   await expect(page.getByTestId("conversation-row").first()).toBeVisible();
 });
+
+test("navigation: an empty view carries no count", async ({ desk }) => {
+  const page = desk.page;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "View, Today" }).click();
+  // Each option's text starts with its icon glyph, so the labels are anchored at the end only.
+  await expect(page.getByRole("option").filter({ hasText: "Waiting" })).toHaveText(/Waiting3$/);
+  await expect(page.getByRole("option").filter({ hasText: "Snoozed" })).toHaveText(/Snoozed$/);
+});
