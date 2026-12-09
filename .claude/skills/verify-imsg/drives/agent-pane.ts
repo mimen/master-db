@@ -90,7 +90,8 @@ test("agent-pane: ⌘J asks, a question card answers, drafts land in the compose
   await page.keyboard.press("Meta+j");
   await expect(pane).toBeVisible();
   await expect(pane.getByRole("button", { name: "Agent chat, New chat" })).toBeVisible();
-  await expect(pane.getByText("Ask about Alex Rivera.", { exact: false })).toBeVisible();
+  await expect(pane.getByTestId("agent-user-message")).toHaveCount(0);
+  await expect(pane.getByTestId("agent-reply")).toHaveCount(0);
   await expect(input).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(composer).toBeFocused();
@@ -164,7 +165,7 @@ test("agent-pane: ⌘J asks, a question card answers, drafts land in the compose
   const [first] = await chatsFor();
   await pane.getByRole("button", { name: "New chat", exact: true }).click();
   await expect(pane.getByTestId("agent-user-message")).toHaveCount(0);
-  await expect(pane.getByText("Ask about Alex Rivera.", { exact: false })).toBeVisible();
+  await expect(pane.getByTestId("agent-reply")).toHaveCount(0);
   expect((await chatsFor()).map((chat) => [chat._id, chat.settledAt]), "New chat leaves the chat open and creates nothing until the first ask").toEqual([[first!._id, undefined]]);
   await page.screenshot({ path: shot("06-new-chat") });
 

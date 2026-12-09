@@ -37,7 +37,7 @@ function ViewCount({ view, counts, size = "title" }: { readonly view: InboxView;
       {count === undefined ? (
         // Counts are unknown until the first list arrives; two digits hold the place so nothing shifts.
         <Text aria-hidden style={[textStyle, styles.countPlaceholder]}>00</Text>
-      ) : turn && count <= 999 ? (
+      ) : count === 0 ? null : turn && count <= 999 ? (
         <RollingNumber value={count} style={[textStyle, { color }, styles.turnCount]} />
       ) : (
         <Text style={[textStyle, { color }]}>{formatCount(count)}</Text>
@@ -56,7 +56,7 @@ interface ViewNavProps {
 function menuOptions(views: readonly InboxView[], counts: StateCounts | null): DropdownOption<StateFilter>[] {
   return views.map((view) => {
     const count = countOf(view, counts);
-    return { value: view.id, label: view.label, icon: <ViewGlyph view={view} />, trailing: count === undefined ? undefined : formatCount(count) };
+    return { value: view.id, label: view.label, icon: <ViewGlyph view={view} />, trailing: count ? formatCount(count) : undefined };
   });
 }
 

@@ -73,7 +73,7 @@ test("slack-channels: Settings lists Slack channels and follows one", async ({ d
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Settings", exact: true }).first().click();
-  await expect(page.getByText("AUF. Comma reads your DMs, group DMs, threads and the channels you follow.")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Slack", exact: true }).getByText("AUF", { exact: true })).toBeVisible();
   await expect(page.getByRole("switch", { name: "Follow #bookings" })).toBeChecked();
   const ops = page.getByRole("switch", { name: "Follow #ops" });
   await expect(ops).not.toBeChecked();

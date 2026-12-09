@@ -55,7 +55,7 @@ export const VIEWS: readonly InboxView[] = [
   { id: "unresponded", label: "To review", icon: "chatbubble-ellipses-outline", count: "turn", empty: "Nothing to review" },
   { id: "waiting", label: "Waiting", icon: "hourglass-outline", count: "plain", empty: "Nobody owes you a reply" },
   { id: "unread", label: "Unread", icon: "ellipse-outline", count: "plain", empty: "Nothing unread" },
-  { id: "snoozed", label: "Snoozed", icon: "time-outline", count: "plain", empty: "Nothing snoozed. Later on a conversation puts it here until it comes back." },
+  { id: "snoozed", label: "Snoozed", icon: "time-outline", count: "plain", empty: "Nothing snoozed" },
   { id: "drafts", label: "Drafts", icon: "document-text-outline", count: "plain", empty: "No drafts" },
   { id: "talk", label: "To talk to", icon: "people-outline", count: "plain", empty: "Nobody to talk to" },
   { id: "agents", label: "Agents", icon: "sparkles-outline", count: "plain", empty: "No agent chats" },

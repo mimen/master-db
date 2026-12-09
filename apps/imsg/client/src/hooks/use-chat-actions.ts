@@ -23,11 +23,11 @@ export function useChatActions(detailsInPane: boolean): ChatActions {
   const openMenu = (chat: ChatSummary, anchor?: PopoverAnchor): void => {
     const actions = [
       chat.flags.unread
-        ? { label: "Mark as read", onPress: () => markChatRead(chat) }
-        : { label: "Mark as unread", onPress: () => markChatUnread(chat) },
+        ? { label: "Mark as read", icon: "mail-open-outline" as const, onPress: () => markChatRead(chat) }
+        : { label: "Mark as unread", icon: "radio-button-on-outline" as const, onPress: () => markChatUnread(chat) },
       chat.flags.pinned
-        ? { label: "Unpin", onPress: () => pinChat(chat, false) }
-        : { label: "Pin", onPress: () => pinChat(chat, true) },
+        ? { label: "Unpin", icon: "pin-outline" as const, onPress: () => pinChat(chat, false) }
+        : { label: "Pin", icon: "pin-outline" as const, onPress: () => pinChat(chat, true) },
       ...(chat.later?.snoozedUntil === undefined ? [{ label: "Skip today", icon: "arrow-forward-outline" as const, shortcut: shortcutFor("conversation.skipToday"), onPress: () => skipToday(chat) }] : []),
       { label: chat.later?.snoozedUntil !== undefined ? "Snoozed…" : "Later…", icon: "time-outline" as const, shortcut: shortcutFor("conversation.later"),
         onPress: () => openDeferMenu(showSheet, chat, "later", { anchor }) },
@@ -35,6 +35,7 @@ export function useChatActions(detailsInPane: boolean): ChatActions {
       ...(!chat.isGroup && chat.participants[0] ? [copyHandleAction(chat.participants[0].address)] : []),
       {
         label: "Details",
+        icon: "information-circle-outline" as const,
         onPress: () => {
           if (detailsInPane) openChatInfo(chat.conversationId);
           else router.push({ pathname: "/chat-info", params: { conversation: chat.conversationId } });

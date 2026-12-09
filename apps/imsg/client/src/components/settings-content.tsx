@@ -68,8 +68,8 @@ const GROUP_BY_OPTIONS: readonly DropdownOption<GroupConversationsBy>[] = [
 
 const SUGGESTION_MODE_OPTIONS: readonly DropdownOption<SuggestionMode>[] = [
   { value: "off", label: "Off" },
-  { value: "on-demand", label: "On demand" },
-  { value: "auto", label: "Automatic" },
+  { value: "on-demand", label: "On demand", description: "Writes a reply when you press Tab" },
+  { value: "auto", label: "Automatic", description: "Writes a ghost reply as you open a conversation" },
 ];
 
 const SUGGESTION_MODEL_OPTIONS: readonly DropdownOption<SuggestionModel>[] = [
@@ -127,7 +127,8 @@ function ReleaseIdentityFooter(): JSX.Element {
           <Text style={[styles.versionText, { color: hovered || pressed ? theme.text : theme.textSecondary }]}>
             {"Version "}
             <Text style={[styles.versionValue, { color: theme.text }]}>{version}</Text>
-            {`${qualifier}. ${expanded ? "Click to hide release details." : "Click for release details."}`}
+            {`${qualifier} `}
+            <Ionicons aria-hidden name={expanded ? "chevron-down" : "chevron-forward"} size={10} color={theme.textTertiary} />
           </Text>
         )}
       </Pressable>
@@ -185,8 +186,7 @@ function SlackChannels({ accountId }: { accountId: AccountId }): JSX.Element {
       showToast(`Couldn't ${following ? "follow" : "stop following"} #${channel.name}. Try again.`);
     });
   };
-  const caption = channels === "failed" ? "Couldn't read your channels from Slack."
-    : "Comma keeps the channels you follow, and asks for you only when someone mentions you.";
+  const caption = channels === "failed" ? "Couldn't read your channels from Slack." : undefined;
   return (
     <>
       <SettingRow title="Channels" caption={channels === null ? "Reading your channels from Slack…" : caption}>{null}</SettingRow>
@@ -222,9 +222,18 @@ function QuietButton({ label, accessibilityLabel, destructive = false, onPress }
 
 type Account = FunctionReturnType<typeof accountsApi.listAccounts>[number];
 
+function accountCaption(account: Account | undefined, name: string, now: number): string | undefined {
+  if (!account) return undefined;
+  if (!account.connected) return `${account.label}. Not connected.`;
+  const countdown = account.reconnectBy === undefined ? null : reconnectCaption(account.reconnectBy, now);
+  if (grantEnded(account.reconnectBy, now)) return `${account.label}. ${countdown}`;
+  if (account.health !== "ok") return `${account.label}. ${name} stopped answering. Reconnect to keep reading.`;
+  return countdown ? `${account.label}. ${countdown}` : account.label;
+}
+
 /** One OAuth account's row: Connect opens the platform's consent in a browser tab; a token Google refused shows Reconnect. */
-function OAuthAccountRow({ first, name, account, about, reading, start, stop }: {
-  first: boolean; name: string; account: Account | undefined; about: string; reading: string;
+function OAuthAccountRow({ first, name, account, start, stop }: {
+  first: boolean; name: string; account: Account | undefined;
   start: () => Promise<string>; stop: (accountId: AccountId) => Promise<null>;
 }): JSX.Element {
   const showSheet = useActionSheet();
@@ -244,14 +253,9 @@ function OAuthAccountRow({ first, name, account, about, reading, start, stop }: 
     }],
   });
   const now = Date.now();
-  const ended = grantEnded(account?.reconnectBy, now);
-  const live = account?.connected && account.health === "ok" && !ended;
-  const countdown = account?.reconnectBy !== undefined ? ` ${reconnectCaption(account.reconnectBy, now)}` : "";
-  const caption = live ? `${account.label}. ${reading}${countdown}`
-    : account?.connected ? `${account.label}.${ended ? countdown : ` ${name} stopped answering. Reconnect to keep reading.`}`
-      : account ? `${account.label}. Not connected.` : about;
+  const live = account?.connected && account.health === "ok" && !grantEnded(account.reconnectBy, now);
   return (
-    <SettingRow first={first} title={name} caption={caption}>
+    <SettingRow first={first} title={name} caption={accountCaption(account, name, now)}>
       {live
         ? <QuietButton label="Disconnect" accessibilityLabel={`Disconnect ${name}`} destructive onPress={() => disconnect(account._id)} />
         : <QuietButton label={account ? "Reconnect" : "Connect"} accessibilityLabel={`${account ? "Reconnect" : "Connect"} ${name}`} onPress={connect} />}
@@ -274,7 +278,7 @@ function AccountsGroup(): JSX.Element | null {
   return (
     <Group title="Accounts">
       {imessage && (
-        <SettingRow first title="iMessage" caption="Through the Mac mini.">
+        <SettingRow first title="iMessage">
           <Text style={[styles.rowCaption, { color: theme.textSecondary }]}>Connected</Text>
         </SettingRow>
       )}
@@ -282,8 +286,6 @@ function AccountsGroup(): JSX.Element | null {
         first={!imessage}
         name="Slack"
         account={slack}
-        about="Read your AUF DMs, group DMs and threads in Comma."
-        reading="Comma reads your DMs, group DMs, threads and the channels you follow."
         start={() => startSlackConnect({})}
         stop={(accountId) => disconnectSlack({ accountId })}
       />
@@ -292,8 +294,6 @@ function AccountsGroup(): JSX.Element | null {
         first={false}
         name="Gmail"
         account={accounts.find((account) => account.platform === "gmail" && account.gmailApp !== "personal")}
-        about="Read your AUF mailbox in Comma's Mail."
-        reading="Comma reads your inbox, and replies, forwards and archives from it."
         start={() => startGmailConnect({})}
         stop={(accountId) => disconnectGmail({ accountId })}
       />
@@ -301,8 +301,6 @@ function AccountsGroup(): JSX.Element | null {
         first={false}
         name="Personal Gmail"
         account={accounts.find((account) => account.platform === "gmail" && account.gmailApp === "personal")}
-        about="Read your gmail.com mailbox in Comma's Mail. Google asks you to reconnect it every week."
-        reading="Comma reads your inbox."
         start={() => startGmailConnect({ app: "personal" })}
         stop={(accountId) => disconnectGmail({ accountId })}
       />
@@ -318,7 +316,7 @@ function SettingRow({ title, caption, first = false, children }: { title: string
   const theme = useTheme();
   const inline = useContext(InlineContext);
   return (
-    <View style={[styles.row, !inline && styles.rowStacked, !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}>
+    <View role="group" aria-label={title} style={[styles.row, !inline && styles.rowStacked, !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}>
       <View style={styles.rowLabel}>
         <Text style={[styles.rowTitle, { color: theme.text }]}>{title}</Text>
         {caption && <Text style={[styles.rowCaption, { color: theme.textTertiary }]}>{caption}</Text>}
@@ -404,7 +402,7 @@ export function SettingsContent({ showHeader = false, onClose, onBack, backLabel
         <InlineContext value={inline}>
         <View style={styles.column}>
           <Group title="Names">
-            <SettingRow first title="Name order" caption="How people appear in the list, the palette and notifications.">
+            <SettingRow first title="Name order">
               <Dropdown label="Name order" value={nameOrder} options={NAME_ORDER_OPTIONS} onChange={setNameOrder} />
             </SettingRow>
           </Group>
@@ -412,17 +410,17 @@ export function SettingsContent({ showHeader = false, onClose, onBack, backLabel
           <AccountsGroup />
 
           <Group title="Lists">
-            <SettingRow first title="Group conversations by" caption="Section headers in every lens.">
+            <SettingRow first title="Group conversations by">
               <Dropdown label="Group conversations by" value={groupBy} options={GROUP_BY_OPTIONS} onChange={setGroupBy} />
             </SettingRow>
           </Group>
 
           {aiStatus?.suggestions && (
             <Group title="Reply suggestions">
-              <SettingRow first title="Suggest replies" caption="Automatic writes a ghost reply as you open a conversation. On demand waits for Tab.">
+              <SettingRow first title="Suggest replies">
                 <Dropdown label="Suggest replies" value={suggestionMode} options={SUGGESTION_MODE_OPTIONS} onChange={setSuggestionMode} />
               </SettingRow>
-              <SettingRow title="Model" caption="Used for suggestions. Comma falls back to the other model if this one is unavailable.">
+              <SettingRow title="Model">
                 <Dropdown label="Model" value={suggestionModel} options={SUGGESTION_MODEL_OPTIONS} onChange={setSuggestionModel} menuWidth={256} />
               </SettingRow>
               <SettingRow title="Suggestion learning">
@@ -439,13 +437,13 @@ export function SettingsContent({ showHeader = false, onClose, onBack, backLabel
 
           {aiStatus.agentAvailable && (
             <Group title="Agent">
-              <SettingRow first title="Agent pane" caption="Ask about the open conversation with ⌘J. The agent drafts replies; it sends only when you tell it to.">
+              <SettingRow first title="Agent pane">
                 <Dropdown label="Agent pane" value={agent.agentPane ? "on" : "off"} options={AGENT_PANE_OPTIONS} onChange={(value) => setAgentSettings({ agentPane: value === "on" })} />
               </SettingRow>
-              <SettingRow title="Model" caption="What a new chat starts with. Switch it for one chat from the pane's input.">
+              <SettingRow title="Model">
                 <Dropdown label="Agent model" value={agent.agentModel} options={AGENT_MODEL_OPTIONS} onChange={(agentModel) => setAgentSettings({ agentModel })} />
               </SettingRow>
-              <SettingRow title="Effort" caption="Higher effort thinks longer before it answers.">
+              <SettingRow title="Effort">
                 <Dropdown label="Agent effort" value={agent.agentEffort} options={AGENT_EFFORT_OPTIONS} onChange={(agentEffort) => setAgentSettings({ agentEffort })} />
               </SettingRow>
             </Group>
@@ -467,10 +465,8 @@ export function SettingsContent({ showHeader = false, onClose, onBack, backLabel
               >
                 <View style={styles.rowLabel}>
                   <Text style={[styles.rowTitle, { color: theme.text }]}>Keyboard shortcuts</Text>
-                  <Text style={[styles.rowCaption, { color: theme.textTertiary }]}>Every shortcut, including J and K to move and ⌘E to settle.</Text>
                 </View>
                 <View style={styles.link}>
-                  <Text style={[styles.linkText, { color: theme.textSecondary }]}>View shortcuts</Text>
                   <Text style={[styles.kbd, { color: theme.textSecondary, borderColor: theme.dividerStrong }]}>{shortcutFor("help.open")}</Text>
                   <Ionicons name="chevron-forward" size={15} color={theme.icon} />
                 </View>
@@ -514,7 +510,6 @@ const styles = StyleSheet.create({
   quietButtonText: { fontSize: 13 },
   linkRow: { cursor: "pointer" } as const,
   link: { flexDirection: "row", alignItems: "center", gap: 6 },
-  linkText: { fontSize: 13 },
   kbd: { fontSize: 11, borderWidth: 1, borderRadius: 5, paddingHorizontal: 6, paddingVertical: 1 },
   releaseFooter: { marginTop: 4, marginHorizontal: 4 },
   versionLine: { alignSelf: "flex-start", paddingVertical: 4 },

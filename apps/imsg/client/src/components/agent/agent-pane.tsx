@@ -179,11 +179,7 @@ export function AgentPane({ conversationId, requestedChatId, onClose }: {
       ) : null}
       <ScrollView {...scrollProps} style={styles.scroll} contentContainerStyle={styles.transcript} keyboardShouldPersistTaps="handled">
         <PersonSummary conversationId={conversationId} />
-        {rows.length === 0 ? (
-          <Text style={[styles.empty, { color: theme.textTertiary, fontSize: type.body }]}>
-            Ask about {name}. The agent reads the recent messages and can draft a reply.
-          </Text>
-        ) : rows.map((row) => <TranscriptRowView key={row.key} row={row} shortcuts={row.key === newestQuestion} actions={actions} />)}
+        {rows.map((row) => <TranscriptRowView key={row.key} row={row} shortcuts={row.key === newestQuestion} actions={actions} />)}
         <WorkingStatus chatKey={shownId} status={liveStatus(chat?.state, items)} />
       </ScrollView>
       <AgentInput
@@ -205,7 +201,6 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   scroll: { flex: 1 },
   transcript: { gap: Space.lg, padding: Space.gutter },
-  empty: { lineHeight: 20, paddingTop: Space.x3, textAlign: "center" },
   settledBar: {
     alignItems: "center",
     borderRadius: Radius.md,
