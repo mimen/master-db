@@ -84,7 +84,7 @@ async function createPendingSend(ctx: MutationCtx, { conversation, route, client
 }): Promise<void> {
   // The real row's refreshLastMessage overwrites this preview, and a stranded send stays the preview.
   await ctx.db.patch(conversation._id, {
-    lastMessage: { guid: pendingGuid(clientKey), text: payload.text, dateCreated: now, isFromMe: true, senderName: null, hasAttachments: false },
+    lastMessage: { guid: pendingGuid(clientKey), text: payload.text, dateCreated: now, isFromMe: true, senderName: null, senderAddress: null, hasAttachments: false },
     lastMessageAt: Math.max(conversation.lastMessageAt, now),
   });
   await ctx.db.insert("comma_messages", {

@@ -5,6 +5,7 @@ import { internalMutation } from "../_generated/server";
 import { choosePrimary } from "./conversationIdentity";
 import { findAlias, findMessage } from "./conversationLookup";
 import { isPreviewable, messageImessage, scopeOf } from "./messageShape";
+import { lastMessageOf } from "./pendingSends";
 
 const phases = ["messages", "reactions", "attachments", "scheduled", "suggestions", "events", "state", "drafts", "presence", "finalize"] as const;
 const phase = v.union(...phases.map((name) => v.literal(name)));
@@ -98,9 +99,7 @@ export const deleteChat = internalMutation({
     const primaryChatGuid = (newest && messageImessage(newest)?.chatGuid) ?? choosePrimary(siblings.map((row) => ({ chatGuid: row.chatGuid, lastMessageAt: 0 })));
     await ctx.db.patch(conversationId, {
       primaryChatGuid, chatGuids: siblings.map((row) => row.chatGuid).sort(),
-      lastMessage: newest ? { guid: newest.guid, text: newest.text, dateCreated: newest.dateCreated,
-        isFromMe: newest.isFromMe, senderName: newest.sender?.name ?? null, hasAttachments: newest.attachmentGuids.length > 0,
-        ...(newest.mentionsMe ? { mentionsMe: true } : {}) } : undefined,
+      lastMessage: newest ? lastMessageOf(newest) : undefined,
       lastMessageAt: newest?.dateCreated ?? 0, updatedAt: Date.now(),
     });
     return { done: true };

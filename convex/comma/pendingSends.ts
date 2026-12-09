@@ -112,17 +112,23 @@ export async function refreshLastMessage(ctx: MutationCtx, conversationId: Id<"c
   }
   if (!newest) return;
   await ctx.db.patch(conversationId, {
-    lastMessage: {
-      guid: newest.guid,
-      text: newest.text,
-      dateCreated: newest.dateCreated,
-      isFromMe: newest.isFromMe,
-      senderName: newest.sender?.name ?? null,
-      hasAttachments: newest.attachmentGuids.length > 0,
-      ...(newest.mentionsMe ? { mentionsMe: true } : {}),
-    },
+    lastMessage: lastMessageOf(newest),
     lastMessageAt: Math.max(conversation.lastMessageAt, newest.dateCreated),
   });
+}
+
+/** The preview a message row makes. */
+export function lastMessageOf(message: Doc<"comma_messages">) {
+  return {
+    guid: message.guid,
+    text: message.text,
+    dateCreated: message.dateCreated,
+    isFromMe: message.isFromMe,
+    senderName: message.sender?.name ?? null,
+    senderAddress: message.sender?.address ?? null,
+    hasAttachments: message.attachmentGuids.length > 0,
+    ...(message.mentionsMe ? { mentionsMe: true } : {}),
+  };
 }
 
 /** An ingested message that is a queued send's platform copy, by the clientKey it carries or the send the outbox confirmed. */

@@ -6,7 +6,7 @@ import { internalMutation } from "../_generated/server";
 import { sameFields } from "../_lib/sameFields";
 import {
   attachmentInput,
-  lastMessageSummary,
+  lastMessagePreview,
   legacyAttachmentInput,
   legacyMessageInput,
   messageInput,
@@ -60,7 +60,7 @@ const conversationInput = v.object({
   participants: v.array(participant),
   isSpam: v.boolean(),
   hasGroupPhoto: v.boolean(),
-  lastMessage: v.optional(lastMessageSummary),
+  lastMessage: v.optional(lastMessagePreview),
   lastMessageAt: v.number(),
 });
 
@@ -86,6 +86,10 @@ export const upsertConversations = internalMutation({
           }
         }
       }
+      // Messages keep lastMessage current; a conversation snapshot only fills a gap, naming the sender its row does.
+      const lastMessage = existing?.lastMessage ?? (input.lastMessage && {
+        ...input.lastMessage, senderAddress: (await findMessage(ctx, scope, input.lastMessage.guid))?.sender?.address ?? null,
+      });
       const kind = imessage.kind(input);
       const fields = {
         platform: account.platform,
@@ -100,8 +104,7 @@ export const upsertConversations = internalMutation({
         participants: input.participants,
         isSpam: input.isSpam,
         hasGroupPhoto: input.hasGroupPhoto,
-        // Messages keep lastMessage current; a conversation snapshot only fills a gap.
-        lastMessage: existing?.lastMessage ?? input.lastMessage,
+        lastMessage,
         lastMessageAt: Math.max(existing?.lastMessageAt ?? 0, input.lastMessageAt),
       };
       const conversationId = existing ? existing._id : await ctx.db.insert("comma_conversations", { ...fields, updatedAt: now });

@@ -16,6 +16,7 @@ import {
   draftListItem,
   draftView,
   laterView,
+  lastMessagePreview,
   messageDoc,
   participant,
   platform as platformValidator,
@@ -24,6 +25,7 @@ import {
   suggestionDoc,
   syncStateDoc,
   type CommaConversationDoc,
+  type CommaConversationKind,
   type CommaMessageDoc,
   type CommaPlatform,
 } from "../schema/comma/validators";
@@ -38,6 +40,7 @@ import { reactionsOf } from "./reactionStore";
 
 export const conversationView = v.object({
   ...conversationDoc.fields,
+  lastMessage: v.optional(lastMessagePreview),
   kind: conversationKindValidator,
   participants: v.array(v.object({ ...participant.fields, photoUrl: v.optional(v.union(v.string(), v.null())) })),
   flags: v.object({
@@ -143,23 +146,27 @@ export async function withConversationState(
     return { ...participant, photoUrl: person?.photoStorageId ? await read.storageUrl(person.photoStorageId) : person?.avatar_url ?? null };
   }));
   const crm = await conversationCrm(ctx, conversation, !conversation.isGroup && people.length === 1 ? people[0] ?? null : null, read);
-  const lastMessage = conversation.lastMessage;
-  let senderName = lastMessage?.senderName ?? null;
-  if (lastMessage && !lastMessage.isFromMe) {
-    // An email thread's participants are every sender and recipient but Milad, so with one, an inbound message is theirs.
-    const senderAddress = (!conversation.isGroup || ruled.kind === "emailThread") && conversation.participants.length === 1
-      ? conversation.participants[0].address
-      : (await findMessage(ctx, scopeOf(conversation), lastMessage.guid))?.sender?.address;
-    if (senderAddress) senderName = personName(await read.person(senderAddress)) ?? formatAddress(senderAddress);
-  }
+  const lastMessage = await shownLastMessage(ctx, conversation, ruled.kind, read);
   const later = laterOf(state ?? undefined);
   return { ...conversation, kind: ruled.kind, displayName: names.displayName, participants, flags, unreadCount, ...(crm ? { crm } : {}),
     ...(later ? { later } : {}),
     known: names.known, contactsAvailable: await read.contactsAvailable(), searchNames: names.searchNames,
-    ...(lastMessage ? { lastMessage: { ...lastMessage, senderName } } : {}),
+    ...(lastMessage ? { lastMessage } : {}),
     groupPhotoUrl: conversation.groupPhotoStorageId ? await read.storageUrl(conversation.groupPhotoStorageId) : null,
     ...(ruled.kind === "thread" ? { thread: await threadSummary(ctx, conversation) } : {}),
   };
+}
+
+/** The preview a list shows: the stored one less its sender's address, an inbound sender named as the identity graph names them. */
+async function shownLastMessage(ctx: QueryCtx, conversation: CommaConversationDoc, kind: CommaConversationKind, read: ListReader) {
+  if (!conversation.lastMessage) return undefined;
+  const { senderAddress: _stored, ...lastMessage } = conversation.lastMessage;
+  if (lastMessage.isFromMe) return lastMessage;
+  // An email thread's participants are every sender and recipient but Milad, so with one, an inbound message is theirs.
+  const senderAddress = (!conversation.isGroup || kind === "emailThread") && conversation.participants.length === 1
+    ? conversation.participants[0].address
+    : (await findMessage(ctx, scopeOf(conversation), lastMessage.guid))?.sender?.address;
+  return senderAddress ? { ...lastMessage, senderName: personName(await read.person(senderAddress)) ?? formatAddress(senderAddress) } : lastMessage;
 }
 
 export const stateOf = (ctx: QueryCtx, conversationId: Id<"comma_conversations">) =>

@@ -105,7 +105,8 @@ export const specialContent = v.union(
 export const conversationKind = v.union(v.literal("dm"), v.literal("group"), v.literal("channel"), v.literal("thread"), v.literal("emailThread"));
 export type CommaConversationKind = Infer<typeof conversationKind>;
 
-export const lastMessageSummary = v.object({
+/** A conversation's preview as the bridge posts it and the lists show it. */
+export const lastMessagePreview = v.object({
   guid: v.string(),
   text: v.string(),
   dateCreated: v.number(),
@@ -114,6 +115,16 @@ export const lastMessageSummary = v.object({
   hasAttachments: v.boolean(),
   /** The message names the user; a Slack channel needs the user only then. */
   mentionsMe: v.optional(v.boolean()),
+});
+
+/**
+ * The stored preview. `senderAddress` is the message row's sender, null when the row names none (a send of Milad's,
+ * or a preview no row backs), so a list names a group's sender without reading the message. Absent only on rows from
+ * before it, until the sender backfill stamps them.
+ */
+export const lastMessageSummary = v.object({
+  ...lastMessagePreview.fields,
+  senderAddress: v.optional(v.union(v.string(), v.null())),
 });
 
 /** What a tapback the bridge posts does. Ingest writes it to comma_reactions and stores no message row. */
