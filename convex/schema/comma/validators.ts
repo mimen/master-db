@@ -429,12 +429,6 @@ export const triageEventFields = {
   clearedAt: v.number(),
 };
 
-export const triageOpenFields = {
-  conversationId: v.id("comma_conversations"),
-  messageGuid: v.string(),
-  openedAt: v.number(),
-};
-
 export const scheduledStatus = v.union(
   v.literal("pending"),
   v.literal("in-progress"),
