@@ -235,9 +235,9 @@ test("an opted-in busy Slack channel's threads Milad doesn't follow cost the lis
   expect(first.rows.filter((row) => row.kind === "thread").map((row) => row.conversationKey)).toEqual(["th:C1:320"]);
   // A thread Milad doesn't follow is off the list's index, so it fills no page: the list takes the inbox's two pages, where
   // it took five while it read those threads and dropped them. Each thread he follows reads its state to decide (21), and
-  // the one shown reads it again with its row, and its parent and root.
+  // the one shown reuses it with its row and reads its parent and root.
   expect(first.lookups).toEqual({
-    chat_crm: 22, comma_conversation_state: 100 + 1 + 21 + 1, comma_conversations: 2 + 5, comma_messages: 26,
+    chat_crm: 22, comma_conversation_state: 100 + 1 + 21, comma_conversations: 2 + 5, comma_messages: 26,
     identities: 119, "people.get": 75, "storage.getUrl": 48, tags: 82,
   });
 

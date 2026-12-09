@@ -10,7 +10,7 @@ import { readTest, SCALE, seedIdentityGraph, seedInbox, seedSlackThreads, SLACK_
 // Production: 152 to 661 documents per call, median 172 (convex logs, 2026-12-08, 50 calls). The client subscribes
 // to the newest 25 rows, then 100 at a time; the metric is the first page plus the next one. Harness v2: 39 followed
 // Slack threads among those 125 rows, 4 of them shown, as in production.
-const CEILING = 503;
+const CEILING = 499;
 // Both pages as the client sees them, ids and creation times aside, on the harness v2 baseline build (4779460f).
 const RESULT_SHA256 = "6e283dbbdb3820962d00b6cf60615f018a483d89172d7e3f7341f7614cd861b9";
 
