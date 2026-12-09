@@ -108,11 +108,21 @@ export async function ingestOneCard(
   const sameSourceCard = (row: Doc<"identities">): boolean => row.source === source &&
     (source !== "airtable_human" || row.source_contact_id === card.source_contact_id);
   const rowsByValue = new Map<string, Doc<"identities">[]>();
-  for (const h of handles) {
-    const rows = await ctx.db
+  if (source === "airtable_human" && card.source_contact_id) {
+    // Only same-source rows are ever used, and an Airtable card's are one index range; a value's other sources are not.
+    const own = await ctx.db
       .query("identities")
-      .withIndex("by_value", (q) => q.eq("value", h.value))
+      .withIndex("by_source_contact", (q) => q.eq("source", source).eq("source_contact_id", card.source_contact_id))
       .collect();
+    for (const h of handles) rowsByValue.set(h.value, own.filter((row) => row.value === h.value));
+  }
+  for (const h of handles) {
+    const rows =
+      rowsByValue.get(h.value) ??
+      (await ctx.db
+        .query("identities")
+        .withIndex("by_value", (q) => q.eq("value", h.value))
+        .collect());
     rowsByValue.set(h.value, rows);
     const sameSource = rows.find(sameSourceCard);
     if (!person && sameSource?.person_id) {

@@ -10,7 +10,7 @@ import { protectedLegacy } from "./protectedLegacy";
 // Production: 2,286 calls/day from airtable-humans-sync (every 4 h, 381 batches of 50 cards). Logs of one full run:
 // documents per batch min/median/max 7/44/143, mean 47.7, about 537 bytes each. The 7 is protectedDriftCount's
 // gets; cards with no handles or no graph match read nothing more, so a batch's cost is its matched cards.
-const CEILING = 43;
+const CEILING = 34;
 
 const NOW = "2026-12-01T00:00:00.000Z";
 const approved = new Map(protectedLegacy);
