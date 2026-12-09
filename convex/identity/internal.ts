@@ -280,13 +280,17 @@ export async function recomputePersonAggregates(
   personId: Id<"people">,
 ): Promise<void> {
   const person = await ctx.db.get(personId);
-  if (!person) return;
+  if (person) await recomputeAggregatesOf(ctx, person);
+}
+
+/** recomputePersonAggregates for a caller that already holds the person doc. */
+export async function recomputeAggregatesOf(ctx: MutationCtx, person: Doc<"people">): Promise<void> {
   const all = await ctx.db
     .query("identities")
-    .withIndex("by_person", (q) => q.eq("person_id", personId))
+    .withIndex("by_person", (q) => q.eq("person_id", person._id))
     .collect();
   const patch = personAggregatePatch(person, all);
-  if (patch) await ctx.db.patch(personId, patch);
+  if (patch) await ctx.db.patch(person._id, patch);
 }
 
 /** Shared pure aggregation for ordinary updates and exact snapshot cleanup. */
@@ -367,25 +371,28 @@ export const assignCluster = internalMutation({
     if (identityIds.length === 0) return null;
     const now = new Date().toISOString();
 
-    const ids = (await Promise.all(identityIds.map((id) => ctx.db.get(id)))).filter(
-      (x): x is NonNullable<typeof x> => x !== null,
-    );
-    if (ids.length === 0) return null;
-
-    // Reuse an existing (non-merged) person if any identity already points at one.
-    let personId = null as null | (typeof ids)[number]["person_id"];
-    for (const i of ids) {
-      if (i.person_id) {
-        const p = await ctx.db.get(i.person_id);
-        if (p && !p.merged_into) {
-          personId = i.person_id;
-          break;
-        }
+    // Reuse the first existing (non-merged) person an identity points at. Its identities are read whole for the
+    // aggregates anyway, so the cluster's remaining ids come from that read instead of a get each.
+    const ids: Doc<"identities">[] = [];
+    let person: Doc<"people"> | null = null;
+    let members = new Map<Id<"identities">, Doc<"identities">>();
+    for (const id of identityIds) {
+      const i = members.get(id) ?? (await ctx.db.get(id));
+      if (!i) continue;
+      ids.push(i);
+      if (person || !i.person_id) continue;
+      const p = await ctx.db.get(i.person_id);
+      if (p && !p.merged_into) {
+        person = p;
+        const all = await ctx.db.query("identities").withIndex("by_person", (q) => q.eq("person_id", p._id)).collect();
+        members = new Map(all.map((m) => [m._id, m]));
       }
     }
+    if (ids.length === 0) return null;
 
-    if (!personId) {
-      personId = await ctx.db.insert("people", {
+    const personId =
+      person?._id ??
+      (await ctx.db.insert("people", {
         display_name: undefined,
         normalized_phones: [],
         normalized_emails: [],
@@ -395,16 +402,24 @@ export const assignCluster = internalMutation({
         auto_clustered: true,
         created_at: now,
         updated_at: now,
-      });
-    }
+      }));
 
+    let moved = false;
     for (const i of ids) {
       if (i.person_id !== personId) {
         await ctx.db.patch(i._id, { person_id: personId, updated_at: now });
+        moved = true;
       }
     }
 
-    await recomputePersonAggregates(ctx, personId);
+    // Patching identities leaves the person doc as read, so only a new person needs the get, and only a moved
+    // identity makes the member read stale.
+    if (!person) await recomputePersonAggregates(ctx, personId);
+    else if (moved) await recomputeAggregatesOf(ctx, person);
+    else {
+      const patch = personAggregatePatch(person, [...members.values()]);
+      if (patch) await ctx.db.patch(personId, patch);
+    }
     return personId;
   },
 });

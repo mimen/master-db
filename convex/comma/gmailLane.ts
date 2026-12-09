@@ -269,7 +269,7 @@ async function relabelInbox(token: string, threadId: string, anchor: string | nu
 async function landGmailSend(ctx: MutationCtx, accountId: Id<"comma_accounts">, conversationId: Id<"comma_conversations">, message: GmailMessageValue, clientKey: string) {
   const conversation = await ctx.db.get(conversationId);
   if (!conversation) return;
-  await insertGmailMessages(ctx, await gmailAccount(ctx, accountId), conversationId, [message], clientKey);
+  await insertGmailMessages(ctx, await gmailAccount(ctx, accountId), conversationId, [message], { clientKey });
   if (conversation.gmail?.bulk) await ctx.db.patch(conversationId, { gmail: { ...conversation.gmail, bulk: false } });
 }
 

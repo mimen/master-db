@@ -15,7 +15,7 @@
   | `todoist/.../extractProjectMetadata` | 116.6 | 42 | no sample; 2.78 MB/call | 4,700 items | 5,950 |
   | `identity/queries:nameDirectory` | 100.5 | 289 | 1,747 every call, n=3 | 1,700 people | 1,747 |
   | `identity/canonicalReconciliation:reconcileBatch` | 58.5 | 2,286 | median 44, 7 to 143, mean 47.7, n=381 | 50 cards | 49 |
-  | `identity/internal:assignCluster` | 57.1 | 3,656 | no sample; 15.6 KB/call | 3-identity cluster | 10 |
+  | `identity/internal:assignCluster` | 57.1 | 3,656 | no sample; 15.6 KB/call | 5-identity cluster on a 22-identity person (harness v2, H23) | 29 |
   | `comma/internal:upsertMessages` | 53.6 | 954 | 41 to 42, n=10 | 41 messages | 42 |
 
   These eight are 1,705 MB/day, 84% of the outcome.
@@ -46,7 +46,7 @@
 - **`replaceUnread` 320 unread conversations and 341 posted chats.** Production reads 662 per call: the account, one alias per posted chat, and every row in the unread index. The total matches by construction. The split between aliases and unread rows is inferred, not measured.
 - **`listConversations` 1,200 iMessage conversations.** Not measurable read-only. The count only sets how many pages exist; a page's cost depends on its rows' joins. The first page reads 215 against production's median 172.
 - **`extractProjectMetadata` 4,700 items and 100 projects.** Sized so bytes per call (2.77 MB) match production's 2.78 MB. The project count is a guess and shifts the inferred item count.
-- **`assignCluster` gap.** The fixture's typical cluster reads 10 documents. Production's 15.6 KB per call implies about 29 at 537 B per document. Production people likely carry Beeper participant identities (WhatsApp, Signal) that the graph does not create. Treat this site's baseline as a lower bound.
+- **`assignCluster` gap.** The fixture's typical cluster reads 10 documents. Production's 15.6 KB per call implies about 29 at 537 B per document. Production people likely carry Beeper participant identities (WhatsApp, Signal) that the graph does not create. Harness v2 (H23) adds those identities and reads 29; v1 numbers for this site do not compare.
 - **`reconcileBatch` card mix.** 3 matched unchanged cards, 10 unmatched, 37 without handles, chosen so the batch lands near production's mean of 47.7. The 7 protected legacy ids are replaced by seeded stand-ins for the test only.
 
 ## Next hypotheses
