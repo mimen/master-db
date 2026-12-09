@@ -122,8 +122,8 @@ export async function writeGmailThread(ctx: MutationCtx, accountId: Id<"comma_ac
   // Archived in Gmail is settled in Comma. Only a live archive the user made in Gmail counts as cleared today. A thread
   // whose inbox state Comma already holds is left alone, so the echo of Comma's own archive or unarchive does nothing.
   const prior = existing?.gmail?.inInbox;
-  // Only a written or retracted message moves the preview; the patch above leaves it as `existing` held it.
-  const preview = existing && !written && !retracted ? existing.lastMessage : (await ctx.db.get(conversationId))?.lastMessage;
+  // Only a retract can clear a preview; a written message replaces one but never removes it. Only its presence counts here.
+  const preview = existing?.lastMessage && !retracted ? existing.lastMessage : (await ctx.db.get(conversationId))?.lastMessage;
   if (preview) {
     if (!inInbox && (prior !== false || written > 0)) await settleConversation(ctx, conversationId, undefined, { by: "mailbox", quiet: quiet || prior !== true });
     else if (inInbox && prior === false && written === 0) await unsettleConversation(ctx, conversationId, { by: "mailbox", quiet });
