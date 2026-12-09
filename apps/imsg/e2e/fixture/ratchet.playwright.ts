@@ -426,8 +426,12 @@ const THREAD_RENDERS_PER_PAGE = 2;
 
 type Desk = Parameters<Parameters<typeof test>[2]>[0]["desk"];
 
-/** Opens a 200-message thread and waits for it to settle. */
-async function openSeededThread(desk: Desk) {
+/**
+ * Opens a 200-message thread and waits for it to settle. The seeded run is unread, so the thread opens at its oldest
+ * unread message, within a screen of the oldest loaded one, and asks for the next older page at once: `pages` is how
+ * many the caller lets land.
+ */
+async function openSeededThread(desk: Desk, pages = 1) {
   const page = desk.page;
   await page.addInitScript(renderCounter);
   for (let i = 1; i <= SEEDED; i++) await desk.receive(desk.chats.needs, `Seeded message ${i}`, desk.chats.needs.split(";").at(-1));
@@ -438,7 +442,7 @@ async function openSeededThread(desk: Desk) {
   await expect(thread.getByText(`Seeded message ${SEEDED}`, { exact: true })).toBeVisible();
   // The list mounts the page ten rows a batch after first paint, and a mount counts as a row render. On a slow
   // runner the last batches landed inside the next measurement (PR #89: 20 of an arrival's 22 rows).
-  await expect(thread.getByTestId("message-bubble")).toHaveCount(FIRST_PAGE);
+  await expect(thread.getByTestId("message-bubble")).toHaveCount(FIRST_PAGE * pages);
   await page.waitForTimeout(600);
   return thread;
 }
@@ -522,6 +526,41 @@ test("an older page lands without moving any message on screen", async ({ desk }
   expect(shifts.filter((shift) => shift.region === "thread-message-list")).toEqual([]);
 });
 
+test("ratchet: reading up a long thread at a steady pace never waits at the end of the loaded history", async ({ desk }) => {
+  const page = desk.page;
+  // Each older page takes 300 ms, a tailnet round trip with room to spare.
+  await page.route("**/__fixture/convex", async (route) => {
+    const body = route.request().postDataJSON() as { name: string; args: { paginationOpts?: { numItems: number } } };
+    if (body.name === "comma/queries:listMessages" && (body.args.paginationOpts?.numItems ?? 0) > FIRST_PAGE) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    await continueHeld(route);
+  });
+  for (let i = 1; i <= SEEDED; i++) await desk.receive(desk.chats.needs, `Seeded message ${i}`, desk.chats.needs.split(";").at(-1));
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await openView(page, "All");
+  await page.getByTestId("conversation-row").filter({ hasText: "Alex Rivera" }).first().click();
+  const thread = page.getByTestId("thread-view");
+  await expect(thread.getByText(`Seeded message ${SEEDED}`, { exact: true })).toBeAttached();
+  await page.waitForTimeout(600);
+  const list = await page.getByTestId("thread-message-list").boundingBox();
+  if (!list) throw new Error("thread list not on screen");
+  await page.mouse.move(list.x + list.width / 2, list.y + list.height / 2);
+  // 2,400 px a second, a quick skim. A step that finds the list already at its loaded end has waited on a page.
+  let waits = 0;
+  for (let step = 0; step < 120 && !(await thread.getByText("Seeded message 1", { exact: true }).isVisible()); step++) {
+    const atEnd = await page.evaluate(() => {
+      const node = document.querySelector('[data-testid="thread-message-list"]')!;
+      return node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+    });
+    if (atEnd) waits++;
+    await page.mouse.wheel(0, -240);
+    await page.waitForTimeout(100);
+  }
+  await expect(thread.getByText("Seeded message 1", { exact: true })).toBeVisible();
+  expect(waits, "steps that found the loaded history used up").toBe(0);
+});
+
 test("ratchet: an older page renders only its own rows", async ({ desk }) => {
   const { renders } = await landOlderPage(desk);
   console.log(`older page renders: ${JSON.stringify(renders)}`);
@@ -538,7 +577,7 @@ test("ratchet: an older page renders the thread at most twice and does not mark 
 const ROW_RENDERS_PER_ARRIVAL = 6;
 
 test("ratchet: an arriving message renders only its row and its neighbour, not the thread", async ({ desk }) => {
-  const thread = await openSeededThread(desk);
+  const thread = await openSeededThread(desk, 2);
   await takeRenders(desk.page);
   await desk.receive(desk.chats.needs, "Arrived just now", desk.chats.needs.split(";").at(-1));
   await expect(thread.getByText("Arrived just now", { exact: true })).toBeVisible();

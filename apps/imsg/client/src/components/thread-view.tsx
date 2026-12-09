@@ -755,7 +755,9 @@ export function ThreadView({
           onEndReached={() => {
             if (hasMore && !loading) loadOlder();
           }}
-          onEndReachedThreshold={0.4}
+          // A screen ahead, so the next older page is in flight before the reader reaches the oldest loaded message. Not
+          // more: a first page is under two screens tall, and a wider margin asks for the second page on every open.
+          onEndReachedThreshold={1}
           onStartReached={() => {
             // Index 0 is where an inverted list rests, so an unguarded call here
             // refetches on open, on every settle at the bottom, and after each send.
