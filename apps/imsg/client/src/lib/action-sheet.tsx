@@ -263,6 +263,7 @@ function PopoverMenu({
   const openUp = anchor.y > winH - 340;
   const place = openUp ? { bottom: winH - anchor.y + 6 } : { top: Math.min(anchor.y + 10, winH - 80) };
   const presented = presentActions(actions);
+  const iconColumn = presented.some((p) => p.icon);
   return (
     <View style={[styles.popoverStack, { left }, place]}>
       {tapbacks && <TapbackTray tapbacks={tapbacks} emoji={request.emoji} unavailable={request.tapbacksUnavailable} onDone={onDone} />}
@@ -290,7 +291,7 @@ function PopoverMenu({
                     !action.disabled && (hovered || pressed) && { backgroundColor: c.popSelected },
                   ]}
                 >
-                  {p.icon ? <Ionicons aria-hidden name={p.icon} size={15} color={iconColor} /> : <View style={styles.menuIconGap} />}
+                  {p.icon ? <Ionicons aria-hidden name={p.icon} size={15} color={iconColor} /> : iconColumn ? <View style={styles.menuIconGap} /> : null}
                   <Text numberOfLines={1} style={[styles.menuLabel, { color }]}>{p.label}</Text>
                   {p.shortcut && (
                     <Text aria-hidden style={[styles.menuShortcut, { color: action.disabled ? c.disabled : c.popTertiary }]}>
