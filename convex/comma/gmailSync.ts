@@ -88,7 +88,7 @@ export async function writeGmailThread(ctx: MutationCtx, accountId: Id<"comma_ac
   // Two syncs can read one thread and commit out of order; the older read's labels are stale, and its messages are held.
   if (held && historyId && BigInt(historyId) < BigInt(held)) return { written: 0, skipped: messages.length };
   if (!messages.length) {
-    if (existing) await retractAbsent(ctx, scope, existing._id, new Set());
+    if (existing) await retractAbsent(ctx, scope, existing._id, await threadMessages(ctx, existing._id), new Set());
     return { written: 0, skipped: 0 };
   }
   const inInbox = messages.some((message) => message.labelIds.includes("INBOX"));
@@ -114,12 +114,17 @@ export async function writeGmailThread(ctx: MutationCtx, accountId: Id<"comma_ac
       JSON.stringify([fields.gmail, fields.displayName, fields.participants, fields.isSpam, fields.unlisted]);
     if (!same) await ctx.db.patch(existing._id, { ...fields, updatedAt: Date.now() });
   }
-  const written = await insertGmailMessages(ctx, account, conversationId, messages);
-  await retractAbsent(ctx, scope, conversationId, new Set(messages.map((message) => message.id)));
+  // One read of the thread serves both the held-message lookups and the retract scan. A new conversation holds nothing yet.
+  const rows = existing ? await threadMessages(ctx, existing._id) : [];
+  const byGuid = new Map(rows.filter((row) => row.platform === "gmail" && row.accountId === accountId).map((row) => [row.guid, row]));
+  const written = await insertGmailMessages(ctx, account, conversationId, messages, { held: byGuid });
+  const retracted = await retractAbsent(ctx, scope, conversationId, rows, new Set(messages.map((message) => message.id)));
   // Archived in Gmail is settled in Comma. Only a live archive the user made in Gmail counts as cleared today. A thread
   // whose inbox state Comma already holds is left alone, so the echo of Comma's own archive or unarchive does nothing.
   const prior = existing?.gmail?.inInbox;
-  if ((await ctx.db.get(conversationId))?.lastMessage) {
+  // Only a retract can clear a preview; a written message replaces one but never removes it. Only its presence counts here.
+  const preview = existing?.lastMessage && !retracted ? existing.lastMessage : (await ctx.db.get(conversationId))?.lastMessage;
+  if (preview) {
     if (!inInbox && (prior !== false || written > 0)) await settleConversation(ctx, conversationId, undefined, { by: "mailbox", quiet: quiet || prior !== true });
     else if (inInbox && prior === false && written === 0) await unsettleConversation(ctx, conversationId, { by: "mailbox", quiet });
   }
@@ -128,11 +133,12 @@ export async function writeGmailThread(ctx: MutationCtx, accountId: Id<"comma_ac
 
 /** Writes the messages the thread does not hold yet, each sender as an identity, and the replies they answer. Returns how many it wrote. */
 export async function insertGmailMessages(ctx: MutationCtx, account: Doc<"comma_accounts">, conversationId: Id<"comma_conversations">,
-  messages: readonly GmailMessageValue[], clientKey?: string): Promise<number> {
+  messages: readonly GmailMessageValue[], { clientKey, held }: { clientKey?: string; held?: ReadonlyMap<string, Doc<"comma_messages">> } = {}): Promise<number> {
   const scope = { platform: "gmail" as const, accountId: account._id };
   const real: Pick<Doc<"comma_messages">, "conversationId" | "guid" | "dateCreated" | "isFromMe" | "sender" | "mentionsMe">[] = [];
   for (const message of messages) {
-    const stored = await findMessage(ctx, scope, message.id);
+    // A message the thread does not hold may sit in another conversation, so a miss still looks it up by id.
+    const stored = held?.get(message.id) ?? await findMessage(ctx, scope, message.id);
     if (stored) {
       // A message stored before Comma kept Gmail's attachments gets them from any later full read, which the files backfill relies on.
       if (message.attachments?.length && !stored.attachmentGuids.length) {
@@ -162,22 +168,26 @@ export async function insertGmailMessages(ctx: MutationCtx, account: Doc<"comma_
   return real.length;
 }
 
+const threadMessages = (ctx: MutationCtx, conversationId: Id<"comma_conversations">) =>
+  ctx.db.query("comma_messages").withIndex("by_conversation_date", (q) => q.eq("conversationId", conversationId)).collect();
+
 /**
  * A full thread read is the whole thread. A message it no longer contains was deleted in Gmail, so the reader drops it.
  * A row with `clientKey` is a send Comma just landed; an older read must not retract it.
  */
-async function retractAbsent(ctx: MutationCtx, scope: { platform: "gmail"; accountId: Id<"comma_accounts"> }, conversationId: Id<"comma_conversations">, kept: ReadonlySet<string>) {
-  const rows = await ctx.db.query("comma_messages").withIndex("by_conversation_date", (q) => q.eq("conversationId", conversationId)).collect();
+async function retractAbsent(ctx: MutationCtx, scope: { platform: "gmail"; accountId: Id<"comma_accounts"> }, conversationId: Id<"comma_conversations">,
+  rows: readonly Doc<"comma_messages">[], kept: ReadonlySet<string>): Promise<boolean> {
   let changed = false;
   for (const row of rows) {
     if (row.retracted || row.clientKey || kept.has(row.guid)) continue;
     await ctx.db.patch(row._id, { ...MODEL_TEXT_UNSET, retracted: true, text: "", mentions: [], dateRetracted: Date.now(), sourceVersion: Date.now() });
     changed = true;
   }
-  if (!changed) return;
+  if (!changed) return false;
   await refreshLastMessage(ctx, conversationId);
   const preview = (await ctx.db.get(conversationId))?.lastMessage;
   if (preview && (await findMessage(ctx, scope, preview.guid))?.retracted) await ctx.db.patch(conversationId, { lastMessage: undefined });
+  return true;
 }
 
 export const forgetThread = internalMutation({
@@ -186,7 +196,7 @@ export const forgetThread = internalMutation({
   handler: async (ctx, { accountId, threadId }) => {
     const scope = { platform: "gmail" as const, accountId };
     const existing = await findByKey(ctx, scope, gmail.conversationKey(threadId));
-    if (existing) await retractAbsent(ctx, scope, existing._id, new Set());
+    if (existing) await retractAbsent(ctx, scope, existing._id, await threadMessages(ctx, existing._id), new Set());
     return null;
   },
 });
