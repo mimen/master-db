@@ -1,3 +1,5 @@
+mod reach;
+
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -205,6 +207,18 @@ fn production_identity_allowed(identifier: &str, executable_path: &Path) -> bool
         || executable_app_bundle(executable_path) == Some(Path::new(PRODUCTION_APP_PATH))
 }
 
+/// The Mini URL the window loads, when the app is a remote shell rather than bundled assets.
+fn remote_app_url(config: &tauri::Config) -> Option<tauri::Url> {
+    #[cfg(dev)]
+    if let Some(url) = &config.build.dev_url {
+        return Some(url.clone());
+    }
+    match &config.build.frontend_dist {
+        Some(tauri::utils::config::FrontendDist::Url(url)) => Some(url.clone()),
+        _ => None,
+    }
+}
+
 fn build_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let new_message = MenuItemBuilder::with_id("conversation.new", "New Message")
         .accelerator("CmdOrCtrl+N")
@@ -277,6 +291,18 @@ fn build_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> 
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .register_asynchronous_uri_scheme_protocol(reach::SCHEME, |context, _request, responder| {
+            let target = remote_app_url(context.app_handle().config());
+            std::thread::spawn(move || {
+                let body = target.map_or_else(String::new, |target| reach::page(&target));
+                responder.respond(
+                    tauri::http::Response::builder()
+                        .header("Content-Type", "text/html; charset=utf-8")
+                        .body(body.into_bytes())
+                        .expect("static headers"),
+                );
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             desktop_shell_identity,
             staged_desktop_shell,
@@ -295,13 +321,18 @@ pub fn run() {
             }
             let menu = build_menu(app)?;
             app.set_menu(menu)?;
-            let window_config = app
+            let mut window_config = app
                 .config()
                 .app
                 .windows
                 .first()
                 .cloned()
                 .expect("main window config");
+            if remote_app_url(app.config()).is_some() {
+                window_config.url = tauri::WebviewUrl::CustomProtocol(
+                    format!("{}://localhost/", reach::SCHEME).parse()?,
+                );
+            }
             tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
                 .initialization_script(
                     "Object.defineProperty(window,'__IMSG_NATIVE_SHELL__',{value:true,enumerable:true});",
