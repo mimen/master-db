@@ -8396,6 +8396,57 @@ export declare const internal: {
         boolean
       >;
     };
+    t3Drafts: {
+      discard: FunctionReference<
+        "mutation",
+        "internal",
+        { conversationId: Id<"comma_conversations">; draftId: Id<"comma_drafts"> },
+        { status: "gone" } | { status: "discarded" }
+      >;
+      prepare: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          attachments?: Array<{ filename: string; mimeType: string; storageId: Id<"_storage"> }>;
+          force?: boolean;
+          note?: string;
+          text: string;
+          to: string;
+        },
+        | { error: "no_conversation" | "user_draft" }
+        | {
+            attachments: Array<{ filename: string }>;
+            conversationId: Id<"comma_conversations">;
+            draftId: Id<"comma_drafts">;
+            path: string;
+            platform: "imessage" | "slack" | "gmail";
+            recipient: { address: string; name: string };
+            subject?: string;
+            updatedAt: number;
+          }
+      >;
+      send: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          baseUpdatedAt: number;
+          clientKey: string;
+          conversationId: Id<"comma_conversations">;
+          draftId: Id<"comma_drafts">;
+          subject?: string;
+          text: string;
+        },
+        | { status: "gone" }
+        | { status: "queued" }
+        | { status: "changed"; text: string; updatedAt: number }
+      >;
+      update: FunctionReference<
+        "mutation",
+        "internal",
+        { conversationId: Id<"comma_conversations">; draftId: Id<"comma_drafts">; text: string },
+        { status: "gone" } | { status: "saved"; updatedAt: number }
+      >;
+    };
     talkItems: {
       close: FunctionReference<
         "mutation",

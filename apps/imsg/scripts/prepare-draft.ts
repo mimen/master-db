@@ -13,15 +13,11 @@
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { parseTarget } from "../shared/draft-target";
+
+export { parseTarget, type Target } from "../shared/draft-target";
+
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
-
-export type Target = { conversationId: string } | { chatGuid: string } | { address: string };
-
-export function parseTarget(to: string): Target {
-  if (to.includes(";")) return { chatGuid: to };
-  if (/^[0-9a-z]{25,40}$/.test(to) && /[a-z]/.test(to)) return { conversationId: to };
-  return { address: to };
-}
 
 export function parseCli(argv: string[]) {
   const { values } = parseArgs({

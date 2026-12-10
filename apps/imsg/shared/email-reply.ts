@@ -1,4 +1,5 @@
 import { normalizeEmail } from "./address";
+import { pendingClientKey } from "./pending-send";
 
 /**
  * Who a reply, reply all or forward goes to, and the subject and body it starts with, as Gmail fills them. Shared by
@@ -48,6 +49,26 @@ export function replyRecipients(source: ReplySource, mode: ReplyMode, self: Read
   const to = keep(mode === "replyAll" ? [...first, ...(source.isFromMe ? [] : source.to)] : first);
   const cc = mode === "replyAll" ? keep(source.cc) : [];
   return { to, cc };
+}
+
+/** A thread's message as far as a reply reads it. */
+export interface ThreadMessage {
+  guid: string;
+  isFromMe: boolean;
+  gmail?: { from: MailAddress; to: readonly MailAddress[]; cc: readonly MailAddress[] } | null;
+}
+
+/** The message a reply answers: the newest one Gmail holds, not a send still on its way. `messages` run oldest first. */
+export function replyTargetOf<M extends ThreadMessage>(messages: readonly M[]): M | undefined {
+  return [...messages].reverse().find((message) => message.gmail && !pendingClientKey(message.guid));
+}
+
+/** The user's own addresses, lowercased: the mailbox's, and any the user sent this thread from. A reply leaves them out. */
+export function mailboxSelf(mailbox: { label: string; selfHandles?: readonly string[] } | undefined, messages: readonly ThreadMessage[]): Set<string> {
+  return new Set([
+    ...(mailbox ? [mailbox.label, ...mailbox.selfHandles ?? []] : []).map((address) => address.toLowerCase()),
+    ...messages.flatMap((message) => message.isFromMe && message.gmail ? [message.gmail.from.address.toLowerCase()] : []),
+  ]);
 }
 
 export const replySubject = (subject: string) => /^re:/i.test(subject.trim()) ? subject.trim() : `Re: ${subject.trim()}`;

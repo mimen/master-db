@@ -20,7 +20,7 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState, type 
 import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import type { ReplyMode } from "@shared/email-reply";
+import { mailboxSelf, replyTargetOf, type ReplyMode } from "@shared/email-reply";
 import { Image } from "expo-image";
 
 import { ChatRow } from "@/components/chat-row";
@@ -415,11 +415,8 @@ export function EmailReader({ conversationId, subject, regularSenders: listed, p
   const mailbox = (accounts ?? []).find((account) => account._id === conversation?.accountId);
   const mailboxes = useMemo(() => (accounts ?? []).filter((account) => account.platform === "gmail" && account.connected), [accounts]);
   // The mailbox's own addresses, and any the user sent this thread from, which a reply all leaves out.
-  const self = useMemo(() => new Set([
-    ...(mailbox ? [mailbox.label, ...mailbox.selfHandles ?? []] : []).map((address) => address.toLowerCase()),
-    ...messages.filter((message) => message.isFromMe && message.gmail).map((message) => message.gmail!.from.address.toLowerCase()),
-  ]), [mailbox, messages]);
-  const replyTarget = [...messages].reverse().find((message) => message.gmail && !pendingClientKey(message.guid));
+  const self = useMemo(() => mailboxSelf(mailbox, messages), [mailbox, messages]);
+  const replyTarget = replyTargetOf(messages);
   const files = useMemo(() => threadFiles(messages), [messages]);
   const sourceOf = (message: Email): ComposerSource | null => message.gmail ? {
     guid: message.guid, isFromMe: message.isFromMe, from: message.gmail.from, to: message.gmail.to, cc: message.gmail.cc,
