@@ -57,6 +57,13 @@ export function registerConvexTokenRoute(
       return c.json({ error: "Convex session unavailable" }, 503);
     }
     try {
+      // A device's own session, which it renews against Convex itself while the Mini is down.
+      // Never stored here: a refresh token used by two holders gets its whole session revoked.
+      if (c.req.query("session") === "1") {
+        const { tokens } = await client.action(signIn, { provider: "tailnet", params: { secret } });
+        if (!tokens) throw new Error("Convex did not issue a session");
+        return c.json(tokens);
+      }
       if (!inFlight && (c.req.query("refresh") === "1" || !session || session.expiresAt - now() <= REFRESH_MARGIN_MS)) {
         const previous = session;
         session = null;

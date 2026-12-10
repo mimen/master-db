@@ -83,3 +83,15 @@ for (const failed of [
     expect(waits).toEqual([250]);
   });
 }
+
+test("when the Mini is down, the device's own session keeps Convex signed in", async () => {
+  let minted = 0;
+  const own = { renew: async () => "own-token", keepFresh: async () => { minted++; } };
+  const down = Object.assign(async () => { throw new Error("offline"); }, { preconnect: fetch.preconnect });
+  expect(await fetchAccessToken("", { forceRefreshToken: false }, down, async () => {}, () => undefined, own)).toBe("own-token");
+  expect(minted).toBe(0);
+
+  const up = Object.assign(async () => Response.json({ token: "mini-token" }), { preconnect: fetch.preconnect });
+  expect(await fetchAccessToken("", { forceRefreshToken: false }, up, async () => {}, () => undefined, own)).toBe("mini-token");
+  expect(minted).toBe(1);
+});

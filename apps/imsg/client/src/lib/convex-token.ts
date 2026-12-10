@@ -1,12 +1,18 @@
 import { takeBootToken } from "./boot-handoff";
+import type { OwnSession } from "./own-session";
 
 const RETRY_DELAYS_MS = [250, 750, 2000, 5000];
+/** A fetch to a Mini that is off the tailnet hangs on TCP for over a minute. */
+const MINI_TIMEOUT_MS = 5000;
+
+const NO_OWN_SESSION: OwnSession = { renew: async () => null, keepFresh: async () => {} };
 
 /**
  * The Mini's session token. Convex treats a null token as signed out and runs every
  * query unauthenticated, which throws on the first guarded read, so a Mini restart or
  * deploy blip is retried here before null is ever returned. The first unforced call
- * uses the request index.html already started, if any.
+ * uses the request index.html already started, if any. When the Mini doesn't answer,
+ * the device's own session (own-session.ts) keeps Convex signed in without it.
  */
 export async function fetchAccessToken(
   baseUrl: string,
@@ -14,17 +20,33 @@ export async function fetchAccessToken(
   fetcher: typeof fetch = fetch,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   takePrefetched: () => Promise<Response> | undefined = takeBootToken,
+  own: OwnSession = NO_OWN_SESSION,
 ): Promise<string | null> {
+  const fromMini = (token: string) => {
+    void own.keepFresh();
+    return token;
+  };
   const prefetched = forceRefreshToken ? undefined : takePrefetched();
   if (prefetched) {
     const token = await readToken(prefetched);
-    if (token !== null) return token;
+    if (token !== null) return fromMini(token);
   }
   for (let attempt = 0; ; attempt++) {
-    const token = await readToken(fetcher(`${baseUrl}/api/convex-token${forceRefreshToken ? "?refresh=1" : ""}`));
-    if (token !== null || attempt >= RETRY_DELAYS_MS.length) return token;
+    const token = await readToken(fetchWithTimeout(fetcher, `${baseUrl}/api/convex-token${forceRefreshToken ? "?refresh=1" : ""}`));
+    if (token !== null) return fromMini(token);
+    if (attempt === 0) {
+      const ownToken = await own.renew();
+      if (ownToken !== null) return ownToken;
+    }
+    if (attempt >= RETRY_DELAYS_MS.length) return null;
     await sleep(RETRY_DELAYS_MS[attempt]);
   }
+}
+
+function fetchWithTimeout(fetcher: typeof fetch, url: string): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MINI_TIMEOUT_MS);
+  return fetcher(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
 }
 
 async function readToken(request: Promise<Response>): Promise<string | null> {

@@ -100,6 +100,16 @@ describe("GET /api/convex-token", () => {
     expect(h.calls).toHaveLength(1);
   });
 
+  test("?session=1 mints a separate device session and leaves the shared one alone", async () => {
+    let n = 0;
+    const h = harness({ respond: async (_call, now) => ({ tokens: { token: jwt(now + HOUR, `t${++n}`), refreshToken: `r${n}` } }) });
+    const shared = await h.get();
+    const own = await h.get("/api/convex-token?session=1");
+    expect(own).toEqual({ status: 200, body: { token: jwt(1_001 * HOUR, "t2"), refreshToken: "r2" } as { token: string } });
+    expect((await h.get()).body.token).toBe(shared.body.token);
+    expect(h.calls).toEqual([{ provider: "tailnet", secret: "s3cret" }, { provider: "tailnet", secret: "s3cret" }]);
+  });
+
   test("returns 503 when unconfigured or when Convex refuses", async () => {
     const unconfigured = harness({
       respond: async () => ({ tokens: null }),

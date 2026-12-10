@@ -1,0 +1,77 @@
+import { expect, test } from "bun:test";
+
+import { createOwnSession, OWN_SESSION_KEY, type OwnSessionDeps } from "./own-session";
+
+const DAY = 24 * 60 * 60 * 1000;
+
+function harness(overrides: Partial<OwnSessionDeps> = {}) {
+  const items = new Map<string, string>();
+  let clock = 100 * DAY;
+  const mints: number[] = [];
+  const refreshes: string[] = [];
+  let n = 0;
+  const session = createOwnSession({
+    storage: {
+      getItem: async (key) => items.get(key) ?? null,
+      setItem: async (key, value) => { items.set(key, value); },
+      removeItem: async (key) => { items.delete(key); },
+    },
+    mint: async () => { mints.push(clock); n++; return { token: `minted-${n}`, refreshToken: `r${n}` }; },
+    refresh: async (refreshToken) => { refreshes.push(refreshToken); n++; return { token: `renewed-${n}`, refreshToken: `r${n}` }; },
+    now: () => clock,
+    ...overrides,
+  });
+  return {
+    session, items, mints, refreshes,
+    advance: (ms: number) => { clock += ms; },
+    stored: () => JSON.parse(items.get(OWN_SESSION_KEY) ?? "null") as { refreshToken: string; mintedAt: number } | null,
+  };
+}
+
+test("without a stored session there is nothing to renew", async () => {
+  const h = harness();
+  expect(await h.session.renew()).toBeNull();
+  expect(h.refreshes).toEqual([]);
+});
+
+test("mints once, renews with the rotated refresh token, and keeps the mint time", async () => {
+  const h = harness();
+  await h.session.keepFresh();
+  await h.session.keepFresh();
+  expect(h.mints).toHaveLength(1);
+  const mintedAt = h.stored()!.mintedAt;
+
+  expect(await h.session.renew()).toBe("renewed-2");
+  expect(await h.session.renew()).toBe("renewed-3");
+  expect(h.refreshes).toEqual(["r1", "r2"]);
+  expect(h.stored()).toEqual({ refreshToken: "r3", mintedAt });
+});
+
+test("replaces the session after a week so it never reaches Convex's 30-day limit", async () => {
+  const h = harness();
+  await h.session.keepFresh();
+  h.advance(6 * DAY);
+  await h.session.keepFresh();
+  expect(h.mints).toHaveLength(1);
+  h.advance(2 * DAY);
+  await h.session.keepFresh();
+  expect(h.mints).toHaveLength(2);
+});
+
+test("a revoked session is dropped, but an unreachable Convex keeps it for the next try", async () => {
+  const unreachable = harness({ refresh: async () => { throw new Error("offline"); } });
+  await unreachable.session.keepFresh();
+  expect(await unreachable.session.renew()).toBeNull();
+  expect(unreachable.stored()?.refreshToken).toBe("r1");
+
+  const revoked = harness({ refresh: async () => null });
+  await revoked.session.keepFresh();
+  expect(await revoked.session.renew()).toBeNull();
+  expect(revoked.stored()).toBeNull();
+});
+
+test("a Mini that can't mint leaves the stored session alone", async () => {
+  const h = harness({ mint: async () => { throw new Error("down"); } });
+  await h.session.keepFresh();
+  expect(h.stored()).toBeNull();
+});

@@ -98,6 +98,10 @@ and what a message sends), `tool-summaries.ts`, `context.ts`, `tools.ts`, `attac
   fetches a Convex session from the Mini's `GET /api/convex-token`, which the Mini mints with the
   `tailnet` credentials provider and the bridge secret. Port 8447 is tailnet-only, so tailnet
   membership is the login; Convex's `authed*` guards still reject callers from the open internet.
+  Each device also holds its own session ([own-session.ts](client/src/lib/own-session.ts)), minted
+  weekly by `GET /api/convex-token?session=1` and renewed against Convex directly, so an open client
+  stays signed in while the Mini is down. Never share one refresh token between holders: Convex Auth
+  revokes the whole session when a used one is replayed.
 - The Mini's HTTP routes are session and release routes plus `GET /api/health` for deployment
   checks. Release routes include `/api/deploy/status`, `/api/deploy/ios`, `/api/desktop-release`,
   `/api/desktop-release/artifact/:filename`, and `/api/desktop-version`. It also serves static

@@ -1,0 +1,97 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { ConvexHttpClient } from "convex/browser";
+import { makeFunctionReference } from "convex/server";
+
+/**
+ * This device's own Convex session, held for when the Mini can't hand out its shared token.
+ * Convex Auth revokes a whole session when a used refresh token is replayed, so the device
+ * never shares one: the Mini mints it (`?session=1`), the device alone renews it against
+ * Convex, and a fresh one replaces it weekly, well inside the session's 30-day life.
+ */
+export type OwnSession = {
+  /** A token from the stored session renewed against Convex, or null when there is none. */
+  renew: () => Promise<string | null>;
+  /** Mints a replacement from the Mini when the stored session is missing or a week old. */
+  keepFresh: () => Promise<void>;
+};
+
+type Tokens = { token: string; refreshToken: string };
+type Stored = { refreshToken: string; mintedAt: number };
+
+export const OWN_SESSION_KEY = "comma.convex.ownSession";
+const REPLACE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+export type OwnSessionDeps = {
+  storage: { getItem: (key: string) => Promise<string | null>; setItem: (key: string, value: string) => Promise<void>; removeItem: (key: string) => Promise<void> };
+  /** The Mini's fresh session, or null. */
+  mint: () => Promise<Tokens | null>;
+  /** Convex's renewal; null means the session is gone, a throw means Convex was unreachable. */
+  refresh: (refreshToken: string) => Promise<Tokens | null>;
+  now: () => number;
+};
+
+function parse(raw: string | null): Stored | null {
+  try {
+    const value: unknown = raw === null ? null : JSON.parse(raw);
+    return value !== null && typeof value === "object" && "refreshToken" in value && typeof value.refreshToken === "string"
+      && "mintedAt" in value && typeof value.mintedAt === "number"
+      ? { refreshToken: value.refreshToken, mintedAt: value.mintedAt } : null;
+  } catch {
+    return null;
+  }
+}
+
+function isTokens(value: unknown): value is Tokens {
+  return value !== null && typeof value === "object" && "token" in value && typeof value.token === "string"
+    && "refreshToken" in value && typeof value.refreshToken === "string";
+}
+
+export function createOwnSession({ storage, mint, refresh, now }: OwnSessionDeps): OwnSession {
+  let minting: Promise<void> | null = null;
+  const read = async () => parse(await storage.getItem(OWN_SESSION_KEY));
+  const save = (stored: Stored) => storage.setItem(OWN_SESSION_KEY, JSON.stringify(stored));
+
+  return {
+    async renew() {
+      const stored = await read();
+      if (!stored) return null;
+      let tokens: Tokens | null;
+      try {
+        tokens = await refresh(stored.refreshToken);
+      } catch {
+        return null;
+      }
+      if (!tokens) {
+        await storage.removeItem(OWN_SESSION_KEY);
+        return null;
+      }
+      await save({ refreshToken: tokens.refreshToken, mintedAt: stored.mintedAt });
+      return tokens.token;
+    },
+    keepFresh() {
+      minting ??= (async () => {
+        const stored = await read();
+        if (stored && now() - stored.mintedAt < REPLACE_AFTER_MS) return;
+        const tokens = await mint().catch(() => null);
+        if (tokens) await save({ refreshToken: tokens.refreshToken, mintedAt: now() });
+      })().catch(() => {}).finally(() => { minting = null; });
+      return minting;
+    },
+  };
+}
+
+const signIn = makeFunctionReference<"action", { refreshToken: string }, { tokens?: Tokens | null }>("auth:signIn");
+
+export function deviceOwnSession(baseUrl: string, convexUrl: string): OwnSession {
+  const convex = new ConvexHttpClient(convexUrl);
+  return createOwnSession({
+    storage: AsyncStorage,
+    mint: async () => {
+      const response = await fetch(`${baseUrl}/api/convex-token?session=1`);
+      const body: unknown = response.ok ? await response.json() : null;
+      return isTokens(body) ? body : null;
+    },
+    refresh: async (refreshToken) => (await convex.action(signIn, { refreshToken })).tokens ?? null,
+    now: Date.now,
+  });
+}
