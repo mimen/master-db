@@ -58,7 +58,9 @@ test("mail-thread-shots: source icons in Today and a long quoted thread, light a
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/mail", { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Jordan Kim, March routing" }).click();
-    await expect(page.getByTestId("email-reader").getByRole("heading", { name: "March routing" })).toBeVisible();
+    // The phone reads mail under the Messages thread header, which carries the subject (74ef49aa).
+    await expect(page.getByTestId("email-reader")).toBeVisible();
+    await expect(page.getByText("March routing", { exact: true }).filter({ visible: true })).toHaveCount(1);
     await page.waitForTimeout(1200);
     await page.screenshot({ path: join(out, `thread-phone-${scheme}.png`), animations: "disabled" });
     if (process.env.EXPAND === "1") {
