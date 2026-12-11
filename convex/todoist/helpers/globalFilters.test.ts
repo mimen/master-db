@@ -21,6 +21,7 @@ function createMockItem(overrides: Partial<Doc<"todoist_items">>): Doc<"todoist_
     added_at: new Date().toISOString(),
     user_id: "user-1",
     sync_version: 1,
+    is_project_metadata: false,
     ...overrides
   };
 }

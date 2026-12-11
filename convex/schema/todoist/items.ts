@@ -50,7 +50,7 @@ export const todoist_items = defineTable({
   user_id: v.string(),
   sync_version: v.number(),
   // Derived from labels and content by every writer (isMetadataTask), so metadata tasks can be read by index.
-  is_project_metadata: v.optional(v.boolean()),
+  is_project_metadata: v.boolean(),
 })
   .index("by_todoist_id", ["todoist_id"])
   .index("by_project", ["project_id"])

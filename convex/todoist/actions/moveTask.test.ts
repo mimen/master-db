@@ -28,6 +28,7 @@ async function seed(fields: { section_id?: string; parent_id?: string }) {
       added_at: "2026-01-01T00:00:00Z",
       user_id: "user",
       sync_version: 1,
+      is_project_metadata: false,
     }),
   );
   const row = () =>

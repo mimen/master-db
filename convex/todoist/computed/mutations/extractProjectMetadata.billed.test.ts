@@ -3,14 +3,15 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { internal } from "../../../_generated/api";
 import { countReads, report } from "../../../readCounter.vitest";
 import { readTest, seedTodoist, TODOIST } from "../../../readFixture.vitest";
+import { isMetadataTask } from "../../helpers/computedProperties";
 
 // Production: 42 calls/day, 116.6 MB/day, so about 2.78 MB per call (usage API 2026-12-01..07; no log sample, no
 // row count). triggerMetadataExtraction schedules it with no projectId after each sync; on an unchanged account every
-// metadata row is already current, so the call reads and writes nothing else.
-const CEILING = 4_508;
+// metadata row is already current, so the call reads the metadata tasks and their rows and writes nothing.
+const CEILING = 50;
 // The five metadata actions (priority, description, type, ensure, refresh) sync one metadata task, then call it with
 // that task's projectId, so its row is stale and gets one patch. Harness v2 adds this case.
-const PROJECT_CEILING = 49;
+const PROJECT_CEILING = 4;
 
 // convex-test stamps _creationTime from Date.now(), so a frozen clock keeps the byte counts identical across runs.
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 7, 12) }));
@@ -62,7 +63,7 @@ test("extractProjectMetadata writes the same metadata rows", async () => {
       checked: boolean; is_deleted: boolean; sync_version: number; priority: number; description: string }> = {}) =>
       ctx.db.insert("todoist_items", { todoist_id, content, ...(project_id ? { project_id } : {}), child_order: 0, priority: 1,
         labels: [], comment_count: 0, checked: false, is_deleted: false, added_at: "2026-12-01", user_id: "u", sync_version: 5,
-        ...over });
+        ...over, is_project_metadata: isMetadataTask({ content, labels: over.labels ?? [] }) });
     await item("a1", "A", "* checked first", { checked: true, priority: 3, description: "a1 wins the tie" });
     await item("a2", "A", "label only, unchecked", { labels: ["project-metadata"] });
     await item("b1", "B", "label only", { labels: ["project-metadata", "project-type"], sync_version: 10, priority: 4 });

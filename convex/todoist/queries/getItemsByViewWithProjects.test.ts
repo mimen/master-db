@@ -22,6 +22,7 @@ describe("getItemsByViewWithProjects", () => {
       added_at: "2024-01-01",
       user_id: "user123",
       sync_version: 1,
+      is_project_metadata: false,
       project: {
         todoist_id: "project123",
         name: "Work Project",
@@ -49,6 +50,7 @@ describe("getItemsByViewWithProjects", () => {
       added_at: "2024-01-01",
       user_id: "user123",
       sync_version: 1,
+      is_project_metadata: false,
       project: null,
     };
 

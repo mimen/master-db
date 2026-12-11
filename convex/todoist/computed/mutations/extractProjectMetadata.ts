@@ -4,7 +4,8 @@ import { internalMutation } from "../../../_generated/server";
 
 /**
  * Extracts project metadata from special tasks.
- * Tasks with 'project-metadata' label or starting with '*' are treated as metadata carriers.
+ * Tasks with 'project-metadata' label or starting with '*' are treated as metadata carriers; writers store that as
+ * is_project_metadata (isMetadataTask).
  */
 export const extractProjectMetadata = internalMutation({
   args: {
@@ -12,21 +13,12 @@ export const extractProjectMetadata = internalMutation({
   },
   handler: async (ctx, args) => {
     const { projectId } = args;
-    const items = await (projectId
-      ? ctx.db.query("todoist_items").withIndex("active_by_project", q => q.eq("project_id", projectId).eq("is_deleted", false))
-      : ctx.db.query("todoist_items").withIndex("active_items", q => q.eq("is_deleted", false))
-    ).collect();
+    const metadataTasks = await ctx.db.query("todoist_items").withIndex("project_metadata", q => {
+      const live = q.eq("is_project_metadata", true).eq("is_deleted", false);
+      return projectId ? live.eq("project_id", projectId) : live;
+    }).collect();
 
-    const metadataTasks = items.filter(item => {
-      const hasMetadataLabel = item.labels.includes("project-metadata");
-      const startsWithAsterisk = item.content.startsWith("*");
-
-      return hasMetadataLabel || startsWithAsterisk;
-    });
-
-    // Both indexes return unchecked before checked; creation order keeps the earliest task on a sync_version tie.
-    metadataTasks.sort((a, b) => a._creationTime - b._creationTime);
-
+    // Within one project the index returns creation order, so the earliest task wins a sync_version tie.
     // Group by project
     const tasksByProject = new Map<string, typeof metadataTasks[0]>();
 

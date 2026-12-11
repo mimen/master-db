@@ -16,7 +16,7 @@ test("due lists and counts judge the day by the caller's now, and fall back to t
   const t = convexTest(schema, modules).withIdentity({ email: ALLOWED_EMAIL });
   await t.run((ctx) => ctx.db.insert("todoist_items", {
     todoist_id: "may1", content: "Due May 1", child_order: 0, priority: 1, labels: [], comment_count: 0,
-    checked: false, is_deleted: false, added_at: "2026-01-01T00:00:00Z", user_id: "u1", sync_version: 1,
+    checked: false, is_deleted: false, added_at: "2026-01-01T00:00:00Z", user_id: "u1", sync_version: 1, is_project_metadata: false,
     due: { date: "2026-05-01", is_recurring: false, string: "May 1" },
   }));
   const ids = (rows: Array<{ todoist_id: string }>) => rows.map((r) => r.todoist_id);

@@ -15,7 +15,7 @@ test("a fixed-timezone due lands on the caller's calendar day, not its UTC day",
   const t = convexTest(schema, modules).withIdentity({ email: ALLOWED_EMAIL });
   const item = (todoist_id: string, date: string, child_order: number) => t.run((ctx) => ctx.db.insert("todoist_items", {
     todoist_id, content: todoist_id, child_order, priority: 1, labels: [], comment_count: 0,
-    checked: false, is_deleted: false, added_at: "2026-01-01T00:00:00Z", user_id: "u1", sync_version: 1,
+    checked: false, is_deleted: false, added_at: "2026-01-01T00:00:00Z", user_id: "u1", sync_version: 1, is_project_metadata: false,
     due: { date, is_recurring: false, string: date, timezone: "America/Los_Angeles" },
   }));
   await item("tonight", "2026-11-02T03:00:00Z", 0);
