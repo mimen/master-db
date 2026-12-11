@@ -10,13 +10,24 @@ const configDirectory = dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   testDir: join(configDirectory, "fixture"),
-  testMatch: "*.playwright.ts",
-  fullyParallel: false,
   workers: 1,
   retries: 0,
   timeout: 45_000,
   reporter: "line",
   outputDir: join(tmpdir(), "imsg-fixture-playwright-results"),
+  projects: [
+    {
+      name: "ratchet",
+      testMatch: "ratchet.playwright.ts",
+      fullyParallel: false,
+    },
+    {
+      name: "fixture",
+      testMatch: "*.playwright.ts",
+      testIgnore: "ratchet.playwright.ts",
+      fullyParallel: true,
+    },
+  ],
   webServer: {
     // CI builds the bundle in its own step; IMSG_FIXTURE_PREBUILT=1 serves that build instead of building again.
     command: process.env.IMSG_FIXTURE_PREBUILT === "1" ? "bun run fixture:serve" : "bun run fixture:start",
