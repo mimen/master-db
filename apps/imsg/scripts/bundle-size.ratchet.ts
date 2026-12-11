@@ -46,21 +46,25 @@ import { brotliCompressSync, constants } from "node:zlib";
  * ceiling arbitrary next to feature work and approved raising it; the composer's picker and uploader stay lazy.
  */
 const CEILING_BYTES = 212_500;
+const DEFERRED_COMMON_CEILING_BYTES = 32_000;
 
 const exportDirectory = process.env.IMSG_BUNDLE_DIR ?? join(import.meta.dir, "../e2e/fixture/dist");
+
+async function brotliSize(filePath: string): Promise<number> {
+  const precompressed = Bun.file(`${filePath}.br`);
+  return await precompressed.exists()
+    ? precompressed.size
+    : brotliCompressSync(await Bun.file(filePath).bytes(), { params: { [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY } }).length;
+}
 
 export async function firstVisitScriptBytes(directory: string): Promise<{ file: string; brotli: number }[]> {
   const html = await Bun.file(join(directory, "index.html")).text();
   const sources = [...html.matchAll(/<script[^>]*\ssrc="([^"]+)"/g)].map((match) => match[1]!);
   if (sources.length === 0) throw new Error(`no <script src> in ${directory}/index.html`);
-  return Promise.all(sources.map(async (source) => {
-    const path = join(directory, source);
-    const precompressed = Bun.file(`${path}.br`);
-    const brotli = await precompressed.exists()
-      ? precompressed.size
-      : brotliCompressSync(await Bun.file(path).bytes(), { params: { [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY } }).length;
-    return { file: source, brotli };
-  }));
+  return Promise.all(sources.map(async (source) => ({
+    file: source,
+    brotli: await brotliSize(join(directory, source)),
+  })));
 }
 
 test("first-visit JS stays under the brotli ceiling", async () => {
@@ -69,4 +73,12 @@ test("first-visit JS stays under the brotli ceiling", async () => {
   const total = scripts.reduce((sum, script) => sum + script.brotli, 0);
   console.log(`first-visit JS ${total} bytes brotli (ceiling ${CEILING_BYTES}): ${scripts.map((s) => `${s.file.split("/").pop()} ${s.brotli}`).join(", ")}`);
   expect(total).toBeLessThanOrEqual(CEILING_BYTES);
+
+  const html = await Bun.file(join(exportDirectory, "index.html")).text();
+  const deferredCommon = html.match(/<meta[^>]*name="comma-common-chunk"[^>]*content="([^"]+)"/)?.[1];
+  if (deferredCommon) {
+    const commonBytes = await brotliSize(join(exportDirectory, deferredCommon));
+    console.log(`deferred __common ${commonBytes} bytes brotli (ceiling ${DEFERRED_COMMON_CEILING_BYTES}): ${deferredCommon.split("/").pop()}`);
+    expect(commonBytes).toBeLessThanOrEqual(DEFERRED_COMMON_CEILING_BYTES);
+  }
 });

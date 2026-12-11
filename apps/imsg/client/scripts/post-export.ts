@@ -49,22 +49,30 @@ export function parseMetroChunk(source: string): ParsedMetroChunk {
  */
 export async function deferAsyncCommonChunk(html: string, outputDirectory: string): Promise<string> {
   const commonMatch = html.match(/<script[^>]*\ssrc="([^"]*__common-[^"]+\.js)"[^>]*><\/script>/);
-  const entryMatch = html.match(/<script[^>]*\ssrc="([^"]*entry-[^"]+\.js)"[^>]*><\/script>/);
-  if (!commonMatch || !entryMatch) return html;
+  if (!commonMatch) return html;
   const commonHref = commonMatch[1]!;
-  const entryHref = entryMatch[1]!;
   const commonPath = join(outputDirectory, commonHref);
-  const entryPath = join(outputDirectory, entryHref);
-  if (!existsSync(commonPath) || !existsSync(entryPath)) return html;
-  const [commonSource, entrySource] = await Promise.all([
+  if (!existsSync(commonPath)) return html;
+
+  const eagerHrefs = [...html.matchAll(/<script[^>]*\ssrc="([^"]+\.js)"[^>]*><\/script>/g)]
+    .map((m) => m[1]!)
+    .filter((href) => href !== commonHref);
+  if (eagerHrefs.length === 0) return html;
+
+  const eagerPaths = eagerHrefs.map((href) => join(outputDirectory, href));
+  if (eagerPaths.some((p) => !existsSync(p))) return html;
+
+  const [commonSource, ...eagerSources] = await Promise.all([
     Bun.file(commonPath).text(),
-    Bun.file(entryPath).text(),
+    ...eagerPaths.map((p) => Bun.file(p).text()),
   ]);
   const common = parseMetroChunk(commonSource);
-  const entry = parseMetroChunk(entrySource);
   if (common.defined.size === 0) return html;
-  for (const id of common.defined) {
-    if (entry.staticDeps.has(id)) return html;
+  for (const source of eagerSources) {
+    const parsed = parseMetroChunk(source);
+    for (const id of common.defined) {
+      if (parsed.staticDeps.has(id)) return html;
+    }
   }
   let next = html.replace(commonMatch[0], "");
   if (!next.includes('name="comma-common-chunk"')) {
