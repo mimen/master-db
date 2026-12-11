@@ -96,7 +96,7 @@ jobs:
         env:
           IMSG_FIXTURE_PREBUILT: "1"
         run: |
-          bunx playwright install --with-deps chromium-headless-shell
+          bunx playwright install chromium-headless-shell
           bunx playwright test --config e2e/fixture.playwright.config.ts --project=ratchet --reporter=line,html
       - name: Upload Playwright report
         if: failure()
@@ -133,7 +133,7 @@ jobs:
         env:
           IMSG_FIXTURE_PREBUILT: "1"
         run: |
-          bunx playwright install --with-deps chromium-headless-shell
+          bunx playwright install chromium-headless-shell
           bunx playwright test --config e2e/fixture.playwright.config.ts --project=fixture --shard=${{ matrix.shard }}/6 --reporter=line,html
       - name: Upload Playwright report
         if: failure()
@@ -145,7 +145,7 @@ jobs:
 
   validate:
     needs: [build, desktop, ratchet, fixture]
-    if: always()
+    if: ${{ always() && !cancelled() && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
