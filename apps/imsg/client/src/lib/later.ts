@@ -49,12 +49,27 @@ export interface PickRequest {
   kind: DeferKind;
   onPicked?: () => void;
 }
-type PickListener = (request: PickRequest) => void;
-const pickListeners = new Set<PickListener>();
+let currentPickRequest: PickRequest | null = null;
+const pickListeners = new Set<() => void>();
 
-export function onPickRequest(listener: PickListener): () => void {
+function setPickRequest(next: PickRequest | null): void {
+  currentPickRequest = next;
+  for (const listener of pickListeners) listener();
+}
+
+export function subscribePickRequest(listener: () => void): () => void {
   pickListeners.add(listener);
-  return () => pickListeners.delete(listener);
+  return () => {
+    pickListeners.delete(listener);
+  };
+}
+
+export function getPickRequest(): PickRequest | null {
+  return currentPickRequest;
+}
+
+export function clearPickRequest(): void {
+  setPickRequest(null);
 }
 
 type ShowSheet = (request: { title?: string; actions: SheetAction[]; anchor?: PopoverAnchor }) => void;
@@ -72,7 +87,7 @@ export function openDeferMenu(showSheet: ShowSheet, chat: ChatSummary, kind: Def
   const now = new Date();
   const actions: SheetAction[] = [
     ...deferOptions(kind, now).map((option) => ({ label: option.label, note: formatScheduledWhen(option.at, now), icon: "time-outline" as const, onPress: () => pick(option.at) })),
-    { label: "Pick date…", icon: "calendar-outline", onPress: () => { for (const listener of pickListeners) listener({ chat, kind, onPicked: opts.onPicked }); } },
+    { label: "Pick date…", icon: "calendar-outline", onPress: () => setPickRequest({ chat, kind, onPicked: opts.onPicked }) },
   ];
   if (kind === "later" && chat.later?.snoozedUntil !== undefined) actions.push({ label: "Unsnooze", separatorBefore: true, onPress: () => unsnoozeChat(chat) });
   if (kind === "followUp" && chat.later?.followUp) actions.push({ label: "Clear follow-up", separatorBefore: true, onPress: () => clearFollowUpChat(chat) });

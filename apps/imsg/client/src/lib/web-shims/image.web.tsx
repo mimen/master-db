@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from "react";
+import { useCallback, useState, type CSSProperties, type SyntheticEvent } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 export type ImageContentFit = "cover" | "contain" | "fill" | "none" | "scale-down";
@@ -53,14 +53,11 @@ function ImageElement({
   readonly onLoad?: (event: ImageLoadEventData) => void;
   readonly onError?: (event: ImageErrorEventData) => void;
 }) {
-  const imgRef = useRef<HTMLImageElement | null>(null);
   const fadeMs = typeof transition === "number" && transition > 0 ? transition : 0;
   const [loaded, setLoaded] = useState(fadeMs === 0);
 
-  useLayoutEffect(() => {
-    if (fadeMs === 0) return;
-    const el = imgRef.current;
-    if (el && el.complete && el.naturalWidth > 0) setLoaded(true);
+  const imgRef = useCallback((el: HTMLImageElement | null) => {
+    if (fadeMs > 0 && el && el.complete && el.naturalWidth > 0) setLoaded(true);
   }, [fadeMs]);
 
   const imgStyle: CSSProperties = {

@@ -201,10 +201,11 @@ function ChatRowInner({
 
   // DOM hover and focus-within keep the trailing actions present while the
   // pointer or keyboard moves from the row into one of its child buttons.
-  useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const node = contextRef.current as unknown as HTMLElement | null;
-    if (!node || typeof node.addEventListener !== "function") return;
+  const rowRef = useCallback((instance: unknown) => {
+    const detachContext = contextRef(instance as typeof Pressable | null);
+    if (Platform.OS !== "web" || !instance) return detachContext;
+    const node = instance as HTMLElement;
+    if (typeof node.addEventListener !== "function") return detachContext;
     const enter = () => setHovered(true);
     const leave = () => setHovered(false);
     const focusIn = () => setFocusedWithin(true);
@@ -218,12 +219,13 @@ function ChatRowInner({
     node.addEventListener("focusin", focusIn);
     node.addEventListener("focusout", focusOut);
     return () => {
+      if (typeof detachContext === "function") detachContext();
       node.removeEventListener("mouseenter", enter);
       node.removeEventListener("mouseleave", leave);
       node.removeEventListener("focusin", focusIn);
       node.removeEventListener("focusout", focusOut);
     };
-  }, [chat.conversationId, contextRef]);
+  }, [contextRef]);
 
   // The row buzzes once as a phone swipe arms; dragging back under the threshold disarms.
   const offset = useSharedValue(0);
@@ -260,7 +262,7 @@ function ChatRowInner({
   const row = (
     <Pressable
       testID={testID}
-      ref={contextRef as never}
+      ref={rowRef as never}
       role="button"
       // The dot is drawn, so unread has to be spoken here too.
       aria-label={[chat.displayName, chat.subject, sendFailed ? "not delivered" : null, chat.flags.unread || chat.unreadCount > 0 ? "unread" : null, chat.agent ? AGENT_ATTENTION[chat.agent.attention].spoken : null, ...spoken].filter(Boolean).join(", ")}

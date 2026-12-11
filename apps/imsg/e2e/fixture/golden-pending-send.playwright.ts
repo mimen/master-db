@@ -177,8 +177,8 @@ test("pending-send: a send held offline survives a reload, and reconnect sends e
   const text = "pending-send reload probe";
   await send(page, text);
   await expect(page.getByTestId("thread-view").getByText("Waiting to send")).toBeVisible({ timeout: 1_500 });
+  await expect.poll(() => keptKeys(page)).toHaveLength(1);
   const kept = await keptKeys(page);
-  expect(kept).toHaveLength(1);
   const clientKey = kept[0]!.slice("imsg.pendingSend.v1:".length);
   await page.screenshot({ path: join(evidence, "10-before-reload.png") });
 
@@ -212,6 +212,7 @@ test("pending-send: cancel after a reload takes the send back for good", async (
   const text = "pending-send cancel-after-reload probe";
   await send(page, text);
   await expect(page.getByTestId("thread-view").getByText("Waiting to send")).toBeVisible({ timeout: 1_500 });
+  await expect.poll(() => keptKeys(page)).toHaveLength(1);
   let thread = await reopenAlex(page);
   await expect(thread.getByText(text, { exact: true })).toBeVisible();
   await thread.getByRole("button", { name: "Cancel sending" }).click();

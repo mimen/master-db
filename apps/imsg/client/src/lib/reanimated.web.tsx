@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ComponentProps, type Ref } from "react";
+import { forwardRef, useEffect, useEffectEvent, useLayoutEffect, useRef, useSyncExternalStore, type ComponentProps, type Ref } from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 
 export type AnimationCallback = (finished?: boolean, current?: number) => void;
@@ -403,29 +403,25 @@ export function useAnimatedReaction<T>(
   prepare: () => T,
   react: (current: T, previous: T | null) => void,
 ): void {
-  const prepareRef = useRef(prepare);
-  const reactRef = useRef(react);
-  useLayoutEffect(() => {
-    prepareRef.current = prepare;
-    reactRef.current = react;
-  });
+  const runPrepare = useEffectEvent(prepare);
+  const runReact = useEffectEvent(react);
   useEffect(() => {
     const deps = new Set<InternalSharedValue<unknown>>();
     let prev: T | null = null;
     const unsubs = new Map<InternalSharedValue<unknown>, () => void>();
     const sync = () => {
       const nextDeps = new Set<InternalSharedValue<unknown>>();
-      const next = runTracked(() => prepareRef.current(), nextDeps);
+      const next = runTracked(() => runPrepare(), nextDeps);
       for (const dep of nextDeps) {
         if (!unsubs.has(dep)) unsubs.set(dep, dep._subscribe(sync));
       }
       if (!Object.is(next, prev)) {
         const before = prev;
         prev = next;
-        reactRef.current(next, before);
+        runReact(next, before);
       }
     };
-    const initial = runTracked(() => prepareRef.current(), deps);
+    const initial = runTracked(() => runPrepare(), deps);
     prev = initial;
     for (const dep of deps) unsubs.set(dep, dep._subscribe(sync));
     return () => {
