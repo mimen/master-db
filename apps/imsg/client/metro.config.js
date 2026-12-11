@@ -19,6 +19,15 @@ const webShims = {
   "expo-router/entry-classic": path.resolve(__dirname, "src/lib/web-router/entry.web.tsx"),
   "expo-router": path.resolve(__dirname, "src/lib/web-router/index.web.tsx"),
   "expo-router/react-navigation": path.resolve(__dirname, "src/lib/web-router/react-navigation.web.tsx"),
+  "react-native-svg": path.resolve(__dirname, "src/lib/web-shims/svg.web.tsx"),
+  "expo-image": path.resolve(__dirname, "src/lib/web-shims/image.web.tsx"),
+  "expo-video": path.resolve(__dirname, "src/lib/web-shims/video.web.tsx"),
+  "expo-audio": path.resolve(__dirname, "src/lib/web-shims/audio.web.ts"),
+  "expo-clipboard": path.resolve(__dirname, "src/lib/web-shims/clipboard.web.ts"),
+  "expo-haptics": path.resolve(__dirname, "src/lib/web-shims/haptics.web.ts"),
+  "expo-status-bar": path.resolve(__dirname, "src/lib/web-shims/status-bar.web.tsx"),
+  "expo-linking": path.resolve(__dirname, "src/lib/web-shims/linking.web.ts"),
+  "expo-file-system/legacy": path.resolve(__dirname, "src/lib/web-shims/file-system.web.ts"),
 };
 
 const fixtures = process.env.IMSG_VISUAL_FIXTURE === "1"
