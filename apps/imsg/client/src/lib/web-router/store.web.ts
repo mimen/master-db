@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 export type RouteParams = Record<string, string | string[] | undefined>;
 export type Href = string | { readonly pathname: string; readonly params?: Record<string, string | number | boolean | undefined> };
@@ -8,6 +8,20 @@ export interface RouteState {
   readonly params: Record<string, string>;
   readonly index: number;
 }
+
+export interface StackEntry {
+  readonly key: string;
+  readonly url: string;
+  readonly pathname: string;
+  readonly params: Record<string, string>;
+}
+
+export interface StackSnapshot {
+  readonly current: RouteState;
+  readonly stack: readonly StackEntry[];
+}
+
+export const LocalParamsContext = createContext<Record<string, string> | null>(null);
 
 export function normalizePathname(raw: string): string {
   const pathOnly = raw.split("?", 1)[0]?.split("#", 1)[0] ?? "/";
@@ -87,32 +101,76 @@ function readWindowUrl(): string {
   return `${normalizePathname(window.location.pathname)}${window.location.search}`;
 }
 
-function readWindowRoute(): RouteState {
+function readWindowRoute(fallbackIndex = 0): RouteState {
   if (typeof window === "undefined") return { pathname: "/", params: {}, index: 0 };
   const parsed = parseLocation(window.location.pathname, window.location.search);
   const rawIdx = (window.history.state as { __commaIdx?: unknown } | null)?.__commaIdx;
-  const index = typeof rawIdx === "number" && Number.isFinite(rawIdx) ? rawIdx : 0;
+  const index = typeof rawIdx === "number" && Number.isFinite(rawIdx) ? rawIdx : fallbackIndex;
   return { ...parsed, index };
+}
+
+let entrySeq = 0;
+function makeEntry(url: string): StackEntry {
+  return { key: `route-${++entrySeq}`, url, ...parseUrl(url) };
 }
 
 let current: RouteState = readWindowRoute();
 let browserIndex = current.index;
-const entries: string[] = [];
-entries[current.index] = readWindowUrl();
+const entries: StackEntry[] = [];
+const initialUrl = readWindowUrl();
+entries[current.index] = makeEntry(initialUrl);
+let snapshot: StackSnapshot = { current, stack: buildStack(current.index) };
 let pendingBackSteps = 0;
 let backScheduled = false;
+let pendingReplaceAfterBack: string | null = null;
 const listeners = new Set<() => void>();
 
+function buildStack(topIndex: number): readonly StackEntry[] {
+  const out: StackEntry[] = [];
+  for (let i = 0; i <= topIndex; i++) {
+    const entry = entries[i];
+    if (entry) out.push(entry);
+  }
+  return out;
+}
+
+function sameStack(a: readonly StackEntry[], b: readonly StackEntry[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]?.key !== b[i]?.key || a[i]?.url !== b[i]?.url) return false;
+  }
+  return true;
+}
+
 function notify(next: RouteState): void {
-  if (sameRoute(current, next)) return;
+  const nextStack = buildStack(next.index);
+  if (sameRoute(current, next) && sameStack(snapshot.stack, nextStack)) return;
   current = next;
+  snapshot = { current, stack: nextStack };
   for (const listener of listeners) listener();
 }
 
 function onPopstate(): void {
-  const next = readWindowRoute();
+  const url = readWindowUrl();
+  const parsed = parseUrl(url);
+  const sameLocation = sameRoute(current, { ...parsed, index: current.index });
+  const next = readWindowRoute(sameLocation ? current.index : 0);
   browserIndex = next.index;
-  entries[next.index] = readWindowUrl();
+  if (pendingReplaceAfterBack !== null) {
+    const replaceUrl = pendingReplaceAfterBack;
+    pendingReplaceAfterBack = null;
+    entries[browserIndex] = makeEntry(replaceUrl);
+    entries.length = browserIndex + 1;
+    if (typeof window !== "undefined") {
+      window.history.replaceState({ __commaIdx: browserIndex }, "", replaceUrl);
+    }
+    notify({ ...parseUrl(replaceUrl), index: browserIndex });
+    return;
+  }
+  const existing = entries[next.index];
+  if (!existing || existing.url !== url) {
+    entries[next.index] = makeEntry(url);
+  }
   notify(next);
 }
 
@@ -131,8 +189,8 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-function getSnapshot(): RouteState {
-  return current;
+function getSnapshot(): StackSnapshot {
+  return snapshot;
 }
 
 function flushPendingBack(): void {
@@ -150,19 +208,30 @@ function push(href: Href): void {
   const url = formatHref(href);
   if (pendingBackSteps > 0) {
     // Supersede an unsent back() in the same tick so its async popstate never clobbers this route.
+    const extraBack = pendingBackSteps - 1;
     pendingBackSteps = 0;
-    entries.length = browserIndex + 1;
-    entries[browserIndex] = url;
-    if (typeof window !== "undefined") {
-      window.history.replaceState({ __commaIdx: browserIndex }, "", url);
+    const targetIdx = current.index + 1;
+    entries.length = targetIdx;
+    entries[targetIdx] = makeEntry(url);
+    if (extraBack > 0) {
+      pendingReplaceAfterBack = url;
+      browserIndex = Math.max(0, browserIndex - extraBack);
+      if (typeof window !== "undefined") {
+        window.history.go(-extraBack);
+      }
+    } else {
+      browserIndex = targetIdx;
+      if (typeof window !== "undefined") {
+        window.history.replaceState({ __commaIdx: targetIdx }, "", url);
+      }
     }
-    notify({ ...parseUrl(url), index: browserIndex });
+    notify({ ...parseUrl(url), index: targetIdx });
     return;
   }
   const nextIdx = browserIndex + 1;
   browserIndex = nextIdx;
   entries.length = nextIdx;
-  entries[nextIdx] = url;
+  entries[nextIdx] = makeEntry(url);
   if (typeof window !== "undefined") {
     window.history.pushState({ __commaIdx: nextIdx }, "", url);
   }
@@ -172,7 +241,9 @@ function push(href: Href): void {
 function replace(href: Href): void {
   const url = formatHref(href);
   pendingBackSteps = 0;
-  entries[browserIndex] = url;
+  pendingReplaceAfterBack = null;
+  entries[browserIndex] = makeEntry(url);
+  entries.length = browserIndex + 1;
   if (typeof window !== "undefined") {
     window.history.replaceState({ __commaIdx: browserIndex }, "", url);
   }
@@ -190,12 +261,32 @@ function back(): void {
   }
   const targetIdx = current.index - 1;
   pendingBackSteps += 1;
-  const targetUrl = entries[targetIdx];
-  if (targetUrl !== undefined) {
-    notify({ ...parseUrl(targetUrl), index: targetIdx });
+  const targetEntry = entries[targetIdx];
+  if (targetEntry !== undefined) {
+    notify({ pathname: targetEntry.pathname, params: targetEntry.params, index: targetIdx });
   } else {
     notify({ ...current, index: targetIdx });
   }
+  if (!backScheduled) {
+    backScheduled = true;
+    queueMicrotask(flushPendingBack);
+  }
+}
+
+function dismissAll(): void {
+  if (current.index <= 0) {
+    replace("/");
+    return;
+  }
+  const steps = current.index;
+  const rootEntry = entries[0];
+  if (!rootEntry || rootEntry.pathname !== "/") {
+    pendingReplaceAfterBack = "/";
+    entries[0] = makeEntry("/");
+  }
+  entries.length = 1;
+  pendingBackSteps += steps;
+  notify({ pathname: entries[0]!.pathname, params: entries[0]!.params, index: 0 });
   if (!backScheduled) {
     backScheduled = true;
     queueMicrotask(flushPendingBack);
@@ -208,18 +299,24 @@ export const router = {
   navigate: push,
   back,
   dismiss: back,
-  dismissAll: () => replace("/"),
+  dismissAll,
   canGoBack,
 };
 
+export function useStackState(): StackSnapshot {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 export function usePathname(): string {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot).pathname;
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot).current.pathname;
 }
 
 export function useGlobalSearchParams<T extends RouteParams = Record<string, string>>(): T {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot).params as T;
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot).current.params as T;
 }
 
 export function useLocalSearchParams<T extends RouteParams = Record<string, string>>(): T {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot).params as T;
+  const local = useContext(LocalParamsContext);
+  const globalParams = useSyncExternalStore(subscribe, getSnapshot, getSnapshot).current.params;
+  return (local ?? globalParams) as T;
 }

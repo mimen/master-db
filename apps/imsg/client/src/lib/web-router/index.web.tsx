@@ -12,7 +12,7 @@ import {
   type JSX,
   type ReactNode,
 } from "react";
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
 import TabsLayout from "../../app/(tabs)/_layout";
 import ContactsTabScreen from "../../app/(tabs)/contacts";
@@ -31,11 +31,14 @@ import SettingsScreen from "../../app/settings";
 import UiGalleryScreen from "../../app/ui-gallery";
 import { FocusContext, HeaderHeightContext, useNavTheme } from "./react-navigation.web";
 import {
+  LocalParamsContext,
   router,
   useGlobalSearchParams,
   useLocalSearchParams,
   usePathname,
+  useStackState,
   type Href,
+  type StackEntry,
 } from "./store.web";
 
 export { router, useGlobalSearchParams, useLocalSearchParams, usePathname };
@@ -112,19 +115,34 @@ function matchStackRoute(pathname: string): string {
   return "(tabs)";
 }
 
-const HEADER_HEIGHT = 56;
+const HEADER_HEIGHT = 64;
 
 function StackHeader({
-  baseOptions,
-  store,
+  merged,
+  canGoBack,
 }: {
-  readonly baseOptions: StackScreenOptions;
-  readonly store: HeaderStore;
+  readonly merged: StackScreenOptions;
+  readonly canGoBack: boolean;
 }): JSX.Element | null {
-  const override = useSyncExternalStore(store.subscribe, store.get, store.get);
   const navTheme = useNavTheme();
-  const merged: StackScreenOptions = { ...baseOptions, ...override };
   if (merged.headerShown === false) return null;
+  const centered = merged.headerTitleAlign === "center";
+  const leftNode = merged.headerLeft !== undefined
+    ? merged.headerLeft()
+    : canGoBack
+      ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            onPress={() => router.back()}
+            hitSlop={8}
+            style={styles.defaultBack}
+          >
+            <Text style={[styles.defaultBackIcon, { color: navTheme.colors.text }]}>←</Text>
+          </Pressable>
+        )
+      : null;
+  const rightNode = merged.headerRight?.() ?? null;
   const titleNode = typeof merged.headerTitle === "function"
     ? merged.headerTitle()
     : (
@@ -142,11 +160,11 @@ function StackHeader({
         },
       ]}
     >
-      <View style={styles.headerLeft}>{merged.headerLeft?.()}</View>
-      <View style={[styles.headerCenter, merged.headerTitleAlign === "left" && styles.headerCenterLeft]}>
+      {(centered || leftNode !== null) ? <View style={styles.headerLeft}>{leftNode}</View> : null}
+      <View style={[styles.headerCenter, centered ? styles.headerCenterCentered : styles.headerCenterLeft]}>
         {titleNode}
       </View>
-      <View style={styles.headerRight}>{merged.headerRight?.()}</View>
+      {(centered || rightNode !== null) ? <View style={styles.headerRight}>{rightNode}</View> : null}
     </View>
   );
 }
@@ -164,6 +182,42 @@ function StackScreen({ options }: { readonly name?: string; readonly options?: S
   return null;
 }
 
+function StackEntryScene({
+  entry,
+  routeName,
+  baseOptions,
+  isTop,
+  canGoBack,
+}: {
+  readonly entry: StackEntry;
+  readonly routeName: string;
+  readonly baseOptions: StackScreenOptions;
+  readonly isTop: boolean;
+  readonly canGoBack: boolean;
+}): JSX.Element | null {
+  const Screen = STACK_ROUTES[routeName];
+  const store = useMemo(() => createHeaderStore(), []);
+  const override = useSyncExternalStore(store.subscribe, store.get, store.get);
+  if (!Screen) return null;
+  const merged: StackScreenOptions = { ...baseOptions, ...override };
+  return (
+    <LocalParamsContext.Provider value={entry.params}>
+      <ScreenHeaderContext.Provider value={store}>
+        <FocusContext.Provider value={isTop}>
+          <HeaderHeightContext.Provider value={merged.headerShown === false ? 0 : HEADER_HEIGHT}>
+            <View style={[styles.fill, !isTop && styles.hidden]}>
+              <StackHeader merged={merged} canGoBack={canGoBack} />
+              <View style={styles.fill}>
+                <Screen />
+              </View>
+            </View>
+          </HeaderHeightContext.Provider>
+        </FocusContext.Provider>
+      </ScreenHeaderContext.Provider>
+    </LocalParamsContext.Provider>
+  );
+}
+
 function StackRoot({
   screenOptions,
   children,
@@ -171,9 +225,8 @@ function StackRoot({
   readonly screenOptions?: StackScreenOptions;
   readonly children?: ReactNode;
 }): JSX.Element {
-  const pathname = usePathname();
-  const activeRoute = matchStackRoute(pathname);
-  const store = useMemo(() => createHeaderStore(), []);
+  const { current, stack } = useStackState();
+  const activeRoute = matchStackRoute(current.pathname);
 
   const declaredOptions = new Map<string, StackScreenOptions>();
   Children.forEach(children, (child) => {
@@ -181,15 +234,10 @@ function StackRoot({
     if (child.props.name) declaredOptions.set(child.props.name, child.props.options ?? {});
   });
 
-  const baseOptions: StackScreenOptions = {
-    ...screenOptions,
-    ...(activeRoute === "ui-gallery" ? { headerShown: false } : {}),
-    ...(declaredOptions.get(activeRoute) ?? {}),
-  };
-
-  // Keep (tabs) mounted behind pushed routes so phone list scroll offsets survive back navigation.
+  // Keep (tabs) and every pushed stack entry mounted behind the top route (hidden via display: none)
+  // so phone list scroll offsets, thread history, and Convex subscriptions survive back navigation.
   const isTabs = activeRoute === "(tabs)";
-  const ActiveScreen = !isTabs ? STACK_ROUTES[activeRoute] : null;
+  const topIndex = stack.length - 1;
 
   return (
     <View style={styles.fill}>
@@ -198,20 +246,25 @@ function StackRoot({
           <TabsLayout />
         </View>
       </FocusContext.Provider>
-      {ActiveScreen ? (
-        <ScreenHeaderContext.Provider value={store}>
-          <FocusContext.Provider value={true}>
-            <HeaderHeightContext.Provider value={baseOptions.headerShown === false ? 0 : HEADER_HEIGHT}>
-              <View style={styles.fill}>
-                <StackHeader baseOptions={baseOptions} store={store} />
-                <View style={styles.fill}>
-                  <ActiveScreen />
-                </View>
-              </View>
-            </HeaderHeightContext.Provider>
-          </FocusContext.Provider>
-        </ScreenHeaderContext.Provider>
-      ) : null}
+      {stack.map((entry, idx) => {
+        const routeName = matchStackRoute(entry.pathname);
+        if (routeName === "(tabs)") return null;
+        const baseOptions: StackScreenOptions = {
+          ...screenOptions,
+          ...(routeName === "ui-gallery" ? { headerShown: false } : {}),
+          ...(declaredOptions.get(routeName) ?? {}),
+        };
+        return (
+          <StackEntryScene
+            key={entry.key}
+            entry={entry}
+            routeName={routeName}
+            baseOptions={baseOptions}
+            isTop={idx === topIndex}
+            canGoBack={idx > 0}
+          />
+        );
+      })}
     </View>
   );
 }
@@ -300,7 +353,8 @@ function TabsRoot({
   return (
     <View style={styles.fill}>
       {tabs.map((tab) => {
-        if (!visited.has(tab.name)) return null;
+        const lazy = descriptors[tab.key]?.options.lazy !== false;
+        if (lazy && !visited.has(tab.name)) return null;
         const focused = tab.name === active;
         const Screen = TAB_ROUTES[tab.name]!.Component;
         const sceneStyle = descriptors[tab.key]?.options.sceneStyle;
@@ -342,8 +396,11 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   headerLeft: { minWidth: 44, alignItems: "flex-start", justifyContent: "center" },
-  headerCenter: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },
+  headerCenter: { flex: 1, justifyContent: "center", paddingHorizontal: 12 },
+  headerCenterCentered: { alignItems: "center" },
   headerCenterLeft: { alignItems: "flex-start" },
   headerRight: { minWidth: 44, alignItems: "flex-end", justifyContent: "center" },
-  headerTitle: { fontSize: 17, fontWeight: "600" },
+  headerTitle: { fontSize: 18, fontWeight: "500" },
+  defaultBack: { paddingHorizontal: 10, paddingVertical: 6, justifyContent: "center", alignItems: "center" },
+  defaultBackIcon: { fontSize: 22, lineHeight: 24 },
 });

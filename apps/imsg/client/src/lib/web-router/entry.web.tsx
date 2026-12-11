@@ -1,6 +1,6 @@
 import "@expo/metro-runtime";
 import { AppRegistry } from "react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { initialWindowMetrics, SafeAreaProvider } from "react-native-safe-area-context";
 
 import { asyncRequireInstalled } from "./async-require.web";
 import RootLayout from "../../app/_layout";
@@ -11,7 +11,7 @@ if (!asyncRequireInstalled) {
 
 function WebApp() {
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <RootLayout />
     </SafeAreaProvider>
   );
