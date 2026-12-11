@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import Reanimated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from "react-native-reanimated";
 import Svg, { Circle, G, Path } from "react-native-svg";
@@ -129,33 +129,33 @@ export function TapbackTray({
     onDone();
     emoji?.onPick(value);
   };
-  const keyState = useRef({ tapbacks, count, picking, pick, onDone });
-  useEffect(() => {
-    keyState.current = { tapbacks, count, picking, pick, onDone };
-  });
 
   useEffect(() => {
     shown.value = reduceMotion ? 1 : withSpring(1, Springs.snappy);
   }, [reduceMotion, shown]);
 
+  const focusInitial = useEffectEvent(() => {
+    const nodes = buttons.current as unknown as (HTMLElement | null)[];
+    nodes[Math.max(tapbacks.findIndex((t) => t.active), 0)]?.focus();
+  });
+  const onKey = useEffectEvent((event: KeyboardEvent): void => {
+    if (picking && event.key !== "Escape") return;
+    const nodes = buttons.current as unknown as (HTMLElement | null)[];
+    const focused = nodes.findIndex((node) => node === document.activeElement);
+    const result = trayKey(event.key, focused, count);
+    if (!result) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (result.kind === "move") nodes[result.index]?.focus();
+    else if (result.kind === "pick") pick(result.index);
+    else onDone();
+  });
+
   useEffect(() => {
     if (Platform.OS !== "web") return;
-    const nodes = () => buttons.current as unknown as (HTMLElement | null)[];
-    nodes()[Math.max(keyState.current.tapbacks.findIndex((t) => t.active), 0)]?.focus();
+    focusInitial();
     // Window capture runs ahead of the app's document-level shortcuts, so arrows,
     // Enter and Escape act on the tray instead of the conversation list.
-    const onKey = (event: KeyboardEvent): void => {
-      const s = keyState.current;
-      if (s.picking && event.key !== "Escape") return;
-      const focused = nodes().findIndex((node) => node === document.activeElement);
-      const result = trayKey(event.key, focused, s.count);
-      if (!result) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (result.kind === "move") nodes()[result.index]?.focus();
-      else if (result.kind === "pick") s.pick(result.index);
-      else s.onDone();
-    };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);

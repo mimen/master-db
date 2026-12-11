@@ -3,7 +3,7 @@ import { addressesMatch, formatAddress } from "@shared/address";
 import { conversationRoute, fromBridgeMessage } from "@shared/imessage";
 import type { Contact, ConversationId, Message } from "@shared/types";
 import { router } from "expo-router";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { ChipField, ComposeSheet, SheetFooter, WEB_INPUT } from "@/components/compose-sheet";
@@ -52,28 +52,11 @@ export function NewChatContent({ onClose, initialContact, presentation }: {
   const directory = useChatDirectory();
 
   const needle = query.trim();
-  // The last answer stays on screen while the next one loads, so rows never blank between keys;
-  // the directory's own matches fill in instantly in the meantime.
-  useEffect(() => {
-    if (needle.length < 2) return;
-    let cancelled = false;
-    const handle = setTimeout(() => {
-      api.contacts(needle).then((found) => {
-        if (!cancelled) setResults({ needle, contacts: found });
-      }).catch(() => undefined);
-    }, 150);
-    return () => {
-      cancelled = true;
-      clearTimeout(handle);
-    };
-  }, [needle]);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchSeqRef = useRef(0);
+  const lastNeedleRef = useRef("");
   const searching = needle.length >= 2 && results.needle !== needle;
 
-  const addRecipient = (contact: Contact): void => {
-    setRecipients((current) => (current.some((x) => addressesMatch(x.address, contact.address)) ? current : [...current, contact]));
-    setQuery("");
-    toRef.current?.focus();
-  };
   // Unlinked Airtable humans can be added, then land as a recipient, as on the Contacts surfaces.
   const { results: airtableResults, add: addAirtableContact, addingId } = useAirtableSearch(needle, (_personId, human) => {
     const address = human.phone ?? human.email;
@@ -89,9 +72,35 @@ export function NewChatContent({ onClose, initialContact, presentation }: {
   }), [query, recipients, directory, needle, results.contacts, airtableResults]);
   const rows = useMemo(() => sections.flatMap((section) => section.rows), [sections]);
   const cursor = usePaletteCursor(useMemo(() => rows.map((row) => row.key), [rows]));
-  const { reset } = cursor;
-  useEffect(() => reset(), [needle, reset]);
   const picking = needle !== "" || recipients.length === 0;
+
+  // The last answer stays on screen while the next one loads, so rows never blank between keys;
+  // the directory's own matches fill in instantly in the meantime.
+  const handleQueryChange = (next: string): void => {
+    setQuery(next);
+    const nextNeedle = next.trim();
+    if (nextNeedle === lastNeedleRef.current) return;
+    lastNeedleRef.current = nextNeedle;
+    cursor.reset();
+    if (searchTimerRef.current !== null) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    const seq = ++searchSeqRef.current;
+    if (nextNeedle.length < 2) return;
+    searchTimerRef.current = setTimeout(() => {
+      searchTimerRef.current = null;
+      api.contacts(nextNeedle).then((found) => {
+        if (seq === searchSeqRef.current) setResults({ needle: nextNeedle, contacts: found });
+      }).catch(() => undefined);
+    }, 150);
+  };
+
+  const addRecipient = (contact: Contact): void => {
+    setRecipients((current) => (current.some((x) => addressesMatch(x.address, contact.address)) ? current : [...current, contact]));
+    handleQueryChange("");
+    toRef.current?.focus();
+  };
 
   const [only] = recipients;
   const existing = recipients.length === 1 && only ? directory?.find((chat) => !chat.isGroup && conversationRoute(chat).service === "iMessage" &&
@@ -140,28 +149,30 @@ export function NewChatContent({ onClose, initialContact, presentation }: {
     else if (row) choose(row);
   };
 
-  const live = useRef({ send, submitTo, picking });
-  live.current = { send, submitTo, picking };
-  const cursorRef = useRef(cursor);
-  cursorRef.current = cursor;
+  const onKey = useEffectEvent((e: KeyboardEvent): void => {
+    const inBody = document.activeElement === (bodyRef.current as unknown as Element | null);
+    const inTo = document.activeElement === (toRef.current as unknown as Element | null);
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && inTo && picking) {
+      e.preventDefault();
+      e.stopPropagation();
+      cursor.move(e.key === "ArrowDown" ? 1 : -1);
+    } else if (e.key === "Enter" && (inTo || (inBody && !e.shiftKey))) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (inBody) send();
+      else submitTo();
+    }
+  });
   useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const onKey = (e: KeyboardEvent): void => {
-      const inBody = document.activeElement === (bodyRef.current as unknown as Element | null);
-      const inTo = document.activeElement === (toRef.current as unknown as Element | null);
-      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && inTo && live.current.picking) {
-        e.preventDefault();
-        e.stopPropagation();
-        cursorRef.current.move(e.key === "ArrowDown" ? 1 : -1);
-      } else if (e.key === "Enter" && (inTo || (inBody && !e.shiftKey))) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (inBody) live.current.send();
-        else live.current.submitTo();
+    if (Platform.OS === "web") document.addEventListener("keydown", onKey, true);
+    return () => {
+      if (Platform.OS === "web") document.removeEventListener("keydown", onKey, true);
+      if (searchTimerRef.current !== null) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
       }
+      searchSeqRef.current += 1;
     };
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
   }, []);
 
   let flatIndex = -1;
@@ -174,7 +185,7 @@ export function NewChatContent({ onClose, initialContact, presentation }: {
         input={{
           ref: toRef,
           value: query,
-          onChangeText: setQuery,
+          onChangeText: handleQueryChange,
           placeholder: recipients.length === 0 ? "Name, number, or email" : "Add another",
           autoFocus: true,
           spellCheck: false,

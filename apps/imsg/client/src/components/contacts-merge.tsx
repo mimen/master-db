@@ -32,16 +32,16 @@ export function ContactsMerge({ onExit, onMerged, wide }: {
   const markNotDuplicate = useMarkNotDuplicate();
   const pairs = useMemo(() => (people ? findDuplicates(people) : []), [people]);
   const [index, setIndex] = useState(0);
-  const [keepOther, setKeepOther] = useState(false);
+  const [keepOtherFor, setKeepOtherFor] = useState<string | null>(null);
   const serviceOf = useMemo(() => serviceIndex(chats ?? []), [chats]);
   const at = Math.min(index, Math.max(0, pairs.length - 1));
   const pair = pairs[at];
+  const pairKey = pair ? `${pair.keep._id}:${pair.other._id}` : "";
+  const keepOther = pairKey !== "" && keepOtherFor === pairKey;
 
   useEffect(() => {
     if (people && pairs.length === 0) onExit();
   }, [people, pairs.length, onExit]);
-
-  useEffect(() => setKeepOther(false), [pair?.keep._id, pair?.other._id]);
 
   useEffect(() => {
     if (Platform.OS !== "web") return;
@@ -111,8 +111,8 @@ export function ContactsMerge({ onExit, onMerged, wide }: {
           Two contacts share this name. Merging keeps every handle and every conversation; nothing is deleted from Messages.
         </Text>
         <View style={[styles.cards, !wide && styles.cardsPhone]} accessibilityRole="radiogroup" accessibilityLabel="Which contact to keep">
-          <MergeCard person={pair.keep} kept={!keepOther} onKeep={() => setKeepOther(false)} serviceOf={serviceOf} />
-          <MergeCard person={pair.other} kept={keepOther} onKeep={() => setKeepOther(true)} serviceOf={serviceOf} />
+          <MergeCard person={pair.keep} kept={!keepOther} onKeep={() => setKeepOtherFor(null)} serviceOf={serviceOf} />
+          <MergeCard person={pair.other} kept={keepOther} onKeep={() => setKeepOtherFor(pairKey)} serviceOf={serviceOf} />
         </View>
         <SectionHeader title="After merging" />
         <Card>

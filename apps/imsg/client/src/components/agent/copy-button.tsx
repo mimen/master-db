@@ -1,6 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Platform, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { IconButton } from "@/components/ui/icon-button";
@@ -19,20 +19,32 @@ const gone = { opacity: 0, transform: [{ scale: 0.25 }], ...(Platform.OS === "we
 export function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
   const theme = useTheme();
   const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const attachCleanup = useCallback((node: View | null) => {
+    if (!node) return;
+    return () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
   return (
     <IconButton
       label={copied ? "Copied" : label}
       onPress={() => {
-        Clipboard.setStringAsync(text).then(() => setCopied(true), () => showToast("Couldn't copy. Try again."));
+        Clipboard.setStringAsync(text).then(() => {
+          setCopied(true);
+          if (timerRef.current !== null) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => {
+            timerRef.current = null;
+            setCopied(false);
+          }, COPIED_MS);
+        }, () => showToast("Couldn't copy. Try again."));
       }}
     >
       {({ active }) => (
-        <View style={styles.glyphs}>
+        <View ref={attachCleanup} style={styles.glyphs}>
           <View style={[styles.glyph, swap, copied ? gone : shown]}>
             <Ionicons name="copy-outline" size={14} color={active ? theme.text : theme.icon} />
           </View>

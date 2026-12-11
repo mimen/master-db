@@ -1,311 +1,195 @@
 # Comma `useEffect` / `useLayoutEffect` Scoreboard
 
-Baseline measured on `origin/main` (`e7958f75`) across all 319 non-test `.ts`/`.tsx` files in `apps/imsg/client/src` via TypeScript AST (`apps/imsg/scripts/use-effect-ratchet.test.ts`).
+Measured across all non-test `.ts`/`.tsx` files in `apps/imsg/client/src` via the TypeScript AST ratchet (`apps/imsg/scripts/use-effect-ratchet.test.ts`).
 
-## Summary by category (baseline)
+- **Baseline (`origin/main` `e7958f75`)**: **196 `useEffect` + 8 `useLayoutEffect` = 204** across **82 / 319** files.
+- **After PRs 1–9 (`cue/09-remaining-components-and-final-audit`)**: **125 `useEffect` + 5 `useLayoutEffect` = 130** across **69 / 321** files.
+- **Total eliminated**: **-71 `useEffect` (-36.2%)**, **-3 `useLayoutEffect` (-37.5%)**, **-74 total (-36.3%)**, **13 files driven to 0 effects**.
 
-| Category | Count | Share | Target disposition |
-|---|---:|---:|---|
-| `derived-state` | 27 | 13.2% | Replace with render-time computation, `useMemo`, `useEffectEvent`, or direct state |
-| `prop-to-state` | 18 | 8.8% | Replace with render-time derivation, controlled props, or reducer transitions |
-| `reset-on-id` | 13 | 6.4% | Replace with React `key` resets, event handlers, or render-time previous-prop reset |
-| `event-chain` | 26 | 12.7% | Move into user/data event handlers or imperative callbacks |
-| `data-subscription` | 36 | 17.6% | Replace with `useSyncExternalStore`, `React.lazy`, or consolidated subscriptions |
-| `external-system` | 84 | 41.2% | Keep genuine external-system syncs (DOM/window listeners, scroll/focus, Reanimated, media, native bridges); convert ref-bound DOM hooks where cleaner |
-| **Total** | **204** (196 `useEffect`, 8 `useLayoutEffect`) | **100.0%** | Across **82** non-test files (237 files at 0) |
+## Summary by category (before vs after)
 
-## File scoreboard (sorted by total calls)
+| Category | Baseline | After | Delta | Notes |
+|---|---:|---:|---:|---|
+| `derived-state` | 27 | 3 | -24 | Remaining 3 are external store publications (`publishQueuePosition`, `publishRenderedOrder` x2) |
+| `prop-to-state` | 18 | 1 | -17 | Remaining 1 is `PhoneThread` route-to-workspace ref bridge |
+| `reset-on-id` | 13 | 1 | -12 | Remaining 1 is `useMessageWindow` generation/subscription teardown on conversation/anchor change |
+| `event-chain` | 26 | 8 | -18 | Remaining 8 are side-effect boundaries (`readChat`, `ActionSheetModal`/`TapbackTray` preload, `MorphSendButton` prop timer, `useSlowSend`, `QueuedReceipt` parent latch, `useSendWaiting` timer, `useAirtableSearch` debounce, `useLiveFollow`) |
+| `data-subscription` | 36 | 25 | -11 | Remaining 25 are genuine live event-bus subscriptions, imperative Convex/HTTP fetches (`useQuery`, `loadMore`, `fetch`, `onTriageSettling`, `onFillComposer`, `onSelectChat`, `onOpenThreadSearch`, `onOpenAgentPane`), or optimistic-store retirement hooks (`pending-renames`, `pending-scheduled`) |
+| `external-system` | 84 | 92 | +8 | Reclassified + genuine external syncs: Reanimated drivers (22), DOM/window listeners & keyboard runtimes (20), scroll/focus/DOM layout sync (14), timers & media/audio/video shims (14), native/storage/router/badge bridges (22) |
+| **Total** | **204** (196E / 8L) | **130** (125E / 5L) | **-74** (-71E / -3L) | **82 -> 69** files with effects (13 files reached 0) |
 
-| File | `useEffect` | `useLayoutEffect` | Total | Non-external | External |
-|---|---:|---:|---:|---:|---:|
-| `components/composer.tsx` | 17 | 0 | 17 | 10 | 7 |
-| `components/messages-workspace.tsx` | 15 | 0 | 15 | 13 | 2 |
-| `components/thread-view.tsx` | 12 | 1 | 13 | 8 | 5 |
-| `components/conversation-list-pane.tsx` | 11 | 0 | 11 | 8 | 3 |
-| `components/mail-workspace.tsx` | 9 | 0 | 9 | 8 | 1 |
-| `components/desktop-shell-provider.tsx` | 8 | 0 | 8 | 6 | 2 |
-| `lib/reanimated.web.tsx` | 3 | 3 | 6 | 1 | 5 |
-| `components/suggestion-shelf.tsx` | 5 | 0 | 5 | 3 | 2 |
-| `components/command-palette.tsx` | 4 | 0 | 4 | 2 | 2 |
-| `components/ui/dropdown.tsx` | 4 | 0 | 4 | 1 | 3 |
-| `hooks/use-messages.ts` | 4 | 0 | 4 | 3 | 1 |
-| `lib/toast.tsx` | 4 | 0 | 4 | 3 | 1 |
-| `lib/web-router/index.web.tsx` | 3 | 1 | 4 | 4 | 0 |
-| `components/agent/agent-transcript.tsx` | 3 | 0 | 3 | 2 | 1 |
-| `components/contacts-merge.tsx` | 3 | 0 | 3 | 2 | 1 |
-| `components/motion/morph-send-button.tsx` | 3 | 0 | 3 | 1 | 2 |
-| `components/new-chat-content.tsx` | 3 | 0 | 3 | 2 | 1 |
-| `components/tapback-tray.tsx` | 3 | 0 | 3 | 1 | 2 |
-| `lib/web-shims/audio.web.ts` | 3 | 0 | 3 | 1 | 2 |
-| `components/agent/agent-input.tsx` | 2 | 0 | 2 | 0 | 2 |
-| `components/agent/use-pane-chat.ts` | 2 | 0 | 2 | 2 | 0 |
-| `components/bubble.tsx` | 2 | 0 | 2 | 2 | 0 |
-| `components/chat-row.tsx` | 2 | 0 | 2 | 0 | 2 |
-| `components/conversations/use-conversation-list-keyboard.ts` | 2 | 0 | 2 | 1 | 1 |
-| `components/conversations/use-conversation-list-viewport.ts` | 2 | 0 | 2 | 0 | 2 |
-| `components/conversations/use-conversation-search.ts` | 2 | 0 | 2 | 2 | 0 |
-| `components/motion/blur-swap.tsx` | 1 | 1 | 2 | 1 | 1 |
-| `components/motion/rolling-number.tsx` | 2 | 0 | 2 | 0 | 2 |
-| `components/palette/palette-list.tsx` | 2 | 0 | 2 | 1 | 1 |
-| `components/search-content.tsx` | 2 | 0 | 2 | 2 | 0 |
-| `components/settings-content.tsx` | 2 | 0 | 2 | 2 | 0 |
-| `components/today-header.tsx` | 2 | 0 | 2 | 0 | 2 |
-| `hooks/use-agent-toasts.ts` | 2 | 0 | 2 | 2 | 0 |
-| `hooks/use-chats.ts` | 2 | 0 | 2 | 1 | 1 |
-| `hooks/use-composer-draft.ts` | 2 | 0 | 2 | 2 | 0 |
-| `hooks/use-message-window.ts` | 2 | 0 | 2 | 2 | 0 |
-| `lib/convex.fixture.ts` | 2 | 0 | 2 | 2 | 0 |
-| `lib/web-shims/video.web.tsx` | 2 | 0 | 2 | 0 | 2 |
-| `app/_layout.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `app/agent.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/agent/agent-pane.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/agent/copy-button.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/agent/question-card.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `components/agent/use-live-follow.ts` | 1 | 0 | 1 | 0 | 1 |
-| `components/chat-info-content.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/compose-sheet.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `components/contacts-list-pane.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/contacts-theme.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `components/contacts-ui.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `components/conversation-filters-panel.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `components/desktop-split.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `components/empty-state.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `components/forward-content.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/later-picker.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/lazy-surfaces.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/link-preview-card.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/motion/collapse.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `components/motion/liquid-tabs.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `components/overlay-shell.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `components/person-relationship.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/release-update-banners.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `components/schedule-editor.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/sidebar/sidebar-header.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/state-strip.tsx` | 1 | 0 | 1 | 1 | 0 |
-| `components/typing-indicator.tsx` | 1 | 0 | 1 | 0 | 1 |
-| `hooks/use-ai.ts` | 1 | 0 | 1 | 0 | 1 |
-| `hooks/use-airtable-search.ts` | 1 | 0 | 1 | 1 | 0 |
-| `hooks/use-guest-lists.ts` | 1 | 0 | 1 | 1 | 0 |
-| `hooks/use-keyboard-height.ts` | 1 | 0 | 1 | 1 | 0 |
-| `hooks/use-receive-sound.ts` | 1 | 0 | 1 | 0 | 1 |
-| `hooks/use-today.ts` | 1 | 0 | 1 | 0 | 1 |
-| `lib/app-badge.native.ts` | 1 | 0 | 1 | 0 | 1 |
-| `lib/app-badge.ts` | 1 | 0 | 1 | 0 | 1 |
-| `lib/convex-commands.ts` | 1 | 0 | 1 | 0 | 1 |
-| `lib/native-update.native.ts` | 1 | 0 | 1 | 0 | 1 |
-| `lib/pending-renames.ts` | 1 | 0 | 1 | 1 | 0 |
-| `lib/pending-scheduled.ts` | 1 | 0 | 1 | 1 | 0 |
-| `lib/pending-sends.ts` | 1 | 0 | 1 | 1 | 0 |
-| `lib/presence-api.ts` | 1 | 0 | 1 | 0 | 1 |
-| `lib/use-web-context-menu.ts` | 1 | 0 | 1 | 0 | 1 |
-| `lib/web-shims/image.web.tsx` | 0 | 1 | 1 | 0 | 1 |
-| `lib/web-shims/safe-area.web.tsx` | 0 | 1 | 1 | 0 | 1 |
+## File scoreboard (before vs after)
 
-## Complete call-site inventory (204 calls)
+| File | Before (E / L) | After (E / L) | Delta | PR |
+|---|---:|---:|---:|---|
+| `components/composer.tsx` | 17 / 0 | 6 / 0 | -11 | PR 2 |
+| `components/messages-workspace.tsx` | 15 / 0 | 7 / 0 | -8 | PR 3 |
+| `components/thread-view.tsx` | 12 / 1 | 8 / 0 | -4E / -1L | PR 4 |
+| `components/conversation-list-pane.tsx` | 11 / 0 | 6 / 0 | -5 | PR 5 |
+| `components/mail-workspace.tsx` | 9 / 0 | 5 / 0 | -4 | PR 6 |
+| `components/desktop-shell-provider.tsx` | 8 / 0 | 5 / 0 | -3 | PR 3 |
+| `lib/reanimated.web.tsx` | 3 / 3 | 3 / 2 | -1L | PR 8 |
+| `components/suggestion-shelf.tsx` | 5 / 0 | 3 / 0 | -2 | PR 7 |
+| `components/command-palette.tsx` | 4 / 0 | 2 / 0 | -2 | PR 7 |
+| `components/ui/dropdown.tsx` | 4 / 0 | 2 / 0 | -2 | PR 7 |
+| `hooks/use-messages.ts` | 4 / 0 | 2 / 0 | -2 | PR 4 |
+| `lib/toast.tsx` | 4 / 0 | 2 / 0 | -2 | PR 7 |
+| `lib/web-router/index.web.tsx` | 3 / 1 | 2 / 1 | -1 | PR 8 |
+| `components/agent/agent-transcript.tsx` | 3 / 0 | 2 / 0 | -1 | PR 5 |
+| `components/contacts-merge.tsx` | 3 / 0 | 2 / 0 | -1 | PR 9 |
+| `components/new-chat-content.tsx` | 3 / 0 | 1 / 0 | -2 | PR 9 |
+| `components/tapback-tray.tsx` | 3 / 0 | 2 / 0 | -1 | PR 9 |
+| `components/agent/agent-input.tsx` | 2 / 0 | **0 / 0** | -2 | PR 9 |
+| `components/chat-row.tsx` | 2 / 0 | 1 / 0 | -1 | PR 8 |
+| `components/conversations/use-conversation-list-keyboard.ts` | 2 / 0 | 1 / 0 | -1 | PR 5 |
+| `components/conversations/use-conversation-search.ts` | 2 / 0 | **0 / 0** | -2 | PR 5 |
+| `components/palette/palette-list.tsx` | 2 / 0 | **0 / 0** | -2 | PR 7 |
+| `components/search-content.tsx` | 2 / 0 | 1 / 0 | -1 | PR 9 |
+| `hooks/use-agent-toasts.ts` | 2 / 0 | 1 / 0 | -1 | PR 8 |
+| `lib/convex.fixture.ts` | 2 / 0 | 1 / 0 | -1 | PR 8 |
+| `components/agent/copy-button.tsx` | 1 / 0 | **0 / 0** | -1 | PR 9 |
+| `components/later-picker.tsx` | 1 / 0 | **0 / 0** | -1 | PR 8 |
+| `components/lazy-surfaces.tsx` | 1 / 0 | **0 / 0** | -1 | PR 8 |
+| `components/person-relationship.tsx` | 1 / 0 | **0 / 0** | -1 | PR 9 |
+| `components/schedule-editor.tsx` | 1 / 0 | **0 / 0** | -1 | PR 9 |
+| `components/sidebar/sidebar-header.tsx` | 1 / 0 | **0 / 0** | -1 | PR 8 |
+| `components/state-strip.tsx` | 1 / 0 | **0 / 0** | -1 | PR 5 |
+| `hooks/use-keyboard-height.ts` | 1 / 0 | **0 / 0** | -1 | PR 2 |
+| `lib/use-web-context-menu.ts` | 1 / 0 | **0 / 0** | -1 | PR 8 |
+| `lib/web-shims/image.web.tsx` | 0 / 1 | **0 / 0** | -1L | PR 8 |
+| *(47 unchanged files with only surviving effects)* | 66 / 2 | 66 / 2 | 0 | — |
 
-| File | Line | Hook | Category | Purpose |
-|---|---:|---|---|---|
-| `components/composer.tsx` | 155 | `useEffect` | `external-system` | Reanimated spring opacity for reply/edit bar |
-| `components/composer.tsx` | 211 | `useEffect` | `event-chain` | Debounced contact search in share-contact sheet |
-| `components/composer.tsx` | 227 | `useEffect` | `reset-on-id` | Reset contact search query when sheet closes |
-| `components/composer.tsx` | 340 | `useEffect` | `data-subscription` | Native Keyboard show/hide listener (share via useSyncExternalStore) |
-| `components/composer.tsx` | 352 | `useEffect` | `event-chain` | SENT_HOLD_MS timer resetting sendStatus to idle |
-| `components/composer.tsx` | 371 | `useEffect` | `external-system` | Unmount cleanup of pending attachment object URLs |
-| `components/composer.tsx` | 379 | `useEffect` | `reset-on-id` | Reset composer state, draft, and attachments on conversationId change |
-| `components/composer.tsx` | 390 | `useEffect` | `prop-to-state` | Copy editing.text into composer text state |
-| `components/composer.tsx` | 400 | `useEffect` | `data-subscription` | Subscribe to onFillComposer event bus for conversationId |
-| `components/composer.tsx` | 416 | `useEffect` | `external-system` | Register composer focus target (convertible to React 19 ref cleanup) |
-| `components/composer.tsx` | 420 | `useEffect` | `external-system` | Web textarea keydown listener (Enter/Tab mention/send) |
-| `components/composer.tsx` | 497 | `useEffect` | `external-system` | Web textarea scrollHeight auto-resize DOM sync |
-| `components/composer.tsx` | 516 | `useEffect` | `derived-state` | Clear sentText ref when text diverges from last sent |
-| `components/composer.tsx` | 669 | `useEffect` | `reset-on-id` | Reset stagedDraftAttachments set on conversationId change |
-| `components/composer.tsx` | 670 | `useEffect` | `event-chain` | Stage fresh remote draft attachments into pending list |
-| `components/composer.tsx` | 686 | `useEffect` | `external-system` | Web drag-and-drop file listeners on composer container/pane |
-| `components/composer.tsx` | 991 | `useEffect` | `external-system` | Web Escape key listener while recording voice note |
-| `components/messages-workspace.tsx` | 110 | `useEffect` | `data-subscription` | Subscribe to onSelectChat event bus |
-| `components/messages-workspace.tsx` | 118 | `useEffect` | `prop-to-state` | Mirror shellSelection into local selectedId/jumpTarget/intent |
-| `components/messages-workspace.tsx` | 131 | `useEffect` | `derived-state` | Push messages rail snapshot to desktop shell |
-| `components/messages-workspace.tsx` | 135 | `useEffect` | `data-subscription` | Register messages workspace actions with desktop shell |
-| `components/messages-workspace.tsx` | 175 | `useEffect` | `derived-state` | Publish queuePosition(order, selectedId) to external store |
-| `components/messages-workspace.tsx` | 184 | `useEffect` | `derived-state` | Compute nextRef.current = advanceTarget(order, selectedId) |
-| `components/messages-workspace.tsx` | 192 | `useEffect` | `derived-state` | Ref-mirror orderRef.current = order |
-| `components/messages-workspace.tsx` | 212 | `useEffect` | `data-subscription` | Subscribe to onTriageSettling(advanceFrom) |
-| `components/messages-workspace.tsx` | 215 | `useEffect` | `derived-state` | Ref-mirror allChatsRef and renderedRef |
-| `components/messages-workspace.tsx` | 219 | `useEffect` | `prop-to-state` | Compute held conversation on selectedId/state/type change |
-| `components/messages-workspace.tsx` | 228 | `useEffect` | `data-subscription` | Subscribe to onTriageSettling to clear held |
-| `components/messages-workspace.tsx` | 246 | `useEffect` | `derived-state` | Ref-mirror selected/state/openChat/overlays for keyboard runtime |
-| `components/messages-workspace.tsx` | 252 | `useEffect` | `external-system` | Install web keyboard runtime handlers while active |
-| `components/messages-workspace.tsx` | 440 | `useEffect` | `prop-to-state` | Notify parent onChange when routeConversation changes |
-| `components/messages-workspace.tsx` | 453 | `useEffect` | `external-system` | Reanimated entrance spring for detail pane |
-| `components/thread-view.tsx` | 156 | `useEffect` | `event-chain` | Preload ActionSheetModal and TapbackTray on mount |
-| `components/thread-view.tsx` | 240 | `useEffect` | `reset-on-id` | Reset replyTo/editing/searchOpen/searchText on conversationId change |
-| `components/thread-view.tsx` | 248 | `useEffect` | `event-chain` | Mark conversation read on open/activation |
-| `components/thread-view.tsx` | 255 | `useEffect` | `data-subscription` | Fetch chatInfo participants when headerChat absent |
-| `components/thread-view.tsx` | 275 | `useEffect` | `data-subscription` | Subscribe to onOpenThreadSearch |
-| `components/thread-view.tsx` | 277 | `useEffect` | `external-system` | Register Escape closer while thread search is open |
-| `components/thread-view.tsx` | 307 | `useLayoutEffect` | `external-system` | Web scrollable node gutter + scroll listener for day chip |
-| `components/thread-view.tsx` | 327 | `useEffect` | `event-chain` | Mark newly arrived inbound messages read while open |
-| `components/thread-view.tsx` | 380 | `useEffect` | `reset-on-id` | Reset matchIndex to 0 when searchText changes |
-| `components/thread-view.tsx` | 383 | `useEffect` | `external-system` | Scroll thread list to active search match index |
-| `components/thread-view.tsx` | 394 | `useEffect` | `external-system` | Scroll thread list to jumpTarget message guid |
-| `components/thread-view.tsx` | 408 | `useEffect` | `external-system` | Scroll thread list to first unread message when >=4 unread |
-| `components/thread-view.tsx` | 1035 | `useEffect` | `prop-to-state` | Mirror name prop into shown state in ThreadHeader |
-| `components/conversation-list-pane.tsx` | 85 | `useEffect` | `data-subscription` | 60s setInterval clock for relative timestamps (share via useSyncExternalStore) |
-| `components/conversation-list-pane.tsx` | 166 | `useEffect` | `derived-state` | Ref-mirror selectLensRef and lensRef |
-| `components/conversation-list-pane.tsx` | 170 | `useEffect` | `external-system` | Hydrate persisted inbox filters on mount |
-| `components/conversation-list-pane.tsx` | 176 | `useEffect` | `event-chain` | Consume store.pending view switch request |
-| `components/conversation-list-pane.tsx` | 183 | `useEffect` | `external-system` | Web Cmd/Ctrl+1..N lens shortcut listener on window |
-| `components/conversation-list-pane.tsx` | 200 | `useEffect` | `data-subscription` | Subscribe to onTriageResolved and onTriageUndo |
-| `components/conversation-list-pane.tsx` | 260 | `useEffect` | `derived-state` | Ref-mirror planRef for Today plan |
-| `components/conversation-list-pane.tsx` | 340 | `useEffect` | `derived-state` | Publish rendered advancing order to queue store |
-| `components/conversation-list-pane.tsx` | 341 | `useEffect` | `derived-state` | Clear published rendered order on unmount |
-| `components/conversation-list-pane.tsx` | 355 | `useEffect` | `external-system` | Scroll selected conversation row into viewport when index changes |
-| `components/conversation-list-pane.tsx` | 371 | `useEffect` | `derived-state` | Ref-mirror openChatRef = onOpenChat |
-| `components/mail-workspace.tsx` | 103 | `useEffect` | `derived-state` | Publish selectedId to mail-selection store |
-| `components/mail-workspace.tsx` | 109 | `useEffect` | `prop-to-state` | Mirror routed conversation id into local selection |
-| `components/mail-workspace.tsx` | 129 | `useEffect` | `event-chain` | Debounced Gmail server search on needle change |
-| `components/mail-workspace.tsx` | 178 | `useEffect` | `derived-state` | Ref-mirror live workspace snapshot for keyboard runtime |
-| `components/mail-workspace.tsx` | 190 | `useEffect` | `data-subscription` | Subscribe to onTriageSettling(advanceFrom) |
-| `components/mail-workspace.tsx` | 191 | `useEffect` | `external-system` | Install Mail web keyboard runtime while active |
-| `components/mail-workspace.tsx` | 437 | `useEffect` | `event-chain` | Auto-open reply composer when remote draft arrives |
-| `components/mail-workspace.tsx` | 453 | `useEffect` | `event-chain` | Mark email conversation read when opened |
-| `components/mail-workspace.tsx` | 718 | `useEffect` | `data-subscription` | Fetch inline cid image attachments as data URLs |
-| `components/desktop-shell-provider.tsx` | 133 | `useEffect` | `derived-state` | Close agent utility pane when agentHidden becomes true |
-| `components/desktop-shell-provider.tsx` | 144 | `useEffect` | `derived-state` | Ref-mirror agentOpen and autoOpen context |
-| `components/desktop-shell-provider.tsx` | 148 | `useEffect` | `event-chain` | Auto-open agent pane when selecting a chat that wants attention |
-| `components/desktop-shell-provider.tsx` | 157 | `useEffect` | `prop-to-state` | Sync route projection into shell reducer state |
-| `components/desktop-shell-provider.tsx` | 167 | `useEffect` | `external-system` | Install global keyboard dispatcher and native menu bridge |
-| `components/desktop-shell-provider.tsx` | 178 | `useEffect` | `data-subscription` | Subscribe to chat-info, person-pane, agent-pane, and overlay buses |
-| `components/desktop-shell-provider.tsx` | 231 | `useEffect` | `derived-state` | Ref-mirror latest shell state for shortcuts |
-| `components/desktop-shell-provider.tsx` | 258 | `useEffect` | `external-system` | Install contacts workspace keyboard runtime |
-| `lib/reanimated.web.tsx` | 383 | `useEffect` | `external-system` | Cancel shared value rAF animation on unmount |
-| `lib/reanimated.web.tsx` | 408 | `useLayoutEffect` | `derived-state` | Ref-mirror prepare/react callbacks in useAnimatedReaction |
-| `lib/reanimated.web.tsx` | 412 | `useEffect` | `external-system` | Subscribe to tracked SharedValues in useAnimatedReaction |
-| `lib/reanimated.web.tsx` | 551 | `useLayoutEffect` | `external-system` | Sync animated DOM styles from SharedValues before paint |
-| `lib/reanimated.web.tsx` | 580 | `useEffect` | `external-system` | Unsubscribe SharedValue listeners on unmount |
-| `lib/reanimated.web.tsx` | 590 | `useLayoutEffect` | `external-system` | Run web entering animation transition on mount |
-| `components/suggestion-shelf.tsx` | 78 | `useEffect` | `event-chain` | Delayed skeleton visibility timer while loading |
-| `components/suggestion-shelf.tsx` | 108 | `useEffect` | `reset-on-id` | Reset suggestion state when conversation/mode/model changes |
-| `components/suggestion-shelf.tsx` | 117 | `useEffect` | `data-subscription` | Consume precomputed suggestions or trigger auto fetch |
-| `components/suggestion-shelf.tsx` | 135 | `useEffect` | `external-system` | Invalidate in-flight suggestion request counter on unmount |
-| `components/suggestion-shelf.tsx` | 221 | `useEffect` | `external-system` | Web window keydown listener for alternate suggestion shortcuts |
-| `components/command-palette.tsx` | 135 | `useEffect` | `event-chain` | Debounced message + contact search on searchText change |
-| `components/command-palette.tsx` | 181 | `useEffect` | `reset-on-id` | Reset palette list selection cursor when query changes |
-| `components/command-palette.tsx` | 258 | `useEffect` | `external-system` | Web keyboard navigation listener (ArrowUp/Down/Enter) |
-| `components/command-palette.tsx` | 368 | `useEffect` | `external-system` | Reanimated entrance spring for palette dialog |
-| `components/ui/dropdown.tsx` | 109 | `useEffect` | `external-system` | Web keyboard open listener on dropdown trigger |
-| `components/ui/dropdown.tsx` | 207 | `useEffect` | `external-system` | Web keyboard navigation listener while menu visible |
-| `components/ui/dropdown.tsx` | 223 | `useEffect` | `reset-on-id` | Reset measured size, progress, and pointerMoved when hidden |
-| `components/ui/dropdown.tsx` | 233 | `useEffect` | `external-system` | Reanimated spring open + DOM focus once menu is placed |
-| `hooks/use-messages.ts` | 50 | `useEffect` | `external-system` | Perf instrumentation markOpenRendered after first paint |
-| `hooks/use-messages.ts` | 58 | `useEffect` | `derived-state` | Retire confirmed pending sends against mirrored messages |
-| `hooks/use-messages.ts` | 111 | `useEffect` | `reset-on-id` | Reset optimistic edits map on conversationId change |
-| `hooks/use-messages.ts` | 112 | `useEffect` | `derived-state` | Retire settled optimistic edits against selected messages |
-| `lib/toast.tsx` | 52 | `useEffect` | `data-subscription` | Register focused screen toast anchor |
-| `lib/toast.tsx` | 92 | `useEffect` | `data-subscription` | Native Keyboard frame listener (share via useSyncExternalStore) |
-| `lib/toast.tsx` | 102 | `useEffect` | `data-subscription` | Subscribe to module-level showToast listener |
-| `lib/toast.tsx` | 115 | `useEffect` | `external-system` | Reanimated toast enter/exit spring + clear callback |
-| `lib/web-router/index.web.tsx` | 38 | `useEffect` | `data-subscription` | Load async lazy route screen module |
-| `lib/web-router/index.web.tsx` | 62 | `useEffect` | `event-chain` | Redirect component calling router.replace(href) |
-| `lib/web-router/index.web.tsx` | 188 | `useLayoutEffect` | `prop-to-state` | Push Stack.Screen options into header options store |
-| `lib/web-router/index.web.tsx` | 192 | `useEffect` | `prop-to-state` | Clear Stack.Screen options store on unmount |
-| `components/agent/agent-transcript.tsx` | 305 | `useEffect` | `external-system` | Dispose delayed status timer on unmount |
-| `components/agent/agent-transcript.tsx` | 306 | `useEffect` | `event-chain` | Sync key/value into DelayedStatus controller |
-| `components/agent/agent-transcript.tsx` | 322 | `useEffect` | `data-subscription` | 1s elapsed timer interval (share via useSyncExternalStore) |
-| `components/contacts-merge.tsx` | 40 | `useEffect` | `prop-to-state` | Exit merge flow when duplicate pairs drop to 0 |
-| `components/contacts-merge.tsx` | 44 | `useEffect` | `reset-on-id` | Reset keepOther toggle when active pair changes |
-| `components/contacts-merge.tsx` | 46 | `useEffect` | `external-system` | Web j/k keyboard navigation listener for merge pairs |
-| `components/motion/morph-send-button.tsx` | 48 | `useEffect` | `event-chain` | CHECK_HOLD_MS timer expiring sent checkmark |
-| `components/motion/morph-send-button.tsx` | 55 | `useEffect` | `external-system` | Reanimated spring for disabled opacity |
-| `components/motion/morph-send-button.tsx` | 95 | `useEffect` | `external-system` | Reanimated repeating spinner rotation |
-| `components/new-chat-content.tsx` | 57 | `useEffect` | `event-chain` | Debounced contact search on needle change |
-| `components/new-chat-content.tsx` | 93 | `useEffect` | `reset-on-id` | Reset palette selection cursor on needle change |
-| `components/new-chat-content.tsx` | 147 | `useEffect` | `external-system` | Web keyboard navigation/submit listener for new chat |
-| `components/tapback-tray.tsx` | 133 | `useEffect` | `derived-state` | Ref-mirror keyState for tapback keyboard handler |
-| `components/tapback-tray.tsx` | 137 | `useEffect` | `external-system` | Reanimated entrance spring for tapback tray |
-| `components/tapback-tray.tsx` | 141 | `useEffect` | `external-system` | Web focus active button + capture keydown listener |
-| `lib/web-shims/audio.web.ts` | 178 | `useEffect` | `external-system` | Replace HTMLAudioElement source when uri changes |
-| `lib/web-shims/audio.web.ts` | 185 | `useEffect` | `external-system` | Release HTMLAudioElement on unmount |
-| `lib/web-shims/audio.web.ts` | 394 | `useEffect` | `data-subscription` | Poll/subscribe MediaRecorder status at intervalMs |
-| `components/agent/agent-input.tsx` | 116 | `useEffect` | `external-system` | Register agent-input focus target (convertible to ref cleanup) |
-| `components/agent/agent-input.tsx` | 118 | `useEffect` | `external-system` | Web textarea keydown/paste/drop listeners on agent input |
-| `components/agent/use-pane-chat.ts` | 28 | `useEffect` | `data-subscription` | Subscribe to onOpenAgentPane requested chat bus |
-| `components/agent/use-pane-chat.ts` | 70 | `useEffect` | `event-chain` | Mark unseen agent chat seen when watched |
-| `components/bubble.tsx` | 244 | `useEffect` | `event-chain` | SLOW_SEND_MS timer showing slow send indicator |
-| `components/bubble.tsx` | 466 | `useEffect` | `prop-to-state` | Notify parent onWaiting(true) when waiting becomes true |
-| `components/chat-row.tsx` | 204 | `useEffect` | `external-system` | Web hover/focus-within DOM listeners on chat row |
-| `components/chat-row.tsx` | 248 | `useEffect` | `external-system` | Reanimated swipe offset reset/slideHome sync |
-| `components/conversations/use-conversation-list-keyboard.ts` | 37 | `useEffect` | `external-system` | Register list-search focus target |
-| `components/conversations/use-conversation-list-keyboard.ts` | 43 | `useEffect` | `data-subscription` | Register list keyboard navigation adapter |
-| `components/conversations/use-conversation-list-viewport.ts` | 78 | `useEffect` | `external-system` | Scroll list to top when viewKey changes |
-| `components/conversations/use-conversation-list-viewport.ts` | 85 | `useEffect` | `external-system` | Restore web scrollTop via rAF after renderedChats update |
-| `components/conversations/use-conversation-search.ts` | 63 | `useEffect` | `derived-state` | Ref-mirror filtersRef = args |
-| `components/conversations/use-conversation-search.ts` | 69 | `useEffect` | `event-chain` | Debounced deep message search on normalizedQuery |
-| `components/motion/blur-swap.tsx` | 27 | `useLayoutEffect` | `derived-state` | Ref-mirror rendered.current = children |
-| `components/motion/blur-swap.tsx` | 84 | `useEffect` | `external-system` | Reanimated spring for enter/exit blur swap |
-| `components/motion/rolling-number.tsx` | 28 | `useEffect` | `external-system` | Reanimated width spring when digit count changes |
-| `components/motion/rolling-number.tsx` | 58 | `useEffect` | `external-system` | Reanimated vertical digit roll spring |
-| `components/palette/palette-list.tsx` | 45 | `useEffect` | `derived-state` | Clamp selectedIndex when keys.length shrinks |
-| `components/palette/palette-list.tsx` | 51 | `useEffect` | `external-system` | Scroll active palette row into view on selectedIndex change |
-| `components/search-content.tsx` | 44 | `useEffect` | `prop-to-state` | Copy initialQuery prop into query state |
-| `components/search-content.tsx` | 60 | `useEffect` | `event-chain` | Debounced search on query/scope/platform change |
-| `components/settings-content.tsx` | 173 | `useEffect` | `data-subscription` | Fetch Slack channels action for accountId |
-| `components/settings-content.tsx` | 351 | `useEffect` | `event-chain` | Preload ActionSheetModal on settings mount |
-| `components/today-header.tsx` | 16 | `useEffect` | `external-system` | Reanimated repeating refresh spin animation |
-| `components/today-header.tsx` | 66 | `useEffect` | `external-system` | Reanimated repeating progress sweep animation |
-| `hooks/use-agent-toasts.ts` | 32 | `useEffect` | `derived-state` | Ref-mirror latest directory and lookingAt |
-| `hooks/use-agent-toasts.ts` | 36 | `useEffect` | `event-chain` | Emit arrival toast when new agent summary arrives |
-| `hooks/use-chats.ts` | 41 | `useEffect` | `data-subscription` | Auto-load next paginated conversations page while CanLoadMore |
-| `hooks/use-chats.ts` | 53 | `useEffect` | `external-system` | Persist exhausted chat snapshot to localStorage |
-| `hooks/use-composer-draft.ts` | 18 | `useEffect` | `data-subscription` | Create/dispose Convex draft sync session per conversationId |
-| `hooks/use-composer-draft.ts` | 43 | `useEffect` | `prop-to-state` | Feed incoming remote draft text into draft sync session |
-| `hooks/use-message-window.ts` | 29 | `useEffect` | `reset-on-id` | Reset window state and subscriptions on conversation/around/target change |
-| `hooks/use-message-window.ts` | 48 | `useEffect` | `prop-to-state` | Merge incoming Convex batch into windowed messages state |
-| `lib/convex.fixture.ts` | 162 | `useEffect` | `data-subscription` | Fixture useQuery subscription (replaceable with useSyncExternalStore) |
-| `lib/convex.fixture.ts` | 216 | `useEffect` | `data-subscription` | Fixture connection state subscription (useSyncExternalStore) |
-| `lib/web-shims/video.web.tsx` | 70 | `useEffect` | `external-system` | Replace HTMLVideoElement source when uri changes |
-| `lib/web-shims/video.web.tsx` | 78 | `useEffect` | `external-system` | Pause HTMLVideoElement on unmount |
-| `app/_layout.tsx` | 46 | `useEffect` | `external-system` | One-shot app boot hydration, shell bridge, and global file-drop guard |
-| `app/agent.tsx` | 21 | `useEffect` | `prop-to-state` | Close standalone agent screen when disabled on narrow layout |
-| `components/agent/agent-pane.tsx` | 66 | `useEffect` | `data-subscription` | Track visible agent chatId in module store |
-| `components/agent/copy-button.tsx` | 22 | `useEffect` | `event-chain` | COPIED_MS timer resetting copied state |
-| `components/agent/question-card.tsx` | 89 | `useEffect` | `external-system` | Web window digit shortcut listener for agent questions |
-| `components/agent/use-live-follow.ts` | 34 | `useEffect` | `external-system` | Web wheel listener detecting user scroll session |
-| `components/chat-info-content.tsx` | 124 | `useEffect` | `data-subscription` | Load chat info on mount/conversationId |
-| `components/compose-sheet.tsx` | 58 | `useEffect` | `external-system` | Web Escape capture/closer for compose sheet |
-| `components/contacts-list-pane.tsx` | 89 | `useEffect` | `prop-to-state` | Auto-select first contact when wide and none selected |
-| `components/contacts-theme.tsx` | 19 | `useEffect` | `external-system` | Reanimated entrance spring for contacts detail |
-| `components/contacts-ui.tsx` | 79 | `useEffect` | `external-system` | Reanimated spring for Toggle thumb position |
-| `components/conversation-filters-panel.tsx` | 149 | `useEffect` | `external-system` | Reanimated scale/opacity spring for filter popover |
-| `components/desktop-split.tsx` | 66 | `useEffect` | `external-system` | Reanimated slide width timing + mounted state toggle |
-| `components/empty-state.tsx` | 70 | `useEffect` | `external-system` | Delayed spinner visibility timer on mount |
-| `components/forward-content.tsx` | 58 | `useEffect` | `prop-to-state` | Close wide forward overlay if forwarded text is empty |
-| `components/later-picker.tsx` | 8 | `useEffect` | `data-subscription` | Subscribe to onPickRequest bus (useSyncExternalStore) |
-| `components/lazy-surfaces.tsx` | 28 | `useEffect` | `data-subscription` | Load deferred surface chunk into state |
-| `components/link-preview-card.tsx` | 27 | `useEffect` | `data-subscription` | Fetch and cache link preview metadata for url |
-| `components/motion/collapse.tsx` | 27 | `useEffect` | `external-system` | Reanimated collapse spring + completion callback |
-| `components/motion/liquid-tabs.tsx` | 49 | `useEffect` | `external-system` | Reanimated liquid indicator left/right spring |
-| `components/overlay-shell.tsx` | 80 | `useEffect` | `external-system` | Reanimated modal enter/exit spring + unmount callback |
-| `components/person-relationship.tsx` | 176 | `useEffect` | `prop-to-state` | Mirror notes prop into draft state |
-| `components/release-update-banners.tsx` | 130 | `useEffect` | `external-system` | Reanimated entrance spring for update banner |
-| `components/schedule-editor.tsx` | 41 | `useEffect` | `reset-on-id` | Reset schedule form fields when editor opens |
-| `components/sidebar/sidebar-header.tsx` | 22 | `useEffect` | `data-subscription` | Subscribe to watchDesktopFullscreen (useSyncExternalStore) |
-| `components/state-strip.tsx` | 30 | `useEffect` | `data-subscription` | 60s setInterval clock (share via useSyncExternalStore) |
-| `components/typing-indicator.tsx` | 79 | `useEffect` | `external-system` | Reanimated pulsing dot opacity animation |
-| `hooks/use-ai.ts` | 27 | `useEffect` | `external-system` | Expiry timeout re-evaluating agent heartbeat freshness |
-| `hooks/use-airtable-search.ts` | 41 | `useEffect` | `event-chain` | Debounced Airtable search action on needle change |
-| `hooks/use-guest-lists.ts` | 9 | `useEffect` | `data-subscription` | Load guest list events on mount |
-| `hooks/use-keyboard-height.ts` | 11 | `useEffect` | `data-subscription` | Native Keyboard height listener (share via useSyncExternalStore) |
-| `hooks/use-receive-sound.ts` | 10 | `useEffect` | `external-system` | Play receive sound side-effect on new inbound messages |
-| `hooks/use-today.ts` | 28 | `useEffect` | `external-system` | Midnight rollover timer updating Today window |
-| `lib/app-badge.native.ts` | 17 | `useEffect` | `external-system` | Sync unread count to native iOS/Android app icon badge |
-| `lib/app-badge.ts` | 9 | `useEffect` | `external-system` | Sync unread count to desktop/PWA navigator badge |
-| `lib/convex-commands.ts` | 113 | `useEffect` | `external-system` | Abort in-flight Convex command observers on unmount |
-| `lib/native-update.native.ts` | 36 | `useEffect` | `external-system` | Check Expo/iOS build release on mount and AppState active |
-| `lib/pending-renames.ts` | 65 | `useEffect` | `derived-state` | Retire confirmed pending renames against chats |
-| `lib/pending-scheduled.ts` | 61 | `useEffect` | `derived-state` | Retire confirmed pending scheduled sends against rows |
-| `lib/pending-sends.ts` | 464 | `useEffect` | `event-chain` | WAITING_AFTER_MS timer showing slow queued send banner |
-| `lib/presence-api.ts` | 33 | `useEffect` | `external-system` | Expiry timer clearing peer typing indicator at expiresAt |
-| `lib/use-web-context-menu.ts` | 19 | `useEffect` | `external-system` | Web contextmenu DOM event listener on element ref |
-| `lib/web-shims/image.web.tsx` | 60 | `useLayoutEffect` | `external-system` | Sync cached HTMLImageElement.complete state before paint |
-| `lib/web-shims/safe-area.web.tsx` | 95 | `useLayoutEffect` | `external-system` | Measure CSS env(safe-area-inset-*) probe + window resize listener |
+## Complete justification of all 130 surviving effects (125 `useEffect`, 5 `useLayoutEffect`)
+
+| File | Line | Hook | Justification |
+|---|---:|---|---|
+| `app/_layout.tsx` | 46 | `useEffect` | Boot side effects on mount: `restorePendingSends`, web release watcher, sound/service-worker startup |
+| `app/agent.tsx` | 21 | `useEffect` | Imperatively dismiss phone `/agent` route via `router.back`/`replace` if agent turns off or runner goes stale |
+| `components/agent/agent-pane.tsx` | 66 | `useEffect` | Publish active agent `chatId` to external `showAgentChat` module registry (with unmount cleanup) so toasts suppress the visible chat |
+| `components/agent/agent-transcript.tsx` | 306 | `useEffect` | Dispose vendored `createDelayedStatus` timers on unmount |
+| `components/agent/agent-transcript.tsx` | 307 | `useEffect` | Push `(key, value)` transitions into vendored `createDelayedStatus` timer machine |
+| `components/agent/question-card.tsx` | 89 | `useEffect` | Window capture `keydown` listener for `1..N` single-select question shortcuts |
+| `components/agent/use-live-follow.ts` | 34 | `useEffect` | Imperative scroll-to-end when live agent transcript appends while user is pinned to bottom |
+| `components/agent/use-pane-chat.ts` | 28 | `useEffect` | Subscribe to `onOpenAgentPane` cross-surface event bus in wide desktop shell |
+| `components/agent/use-pane-chat.ts` | 70 | `useEffect` | Trigger `agentApi.markSeen` Convex mutation when window is focused/visible and turn ended |
+| `components/bubble.tsx` | 244 | `useEffect` | `SLOW_SEND_MS` (1500 ms) timer before showing `"Sending…"` on an active send |
+| `components/bubble.tsx` | 466 | `useEffect` | Latch `onWaiting(true)` from mounted-only-when-queued `QueuedReceipt` child up to `Bubble` without subscribing every bubble to `useRouteStatus` |
+| `components/chat-info-content.tsx` | 124 | `useEffect` | Imperative `api.chatInfo` fetch on mount / `conversationId` change to refine directory summary |
+| `components/chat-row.tsx` | 250 | `useEffect` | Reanimated `offset.value` reset on recycled cell or spring-home after swipe settles |
+| `components/command-palette.tsx` | 284 | `useEffect` | Document/window capture `keydown` listeners for roving arrows/Enter and `⌘E` settle (plus unmount debounce cleanup) |
+| `components/command-palette.tsx` | 377 | `useEffect` | Reanimated `PaletteFrame` entrance spring (`shown.value = withSpring(1)`) |
+| `components/compose-sheet.tsx` | 58 | `useEffect` | Web Esc-swallow listener on overlay modal or `registerEscapeCloser` registration on docked/screen sheets |
+| `components/composer.tsx` | 155 | `useEffect` | Reanimated `GhostText` opacity spring |
+| `components/composer.tsx` | 436 | `useEffect` | Unmount cleanup revoking staged attachment `URL.createObjectURL` blobs and cancelling timers |
+| `components/composer.tsx` | 448 | `useEffect` | Subscribe to `onFillComposer(conversationId, ...)` external suggestion-fill bus |
+| `components/composer.tsx` | 554 | `useEffect` | Web `<textarea>` DOM `scrollHeight` auto-resize sync |
+| `components/composer.tsx` | 704 | `useEffect` | Web DOM `dragover`/`dragleave`/`drop`/`paste` file listeners on composer container and pane |
+| `components/composer.tsx` | 1011 | `useEffect` | Web window `Escape` listener cancelling active voice recording |
+| `components/contacts-list-pane.tsx` | 89 | `useEffect` | Auto-select first visible contact via `onSelectPerson` on desktop when list loads with no selection |
+| `components/contacts-merge.tsx` | 42 | `useEffect` | Call `onExit()` when live Convex query drops remaining duplicate pairs to 0 |
+| `components/contacts-merge.tsx` | 46 | `useEffect` | Window `keydown` listener for `j`/`k` duplicate pair navigation |
+| `components/contacts-theme.tsx` | 19 | `useEffect` | Reanimated `EnterFromBelow` spring on `motionKey` change |
+| `components/contacts-ui.tsx` | 79 | `useEffect` | Reanimated `ContactsSwitch` thumb slide spring |
+| `components/conversation-filters-panel.tsx` | 149 | `useEffect` | Reanimated popover/sheet entrance spring |
+| `components/conversation-list-pane.tsx` | 155 | `useEffect` | Async `hydrateInboxFilters()` from `AsyncStorage` once on mount |
+| `components/conversation-list-pane.tsx` | 162 | `useEffect` | Web window capture `keydown` listener for `⌘1..⌘9` lens chords |
+| `components/conversation-list-pane.tsx` | 179 | `useEffect` | Subscribe to `onTriageResolved` / `onTriageUndo` event bus |
+| `components/conversation-list-pane.tsx` | 316 | `useEffect` | Publish rendered `advancing` chat order to external `use-queue-position` store |
+| `components/conversation-list-pane.tsx` | 317 | `useEffect` | Clear external `use-queue-position` rendered order on unmount only (separate from L316 to avoid null flicker) |
+| `components/conversation-list-pane.tsx` | 331 | `useEffect` | Imperative `requestAnimationFrame(() => listRef.current?.scrollToOffset(0))` when selected chat jumps to top |
+| `components/conversations/use-conversation-list-keyboard.ts` | 65 | `useEffect` | Register desktop glide `ListAdapter` with keyboard controller |
+| `components/conversations/use-conversation-list-viewport.ts` | 78 | `useEffect` | Imperative `listRef.current?.scrollToOffset(0)` when `viewKey` changes |
+| `components/conversations/use-conversation-list-viewport.ts` | 85 | `useEffect` | Web scrollable node `ResizeObserver` / synthetic scroll thumb geometry sync |
+| `components/desktop-shell-provider.tsx` | 163 | `useEffect` | Commit projected Expo Router route into desktop shell store |
+| `components/desktop-shell-provider.tsx` | 167 | `useEffect` | Install global web keyboard shortcut dispatcher + Tauri native menu bridge |
+| `components/desktop-shell-provider.tsx` | 178 | `useEffect` | Subscribe to cross-workspace utility-pane buses (`person`, `scheduled`, `settings`, `agent`) |
+| `components/desktop-shell-provider.tsx` | 222 | `useEffect` | Sync utility-pane close when selected conversation disappears |
+| `components/desktop-shell-provider.tsx` | 275 | `useEffect` | Sync `document.title` with active workspace / unread count |
+| `components/desktop-split.tsx` | 66 | `useEffect` | Reanimated `DesktopAuxPane` width slide timing + post-close unmount |
+| `components/empty-state.tsx` | 70 | `useEffect` | 400 ms mount delay timer before showing `CenteredSpinner` |
+| `components/forward-content.tsx` | 58 | `useEffect` | Close desktop forward overlay via `onClose()` if opened with no forward payload |
+| `components/link-preview-card.tsx` | 27 | `useEffect` | Fetch OpenGraph link metadata for URL card |
+| `components/mail-workspace.tsx` | 110 | `useEffect` | Publish active mail `selectedId` to external `setMailSelection` store (with unmount cleanup) |
+| `components/mail-workspace.tsx` | 210 | `useEffect` | Subscribe to `onTriageSettling` to auto-advance to next mail thread |
+| `components/mail-workspace.tsx` | 266 | `useEffect` | Install Mail workspace keyboard runtime while desktop Mail tab is active |
+| `components/mail-workspace.tsx` | 481 | `useEffect` | Mark email thread read via `readChat` after initial unread fold state is fixed |
+| `components/mail-workspace.tsx` | 759 | `useEffect` | Fetch inline `cid:` email images as `data:` URLs for sandboxed CSP iframe |
+| `components/messages-workspace.tsx` | 137 | `useEffect` | Subscribe to `onSelectChat` cross-overlay selection bus |
+| `components/messages-workspace.tsx` | 164 | `useEffect` | Register Messages workspace actions (`applyState`, `applyType`, `openChat`, etc.) with `DesktopShellProvider` |
+| `components/messages-workspace.tsx` | 193 | `useEffect` | Publish `queuePosition(order, selectedId)` to external queue-position store |
+| `components/messages-workspace.tsx` | 249 | `useEffect` | Subscribe to `onTriageSettling` to clear `held` and auto-advance |
+| `components/messages-workspace.tsx` | 346 | `useEffect` | Install Messages workspace keyboard runtime while active |
+| `components/messages-workspace.tsx` | 445 | `useEffect` | Notify `MessagesWorkspace` ref of phone route conversation ID (`PhoneThread`) |
+| `components/messages-workspace.tsx` | 458 | `useEffect` | Reanimated `ThreadEnter` entrance spring on auto-advance |
+| `components/motion/blur-swap.tsx` | 31 | `useLayoutEffect` | Capture latest committed `children` into ref before paint so swap transitions cross-fade from previous DOM content |
+| `components/motion/blur-swap.tsx` | 88 | `useEffect` | Reanimated blur/scale swap spring + leaving-slot cleanup |
+| `components/motion/collapse.tsx` | 27 | `useEffect` | Reanimated row-collapse height/opacity spring + `onCollapsed` completion callback |
+| `components/motion/liquid-tabs.tsx` | 49 | `useEffect` | Reanimated tab indicator position/width spring |
+| `components/motion/morph-send-button.tsx` | 48 | `useEffect` | `CHECK_HOLD_MS` (900 ms) timer reverting `"sent"` check glyph to arrow |
+| `components/motion/morph-send-button.tsx` | 55 | `useEffect` | Reanimated disabled-opacity spring |
+| `components/motion/morph-send-button.tsx` | 95 | `useEffect` | Reanimated continuous spinner rotation `withRepeat` loop |
+| `components/motion/rolling-number.tsx` | 28 | `useEffect` | Reanimated digit reel vertical spring |
+| `components/motion/rolling-number.tsx` | 58 | `useEffect` | Reanimated digit width/presence transition |
+| `components/new-chat-content.tsx` | 166 | `useEffect` | Document capture `keydown` listener for recipient arrows/Enter + unmount search timer cleanup |
+| `components/overlay-shell.tsx` | 80 | `useEffect` | Reanimated modal scrim/scale open & close spring + delayed unmount |
+| `components/release-update-banners.tsx` | 130 | `useEffect` | Reanimated update banner entrance spring |
+| `components/search-content.tsx` | 61 | `useEffect` | Debounced search fetch driven by `query`, `scopeConversation`, `platform`, and initial deep-link query |
+| `components/settings-content.tsx` | 173 | `useEffect` | Imperative Convex action `listSlackChannels` fetch for connected Slack account |
+| `components/settings-content.tsx` | 351 | `useEffect` | Preload `ActionSheetModal` chunk on Settings mount |
+| `components/suggestion-shelf.tsx` | 161 | `useEffect` | Auto-fetch or apply precomputed AI reply suggestions when conversation/anchor/mode is ready |
+| `components/suggestion-shelf.tsx` | 170 | `useEffect` | Cancel in-flight suggestion request and pending skeleton timer on unmount |
+| `components/suggestion-shelf.tsx` | 269 | `useEffect` | Web window capture `keydown` listener for `⌥1..⌥3` reply alternate shortcuts |
+| `components/tapback-tray.tsx` | 133 | `useEffect` | Reanimated tapback tray entrance spring |
+| `components/tapback-tray.tsx` | 154 | `useEffect` | Web initial focus on active tapback button + window capture arrow/Enter/Esc keydown listener |
+| `components/thread-view.tsx` | 156 | `useEffect` | Preload `ActionSheetModal` and `TapbackTray` chunks so right-click opens under 50 ms ratchet |
+| `components/thread-view.tsx` | 254 | `useEffect` | Mark conversation read on open and when new inbound messages arrive while open |
+| `components/thread-view.tsx` | 268 | `useEffect` | Fetch `api.chatInfo` participants when `headerChat` summary is absent |
+| `components/thread-view.tsx` | 285 | `useEffect` | Subscribe to `onOpenThreadSearch` external bus (`⌘F`) |
+| `components/thread-view.tsx` | 287 | `useEffect` | Register Escape closer while in-thread search bar is open |
+| `components/thread-view.tsx` | 393 | `useEffect` | Imperatively scroll `FlatList` to active search match index |
+| `components/thread-view.tsx` | 400 | `useEffect` | Imperatively scroll `FlatList` to `jumpTarget` message guid |
+| `components/thread-view.tsx` | 414 | `useEffect` | Imperatively scroll `FlatList` to first unread divider when >=4 unread |
+| `components/today-header.tsx` | 16 | `useEffect` | Reanimated continuous regenerate-icon spin `withRepeat` loop |
+| `components/today-header.tsx` | 66 | `useEffect` | Reanimated indeterminate progress-bar sweep `withRepeat` loop |
+| `components/typing-indicator.tsx` | 79 | `useEffect` | Reanimated 3-dot typing bounce `withRepeat` loop |
+| `components/ui/dropdown.tsx` | 112 | `useEffect` | Web window capture `keydown` on trigger button (Arrow/Enter/Space open) |
+| `components/ui/dropdown.tsx` | 219 | `useEffect` | Web window capture `keydown` while `WebMenuContent` is open (J/K/Arrows/Enter/Esc) |
+| `hooks/use-agent-toasts.ts` | 39 | `useEffect` | Diff live `listAgentChats` transitions and emit `showToast` side effects for new attention arrivals |
+| `hooks/use-ai.ts` | 27 | `useEffect` | Fetch AI capability/status endpoint on mount |
+| `hooks/use-airtable-search.ts` | 41 | `useEffect` | Debounced Convex action `searchAirtableHumans` query on `needle` change |
+| `hooks/use-chats.ts` | 41 | `useEffect` | Auto-paginate `listConversations` (`loadMore`) until full directory is loaded |
+| `hooks/use-chats.ts` | 53 | `useEffect` | Persist exhausted chat list snapshot to `localStorage` for instant next cold boot |
+| `hooks/use-composer-draft.ts` | 28 | `useEffect` | Flush debounced composer draft writes to Convex mutation |
+| `hooks/use-composer-draft.ts` | 53 | `useEffect` | Hydrate composer draft text and remote attachments when switching conversations |
+| `hooks/use-guest-lists.ts` | 9 | `useEffect` | Fetch upcoming AUF guest-list events on mount |
+| `hooks/use-message-window.ts` | 29 | `useEffect` | Reset generation counter, mark open timing, and unsubscribe all historical `watchQuery` pages on conversation/anchor change or unmount |
+| `hooks/use-message-window.ts` | 48 | `useEffect` | Reconcile anchored `messageWindow` batch into paginated history window and record open timing |
+| `hooks/use-messages.ts` | 50 | `useEffect` | Mark open timing on conversation switch |
+| `hooks/use-messages.ts` | 58 | `useEffect` | Reconcile live paginated messages and record first-paint open timing |
+| `hooks/use-receive-sound.ts` | 10 | `useEffect` | Detect newly arrived inbound messages across directory updates and play receive audio cue |
+| `hooks/use-today.ts` | 28 | `useEffect` | Auto-request Today queue build when day rolls over or session missing |
+| `lib/app-badge.native.ts` | 17 | `useEffect` | Sync iOS app icon badge count via native Expo Notifications API |
+| `lib/app-badge.ts` | 9 | `useEffect` | Sync web/Tauri Dock badge count via `navigator.setAppBadge` / Tauri shell bridge |
+| `lib/convex-commands.ts` | 113 | `useEffect` | Subscribe to outbox command failure/resolution stream |
+| `lib/convex.fixture.ts` | 162 | `useEffect` | Fixture `useQuery` polling + store subscription (intentionally `useEffect` + `useState` so synchronous store updates do not split batched gesture commits) |
+| `lib/native-update.native.ts` | 36 | `useEffect` | Check Expo OTA native update availability on mount/foreground |
+| `lib/pending-renames.ts` | 65 | `useEffect` | Retire confirmed optimistic group renames from external store once mirrored Convex directory agrees |
+| `lib/pending-scheduled.ts` | 61 | `useEffect` | Retire confirmed optimistic scheduled cancellations/sends from external store once Convex `listScheduled` agrees |
+| `lib/pending-sends.ts` | 464 | `useEffect` | `WAITING_AFTER_MS` (1000 ms) timer before showing `"Waiting to send"` on a slow queued send |
+| `lib/presence-api.ts` | 33 | `useEffect` | Subscribe to bridge executor heartbeat / presence status |
+| `lib/reanimated.web.tsx` | 383 | `useEffect` | Cancel active `requestAnimationFrame` spring/timing animation on `useSharedValue` unmount |
+| `lib/reanimated.web.tsx` | 408 | `useEffect` | Subscribe `useAnimatedReaction` to tracked `SharedValue` instances |
+| `lib/reanimated.web.tsx` | 547 | `useLayoutEffect` | Apply initial animated CSS transform/opacity to DOM node before first paint |
+| `lib/reanimated.web.tsx` | 576 | `useEffect` | Subscribe `Animated.View` DOM node to tracked `SharedValue` updates |
+| `lib/reanimated.web.tsx` | 586 | `useLayoutEffect` | Synchronously run Reanimated web layout/entering transition on DOM mount |
+| `lib/toast.tsx` | 83 | `useEffect` | Register/unregister `ToastAnchor` with `ToastHost` while active & focused |
+| `lib/toast.tsx` | 120 | `useEffect` | Reanimated toast enter/exit spring + post-fade `emitToast(null)` cleanup |
+| `lib/web-router/index.web.tsx` | 67 | `useEffect` | Imperative `router.replace(href)` inside `<Redirect>` component |
+| `lib/web-router/index.web.tsx` | 193 | `useLayoutEffect` | Sync `<Stack.Screen options>` into `ScreenHeaderContext` external store before paint |
+| `lib/web-router/index.web.tsx` | 197 | `useEffect` | Clear `<Stack.Screen>` header override on unmount |
+| `lib/web-shims/audio.web.ts` | 178 | `useEffect` | Attach HTML5 `<audio>` playback event listeners (`timeupdate`, `ended`, etc.) |
+| `lib/web-shims/audio.web.ts` | 185 | `useEffect` | Pause and release HTML5 `Audio` element on unmount |
+| `lib/web-shims/audio.web.ts` | 394 | `useEffect` | Subscribe to `WebAudioRecorder` + 100 ms `MediaRecorder` elapsed-duration polling while recording |
+| `lib/web-shims/safe-area.web.tsx` | 95 | `useLayoutEffect` | Measure CSS `env(safe-area-inset-*)` values via probe DOM element + `resize`/`visualViewport` listeners |
+| `lib/web-shims/video.web.tsx` | 70 | `useEffect` | Sync HTML5 `<video>` `src` and playback state |
+| `lib/web-shims/video.web.tsx` | 78 | `useEffect` | Pause and clear HTML5 `<video>` element on unmount |

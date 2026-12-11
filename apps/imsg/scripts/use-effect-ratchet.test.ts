@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 
-export const CEILING_USE_EFFECT = 135;
+export const CEILING_USE_EFFECT = 125;
 export const CEILING_USE_LAYOUT_EFFECT = 5;
 
 /**
@@ -24,10 +24,8 @@ export const CEILING_USE_LAYOUT_EFFECT = 5;
 export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number, useLayoutEffect: number]>> = {
   "app/_layout.tsx": [1, 0],
   "app/agent.tsx": [1, 0],
-  "components/agent/agent-input.tsx": [2, 0],
   "components/agent/agent-pane.tsx": [1, 0],
   "components/agent/agent-transcript.tsx": [2, 0],
-  "components/agent/copy-button.tsx": [1, 0],
   "components/agent/question-card.tsx": [1, 0],
   "components/agent/use-live-follow.ts": [1, 0],
   "components/agent/use-pane-chat.ts": [2, 0],
@@ -38,7 +36,7 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/compose-sheet.tsx": [1, 0],
   "components/composer.tsx": [6, 0],
   "components/contacts-list-pane.tsx": [1, 0],
-  "components/contacts-merge.tsx": [3, 0],
+  "components/contacts-merge.tsx": [2, 0],
   "components/contacts-theme.tsx": [1, 0],
   "components/contacts-ui.tsx": [1, 0],
   "components/conversation-filters-panel.tsx": [1, 0],
@@ -57,15 +55,13 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/motion/liquid-tabs.tsx": [1, 0],
   "components/motion/morph-send-button.tsx": [3, 0],
   "components/motion/rolling-number.tsx": [2, 0],
-  "components/new-chat-content.tsx": [3, 0],
+  "components/new-chat-content.tsx": [1, 0],
   "components/overlay-shell.tsx": [1, 0],
-  "components/person-relationship.tsx": [1, 0],
   "components/release-update-banners.tsx": [1, 0],
-  "components/schedule-editor.tsx": [1, 0],
-  "components/search-content.tsx": [2, 0],
+  "components/search-content.tsx": [1, 0],
   "components/settings-content.tsx": [2, 0],
   "components/suggestion-shelf.tsx": [3, 0],
-  "components/tapback-tray.tsx": [3, 0],
+  "components/tapback-tray.tsx": [2, 0],
   "components/thread-view.tsx": [8, 0],
   "components/today-header.tsx": [2, 0],
   "components/typing-indicator.tsx": [1, 0],

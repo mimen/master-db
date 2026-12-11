@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { parseScheduleInput, scheduleInputParts } from "@/lib/scheduled";
 import { HOVER_DIM, PRESS_DIM } from "@/constants/theme";
@@ -38,14 +38,17 @@ export function ScheduleEditor({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!visible) return;
-    const parts = scheduleInputParts(initialSendAt);
-    setText(initialText);
-    setDate(parts.date);
-    setTime(parts.time);
-    setError(null);
-  }, [initialSendAt, initialText, visible]);
+  const openKey = visible ? `${initialSendAt}|${initialText}` : null;
+  const [prevOpenKey, setPrevOpenKey] = useState<string | null>(openKey);
+  if (openKey !== prevOpenKey) {
+    setPrevOpenKey(openKey);
+    if (visible) {
+      setText(initialText);
+      setDate(initial.date);
+      setTime(initial.time);
+      setError(null);
+    }
+  }
 
   const submit = async (): Promise<void> => {
     if (textEditable && !text.trim()) {
