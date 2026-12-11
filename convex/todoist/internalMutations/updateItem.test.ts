@@ -13,7 +13,7 @@ describe('updateItem', () => {
     const id = await t.run((ctx) => ctx.db.insert("todoist_items", {
       todoist_id: "item-1", content: "Old", description: "Keep", section_id: "s1", parent_id: "p1",
       child_order: 0, priority: 1, labels: [], comment_count: 0, checked: false, is_deleted: false,
-      added_at: "2026-01-01T00:00:00Z", user_id: "u1", sync_version: 1,
+      added_at: "2026-01-01T00:00:00Z", user_id: "u1", sync_version: 1, is_project_metadata: false,
       due: { date: "2026-01-02" }, deadline: { date: "2026-01-03", lang: "en" }, completed_at: "2026-01-04T00:00:00Z",
     }));
 
