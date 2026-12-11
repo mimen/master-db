@@ -1,5 +1,6 @@
 import { httpRouter } from "convex/server";
 
+import { httpAction } from "./_generated/server";
 import { auth } from "./auth";
 import {
   handleDiscover as handleBeeperAttachmentsDiscover,
@@ -21,7 +22,6 @@ import {
   handleUntriaged as handleSavedUntriaged,
   handleUploadUrl as handleSavedUploadUrl,
 } from "./saved/http";
-import { handleTodoistWebhook } from "./todoist/webhook";
 
 /**
  * HTTP Router for Convex
@@ -37,25 +37,16 @@ const http = httpRouter();
 auth.addHttpRoutes(http);
 
 /**
- * Todoist webhook endpoint
- * POST /todoist/webhook
- *
- * Receives real-time webhook notifications from Todoist
- * Documentation: https://developer.todoist.com/api/v1#tag/Webhooks
- *
- * Required headers:
- * - X-Todoist-Hmac-SHA256: HMAC signature for verification
- * - X-Todoist-Delivery-ID: Unique delivery identifier
- *
- * Configuration:
- * 1. Set TODOIST_WEBHOOK_SECRET in environment variables
- * 2. Configure webhook URL in Todoist App Management Console:
- *    https://your-convex-deployment.convex.cloud/todoist/webhook
+ * Todoist webhook endpoint (retired by REAP-22 stage 1).
+ * Returns 410 Gone cleanly without invoking convex/todoist/webhook.ts.
  */
 http.route({
   path: "/todoist/webhook",
   method: "POST",
-  handler: handleTodoistWebhook,
+  handler: httpAction(async () => {
+    console.error("retiredByReap22: todoist/webhook");
+    return new Response("retiredByReap22: todoist/webhook", { status: 410 });
+  }),
 });
 
 /**

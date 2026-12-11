@@ -1,34 +1,4 @@
-import { internal } from "../_generated/api";
 import { internalAction } from "../_generated/server";
+import { retiredByReap22 } from "../_lib/retired";
 
-/**
- * Daily routine task generation cron job
- * Runs at midnight (00:00) every day
- *
- * Tasks:
- * 1. Mark overdue tasks as 'missed' (>2 days) and complete them in Todoist
- * 2. Mark tasks of deferred routines as 'deferred'
- * 3. Generate new tasks for all routines needing generation
- */
-export const dailyRoutineGeneration = internalAction({
-  handler: async (ctx) => {
-    console.warn("[CRON] Starting daily routine generation...");
-
-    try {
-      const result = await ctx.runAction(
-        internal.routines.internalActions.generateDailyRoutineTasks
-          .generateDailyRoutineTasks
-      );
-
-      console.warn(
-        `[CRON] Daily routine generation complete in ${result.duration}ms`,
-        result
-      );
-
-      return result;
-    } catch (error) {
-      console.error("[CRON] Fatal error in daily routine generation:", error);
-      throw error;
-    }
-  },
-});
+export const dailyRoutineGeneration = internalAction({ handler: () => retiredByReap22("routines/crons:dailyRoutineGeneration") });

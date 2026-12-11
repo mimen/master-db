@@ -1,10 +1,8 @@
 import { v } from "convex/values";
 
 import { internalMutation } from "../../_generated/server";
+import { retiredByReap22 } from "../../_lib/retired";
 
-/**
- * Log a webhook event to the database for monitoring and debugging
- */
 export const logWebhookEvent = internalMutation({
   args: {
     delivery_id: v.string(),
@@ -27,7 +25,5 @@ export const logWebhookEvent = internalMutation({
     initiator_id: v.optional(v.string()),
     initiator_email: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
-    await ctx.db.insert("todoist_webhook_events", args);
-  },
+  handler: () => retiredByReap22("todoist/internalMutations/logWebhookEvent:logWebhookEvent"),
 });

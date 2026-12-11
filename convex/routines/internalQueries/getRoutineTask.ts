@@ -1,13 +1,11 @@
 import { v } from "convex/values";
 
 import { internalQuery } from "../../_generated/server";
+import { retiredByReap22 } from "../../_lib/retired";
 
 export const getRoutineTask = internalQuery({
   args: {
     routineTaskId: v.id("routineTasks"),
   },
-  handler: async (ctx, { routineTaskId }) => {
-    const routineTask = await ctx.db.get(routineTaskId);
-    return routineTask;
-  },
+  handler: () => retiredByReap22("routines/internalQueries/getRoutineTask:getRoutineTask"),
 });

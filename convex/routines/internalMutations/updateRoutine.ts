@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 
 import { internalMutation } from "../../_generated/server";
+import { retiredByReap22 } from "../../_lib/retired";
 import { Duration } from "../types/duration";
 import { Frequency } from "../types/frequency";
 
@@ -50,35 +51,5 @@ export const updateRoutine = internalMutation({
     todoistLabels: v.optional(v.array(v.string())),
     priority: v.optional(v.number()), // 1-4
   },
-  handler: async (ctx, { routineId, ...updates }) => {
-    const routine = await ctx.db.get(routineId);
-    if (!routine) {
-      throw new Error(`Routine ${routineId} not found`);
-    }
-
-    // Build update object with only provided fields
-    const updateData: Record<string, unknown> = {
-      updatedAt: Date.now(),
-    };
-
-    if (updates.name !== undefined) updateData.name = updates.name;
-    if (updates.description !== undefined)
-      updateData.description = updates.description;
-    if (updates.category !== undefined) updateData.category = updates.category;
-    if (updates.frequency !== undefined)
-      updateData.frequency = updates.frequency;
-    if (updates.duration !== undefined) updateData.duration = updates.duration;
-    if (updates.timeOfDay !== undefined)
-      updateData.timeOfDay = updates.timeOfDay === null ? undefined : updates.timeOfDay;
-    if (updates.idealDay !== undefined)
-      updateData.idealDay = updates.idealDay === null ? undefined : updates.idealDay;
-    if (updates.todoistProjectId !== undefined)
-      updateData.todoistProjectId = updates.todoistProjectId;
-    if (updates.todoistLabels !== undefined)
-      updateData.todoistLabels = updates.todoistLabels;
-    if (updates.priority !== undefined) updateData.priority = updates.priority;
-
-    await ctx.db.patch(routineId, updateData);
-    return routineId;
-  },
+  handler: () => retiredByReap22("routines/internalMutations/updateRoutine:updateRoutine"),
 });

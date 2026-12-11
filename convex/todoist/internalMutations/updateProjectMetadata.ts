@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 
 import { internalMutation } from "../../_generated/server";
+import { retiredByReap22 } from "../../_lib/retired";
 
 export const updateProjectMetadata = internalMutation({
   args: {
@@ -19,28 +20,5 @@ export const updateProjectMetadata = internalMutation({
       sync_version: v.number(),
     }),
   },
-  handler: async (ctx, args) => {
-    // Build the patch object, converting null to undefined to remove fields
-    const patchData: Record<string, unknown> = {
-      project_id: args.updates.project_id,
-      last_updated: args.updates.last_updated,
-      sync_version: args.updates.sync_version,
-    };
-
-    // Only include non-null optional fields
-    if (args.updates.priority !== null && args.updates.priority !== undefined) {
-      patchData.priority = args.updates.priority;
-    }
-    if (args.updates.scheduled_date !== null && args.updates.scheduled_date !== undefined) {
-      patchData.scheduled_date = args.updates.scheduled_date;
-    }
-    if (args.updates.description !== null && args.updates.description !== undefined) {
-      patchData.description = args.updates.description;
-    }
-    if (args.updates.project_type !== null && args.updates.project_type !== undefined) {
-      patchData.project_type = args.updates.project_type;
-    }
-
-    await ctx.db.patch(args.metadataId, patchData);
-  },
+  handler: () => retiredByReap22("todoist/internalMutations/updateProjectMetadata:updateProjectMetadata"),
 });

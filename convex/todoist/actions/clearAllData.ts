@@ -1,14 +1,7 @@
-import { internal } from "../../_generated/api";
-import { authedAction } from "../../_lib/authed";
+import { action } from "../../_generated/server";
+import { retiredByReap22 } from "../../_lib/retired";
 
-export const clearAllData = authedAction({
+export const clearAllData = action({
   args: {},
-  handler: async (ctx) => {
-    console.warn("WARNING: Clearing all Todoist data from the database");
-
-    // Clear all tables
-    await ctx.runMutation(internal.todoist.internalMutations.clearAllData.clearAllData);
-
-    return { success: true, message: "All Todoist data cleared" };
-  },
+  handler: () => retiredByReap22("todoist/actions/clearAllData:clearAllData"),
 });

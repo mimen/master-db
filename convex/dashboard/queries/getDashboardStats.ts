@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 
 import { Doc } from "../../_generated/dataModel";
-import { authedQuery } from "../../_lib/authed";
+import { query } from "../../_generated/server";
+import { retiredByReap22 } from "../../_lib/retired";
 
 /**
  * Single aggregate query that produces every value the Dashboard view needs.
@@ -317,60 +318,10 @@ export function aggregateDashboardStats(input: {
   };
 }
 
-export const getDashboardStats = authedQuery({
+export const getDashboardStats = query({
   args: {
     timezoneOffsetMinutes: v.optional(v.number()),
     now: v.optional(v.number()),
   },
-  handler: async (ctx, args): Promise<DashboardStats> => {
-    const nowMs = args.now ?? Date.now();
-    const { todayISO, sevenDaysISO } = computeDayBoundariesISO(
-      args.timezoneOffsetMinutes ?? 0,
-      nowMs
-    );
-
-    // Active = not deleted AND not checked. Uses the existing compound index.
-    const items: Doc<"todoist_items">[] = await ctx.db
-      .query("todoist_items")
-      .withIndex("active_items", (q) =>
-        q.eq("is_deleted", false).eq("checked", false)
-      )
-      .collect();
-
-    const projects: Doc<"todoist_projects">[] = await ctx.db
-      .query("todoist_projects")
-      .withIndex("active_projects", (q) =>
-        q.eq("is_deleted", false).eq("is_archived", false)
-      )
-      .collect();
-
-    const routines: Doc<"routines">[] = await ctx.db
-      .query("routines")
-      .collect();
-
-    const projectMetadata: Doc<"todoist_project_metadata">[] = await ctx.db
-      .query("todoist_project_metadata")
-      .collect();
-
-    // Overdue routine tasks: pending status with a dueDate in the past.
-    // routineTasks.dueDate is a timestamp (number), not an ISO string.
-    const pendingRoutineTasks: Doc<"routineTasks">[] = await ctx.db
-      .query("routineTasks")
-      .withIndex("by_status", (q) => q.eq("status", "pending"))
-      .collect();
-    const overdueRoutineTaskCount = pendingRoutineTasks.filter(
-      (rt) => rt.dueDate < nowMs
-    ).length;
-
-    return aggregateDashboardStats({
-      items,
-      projects,
-      routines,
-      projectMetadata,
-      overdueRoutineTaskCount,
-      todayISO,
-      sevenDaysISO,
-      nowMs,
-    });
-  },
+  handler: () => retiredByReap22("dashboard/queries/getDashboardStats:getDashboardStats"),
 });
