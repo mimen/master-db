@@ -12,22 +12,31 @@ const config = getDefaultConfig(__dirname);
 // Let Metro bundle files from ../shared (outside the client project root).
 config.watchFolders = [path.resolve(__dirname, "..")];
 
-if (process.env.IMSG_VISUAL_FIXTURE === "1") {
-  const fixtures = {
-    [path.resolve(__dirname, "src/lib/identity.ts")]: path.resolve(__dirname, "src/lib/identity.fixture.ts"),
-    [path.resolve(__dirname, "src/lib/convex-auth.tsx")]: path.resolve(__dirname, "src/lib/convex-auth.fixture.tsx"),
-  };
-  config.resolver.resolveRequest = (context, moduleName, platform) => {
-    if (moduleName === "convex/react") {
-      return context.resolveRequest(context, path.resolve(__dirname, "src/lib/convex.fixture.ts"), platform);
+const webShims = {
+  "react-native-reanimated": path.resolve(__dirname, "src/lib/reanimated.web.tsx"),
+  "react-native-worklets": path.resolve(__dirname, "src/lib/worklets.web.ts"),
+};
+
+const fixtures = process.env.IMSG_VISUAL_FIXTURE === "1"
+  ? {
+      [path.resolve(__dirname, "src/lib/identity.ts")]: path.resolve(__dirname, "src/lib/identity.fixture.ts"),
+      [path.resolve(__dirname, "src/lib/convex-auth.tsx")]: path.resolve(__dirname, "src/lib/convex-auth.fixture.tsx"),
     }
-    const resolved = context.resolveRequest(context, moduleName, platform);
-    if (resolved.type === "sourceFile" && Object.hasOwn(fixtures, resolved.filePath)) {
-      return context.resolveRequest(context, fixtures[resolved.filePath], platform);
-    }
-    return resolved;
-  };
-}
+  : null;
+
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (platform === "web" && Object.hasOwn(webShims, moduleName)) {
+    return context.resolveRequest(context, webShims[moduleName], platform);
+  }
+  if (fixtures && moduleName === "convex/react") {
+    return context.resolveRequest(context, path.resolve(__dirname, "src/lib/convex.fixture.ts"), platform);
+  }
+  const resolved = context.resolveRequest(context, moduleName, platform);
+  if (fixtures && resolved.type === "sourceFile" && Object.hasOwn(fixtures, resolved.filePath)) {
+    return context.resolveRequest(context, fixtures[resolved.filePath], platform);
+  }
+  return resolved;
+};
 
 if (process.env.IMSG_DEV_DATA) {
   if (process.env.IMSG_DEV_DATA !== "real") {
