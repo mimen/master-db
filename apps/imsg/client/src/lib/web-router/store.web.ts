@@ -66,6 +66,27 @@ export function parseLocation(pathnameRaw: string, searchRaw: string): { pathnam
   return { pathname, params };
 }
 
+function parseUrl(url: string): { pathname: string; params: Record<string, string> } {
+  const [pathPart, queryPart] = url.split("?", 2);
+  return parseLocation(pathPart ?? "/", queryPart ? `?${queryPart}` : "");
+}
+
+function sameRoute(a: RouteState, b: RouteState): boolean {
+  if (a.pathname !== b.pathname || a.index !== b.index) return false;
+  const aKeys = Object.keys(a.params);
+  const bKeys = Object.keys(b.params);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (a.params[key] !== b.params[key]) return false;
+  }
+  return true;
+}
+
+function readWindowUrl(): string {
+  if (typeof window === "undefined") return "/";
+  return `${normalizePathname(window.location.pathname)}${window.location.search}`;
+}
+
 function readWindowRoute(): RouteState {
   if (typeof window === "undefined") return { pathname: "/", params: {}, index: 0 };
   const parsed = parseLocation(window.location.pathname, window.location.search);
@@ -75,18 +96,31 @@ function readWindowRoute(): RouteState {
 }
 
 let current: RouteState = readWindowRoute();
+let browserIndex = current.index;
+const entries: string[] = [];
+entries[current.index] = readWindowUrl();
+let pendingBackSteps = 0;
+let backScheduled = false;
 const listeners = new Set<() => void>();
 
-function emit(): void {
-  current = readWindowRoute();
+function notify(next: RouteState): void {
+  if (sameRoute(current, next)) return;
+  current = next;
   for (const listener of listeners) listener();
+}
+
+function onPopstate(): void {
+  const next = readWindowRoute();
+  browserIndex = next.index;
+  entries[next.index] = readWindowUrl();
+  notify(next);
 }
 
 let popstateBound = false;
 function ensurePopstate(): void {
   if (popstateBound || typeof window === "undefined") return;
   popstateBound = true;
-  window.addEventListener("popstate", emit);
+  window.addEventListener("popstate", onPopstate);
 }
 
 function subscribe(listener: () => void): () => void {
@@ -101,21 +135,48 @@ function getSnapshot(): RouteState {
   return current;
 }
 
+function flushPendingBack(): void {
+  backScheduled = false;
+  const steps = pendingBackSteps;
+  if (steps <= 0) return;
+  pendingBackSteps = 0;
+  browserIndex = Math.max(0, browserIndex - steps);
+  if (typeof window !== "undefined") {
+    window.history.go(-steps);
+  }
+}
+
 function push(href: Href): void {
   const url = formatHref(href);
+  if (pendingBackSteps > 0) {
+    // Supersede an unsent back() in the same tick so its async popstate never clobbers this route.
+    pendingBackSteps = 0;
+    entries.length = browserIndex + 1;
+    entries[browserIndex] = url;
+    if (typeof window !== "undefined") {
+      window.history.replaceState({ __commaIdx: browserIndex }, "", url);
+    }
+    notify({ ...parseUrl(url), index: browserIndex });
+    return;
+  }
+  const nextIdx = browserIndex + 1;
+  browserIndex = nextIdx;
+  entries.length = nextIdx;
+  entries[nextIdx] = url;
   if (typeof window !== "undefined") {
-    const nextIdx = current.index + 1;
     window.history.pushState({ __commaIdx: nextIdx }, "", url);
   }
-  emit();
+  notify({ ...parseUrl(url), index: nextIdx });
 }
 
 function replace(href: Href): void {
   const url = formatHref(href);
+  pendingBackSteps = 0;
+  entries[browserIndex] = url;
   if (typeof window !== "undefined") {
-    window.history.replaceState({ __commaIdx: current.index }, "", url);
+    window.history.replaceState({ __commaIdx: browserIndex }, "", url);
   }
-  emit();
+  notify({ ...parseUrl(url), index: browserIndex });
 }
 
 function canGoBack(): boolean {
@@ -123,11 +184,22 @@ function canGoBack(): boolean {
 }
 
 function back(): void {
-  if (typeof window !== "undefined" && canGoBack()) {
-    window.history.back();
+  if (!canGoBack()) {
+    replace("/");
     return;
   }
-  replace("/");
+  const targetIdx = current.index - 1;
+  pendingBackSteps += 1;
+  const targetUrl = entries[targetIdx];
+  if (targetUrl !== undefined) {
+    notify({ ...parseUrl(targetUrl), index: targetIdx });
+  } else {
+    notify({ ...current, index: targetIdx });
+  }
+  if (!backScheduled) {
+    backScheduled = true;
+    queueMicrotask(flushPendingBack);
+  }
 }
 
 export const router = {

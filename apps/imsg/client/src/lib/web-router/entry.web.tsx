@@ -2,13 +2,12 @@ import "@expo/metro-runtime";
 import { AppRegistry } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { installAsyncRequire } from "./async-require.web";
+import { asyncRequireInstalled } from "./async-require.web";
+import RootLayout from "../../app/_layout";
 
-installAsyncRequire();
-
-// Loaded after __loadBundleAsync is installed so module-level lazy-surface preloads resolve chunks.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const RootLayout = (require("../../app/_layout") as { default: React.ComponentType }).default;
+if (!asyncRequireInstalled) {
+  throw new Error("Metro async chunk loader failed to initialize");
+}
 
 function WebApp() {
   return (

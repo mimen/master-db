@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { formatHref, normalizePathname, parseLocation } from "./store.web";
+import { formatHref, normalizePathname, parseLocation, router } from "./store.web";
 
 describe("web-router store", () => {
   test("normalizes tab group prefixes and trailing slashes", () => {
@@ -32,5 +32,35 @@ describe("web-router store", () => {
       pathname: "/chat/iMessage%3B-%3B%2B16195550101",
       params: { guid: "iMessage;-;+16195550101" },
     });
+  });
+
+  test("replace() in the same tick cancels a pending back() navigation", async () => {
+    const goCalls: number[] = [];
+    const replaced: string[] = [];
+    const pushed: string[] = [];
+    const prevWindow = globalThis.window;
+    (globalThis as unknown as { window: unknown }).window = {
+      location: { pathname: "/", search: "" },
+      history: {
+        state: { __commaIdx: 0 },
+        pushState: (_state: unknown, _title: string, url: string) => pushed.push(url),
+        replaceState: (_state: unknown, _title: string, url: string) => replaced.push(url),
+        go: (delta: number) => goCalls.push(delta),
+      },
+      addEventListener: () => undefined,
+    };
+    try {
+      router.replace("/c/alex");
+      router.push("/forward");
+      expect(router.canGoBack()).toBe(true);
+      router.back();
+      router.replace("/c/jordan");
+      await Promise.resolve();
+      expect(goCalls).toEqual([]);
+      expect(pushed).toEqual(["/forward"]);
+      expect(replaced).toEqual(["/c/alex", "/c/jordan"]);
+    } finally {
+      (globalThis as unknown as { window: unknown }).window = prevWindow;
+    }
   });
 });

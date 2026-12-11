@@ -27,7 +27,10 @@ function loadScript(bundlePath: string): Promise<void> {
   return promise;
 }
 
-export function installAsyncRequire(): void {
+export function installAsyncRequire(): boolean {
   const prefix = (globalThis as { __METRO_GLOBAL_PREFIX__?: string }).__METRO_GLOBAL_PREFIX__ ?? "";
   (globalThis as Record<string, unknown>)[`${prefix}__loadBundleAsync`] = loadScript;
+  return true;
 }
+
+export const asyncRequireInstalled = installAsyncRequire();
