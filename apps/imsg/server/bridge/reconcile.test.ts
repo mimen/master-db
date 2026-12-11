@@ -8,7 +8,7 @@ import { FakeBlueBubbles } from "../bluebubbles-fake";
 import { OverlayDb } from "../db";
 import { FakeIngest } from "./fake-ingest";
 import { MessageWriter } from "./live";
-import { ReconcileBridge } from "./reconcile";
+import { CHATDB_SNAPSHOT_SQL, ReconcileBridge } from "./reconcile";
 
 const CHAT = "iMessage;-;+15550001111";
 const NOW = 2_000_000_000_000;
@@ -103,4 +103,61 @@ test("startup resumes the matching backfill checkpoint and inventories orphan RO
     expect(ingest.calls.some((call) => call.kind === "messages" && call.body.messages.some((row) => row.guid === "orphan"))).toBe(false);
     reconcile.stop();
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("reconcile reads chat.db max ROWID and inventory from the same snapshot so rows arriving mid-await are never skipped", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "comma-reconcile-snapshot-"));
+  let source: Database | null = null;
+  try {
+    const { writer, bb, ingest } = fixture();
+    const chatDbPath = join(dir, "chat.db");
+    source = new Database(chatDbPath);
+    source.exec("CREATE TABLE message (guid TEXT); INSERT INTO message (ROWID, guid) VALUES (1, 'old'), (2, 'recent');");
+    const dbPath = join(dir, "overlay");
+    writer.deps.db.setBridgeCursor(`${config.convexSiteUrl}|${config.bbUrl}`, 2);
+
+    let inserted = false;
+    const origQueryMessages = bb.queryMessages.bind(bb);
+    spyOn(bb, "queryMessages").mockImplementation(async (options) => {
+      if (options.highestRowid && !inserted) {
+        inserted = true;
+        // Simulate macOS Messages writing ROWID 3 into chat.db while highestRowid is in flight.
+        source!.exec("INSERT INTO message (ROWID, guid) VALUES (3, 'arrived-mid-await');");
+      }
+      return origQueryMessages(options);
+    });
+    const origRead = bb.messageWithReactions.bind(bb);
+    spyOn(bb, "messageWithReactions").mockImplementation((guid) => guid === "arrived-mid-await"
+      ? Promise.resolve({
+        ok: true,
+        value: [{ guid, originalROWID: 3, text: "never skip me", dateCreated: NOW, chats: [{ guid: CHAT }] }],
+      })
+      : origRead(guid));
+
+    const reconcile = new ReconcileBridge(writer, { ...config, dbPath }, { chatDbPath, now: () => NOW });
+    stops.push(() => reconcile.stop());
+    await reconcile.flush();
+
+    expect(reconcile.cursor).toBe(3);
+    const postedGuids = ingest.calls
+      .filter((call) => call.kind === "messages")
+      .flatMap((call) => call.body.messages.map((row) => row.guid));
+    expect(postedGuids).toContain("arrived-mid-await");
+  } finally {
+    source?.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CHATDB_SNAPSHOT_SQL uses primary-key lookups without scanning the message table", () => {
+  const db = new Database(":memory:");
+  try {
+    db.exec("CREATE TABLE message (guid TEXT); INSERT INTO message (ROWID, guid) VALUES (1, 'a'), (2, 'b');");
+    const plan = db.query<{ detail: string }, [number]>(`EXPLAIN QUERY PLAN ${CHATDB_SNAPSHOT_SQL}`).all(1);
+    const details = plan.map((row) => row.detail);
+    expect(details.some((detail) => /\bSCAN\b/.test(detail))).toBe(false);
+    expect(details.some((detail) => detail.includes("USING INTEGER PRIMARY KEY (rowid>?)"))).toBe(true);
+  } finally {
+    db.close();
+  }
 });
