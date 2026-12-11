@@ -28,6 +28,9 @@ const webShims = {
   "expo-status-bar": path.resolve(__dirname, "src/lib/web-shims/status-bar.web.tsx"),
   "expo-linking": path.resolve(__dirname, "src/lib/web-shims/linking.web.ts"),
   "expo-file-system/legacy": path.resolve(__dirname, "src/lib/web-shims/file-system.web.ts"),
+  "@expo/vector-icons/Ionicons": path.resolve(__dirname, "src/lib/web-shims/ionicons.web.tsx"),
+  "expo-font": path.resolve(__dirname, "src/lib/web-shims/font.web.ts"),
+  "react-native-safe-area-context": path.resolve(__dirname, "src/lib/web-shims/safe-area.web.tsx"),
 };
 
 const fixtures = process.env.IMSG_VISUAL_FIXTURE === "1"

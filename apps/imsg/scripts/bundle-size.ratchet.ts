@@ -14,6 +14,9 @@ import { join } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 
 /**
+ * 2026-12-11, NBR H4 (subsetted web Ionicons + BricolageGrotesque fonts + lightweight web Ionicons, expo-font,
+ * and react-native-safe-area-context shims): 262,504 bytes brotli, plus ~1%.
+ *
  * 2026-12-11, NBR H3 (pure-JS date formatting + web-native shims for react-native-svg, expo-image, expo-video,
  * expo-audio, expo-clipboard, expo-haptics, expo-status-bar, expo-linking, expo-file-system/legacy): 276,300 bytes brotli, plus ~1%.
  *
@@ -34,7 +37,7 @@ import { brotliCompressSync, constants } from "node:zlib";
  * new email landed: Mail's agent pane wiring and the new-email command sit in the shell. Milad judged the
  * ceiling arbitrary next to feature work and approved raising it; the composer's picker and uploader stay lazy.
  */
-const CEILING_BYTES = 279_500;
+const CEILING_BYTES = 265_500;
 
 const exportDirectory = process.env.IMSG_BUNDLE_DIR ?? join(import.meta.dir, "../e2e/fixture/dist");
 
