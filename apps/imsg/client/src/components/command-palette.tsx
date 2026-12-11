@@ -3,7 +3,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import type { ChatSummary, Contact, StateFilter, TypeFilter } from "@shared/types";
 import { useQuery } from "convex/react";
 import { router } from "expo-router";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import Reanimated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from "react-native-reanimated";
 import { Springs } from "@/constants/springs";
@@ -129,33 +129,9 @@ function PaletteRoot({
   const personalMail = useMemo(() => new Set((accounts ?? []).flatMap((account) => account.gmailApp === "personal" ? [account._id as string] : [])), [accounts]);
   const commandFilter = commandQuery(query);
   const searchText = commandFilter === null ? query.trim() : "";
-
-  // Async sources, tagged by query so a late landing never pollutes a newer
-  // view (same policy as the sidebar's deep search).
-  useEffect(() => {
-    setMessages([]);
-    setContacts([]);
-    if (searchText.length < 2) {
-      setSearching(false);
-      return;
-    }
-    setSearching(true);
-    let cancelled = false;
-    const handle = setTimeout(() => {
-      Promise.all([api.search(searchText).catch(() => []), api.contacts(searchText).catch(() => [])]).then(
-        ([messageHits, contactHits]) => {
-          if (cancelled) return;
-          setMessages(messageHits);
-          setContacts(contactHits);
-          setSearching(false);
-        },
-      );
-    }, 250);
-    return () => {
-      cancelled = true;
-      clearTimeout(handle);
-    };
-  }, [searchText]);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchSeqRef = useRef(0);
+  const lastSearchTextRef = useRef("");
 
   const people = useMemo(() => peopleFirstSections(chats, now), [chats, now]);
   // The directory's own args, so Convex shares its subscription.
@@ -173,12 +149,42 @@ function PaletteRoot({
     return buildPaletteSections({ query, chats, messages, contacts, agentChats });
   }, [commandFilter, query, chats, messages, contacts, people, agentChats]);
   const flat = useMemo(() => flattenSections(sections), [sections]);
-  const flatRef = useRef(flat);
-  flatRef.current = flat;
 
   const cursor = usePaletteCursor(useMemo(() => flat.map((i) => i.key), [flat]));
-  const { reset } = cursor;
-  useEffect(() => reset(), [query, reset]);
+
+  // Async sources, tagged by sequence so a late landing never pollutes a newer
+  // view (same policy as the sidebar's deep search).
+  const handleQueryChange = (next: string): void => {
+    setQuery(next);
+    cursor.reset();
+    const nextFilter = commandQuery(next);
+    const nextSearch = nextFilter === null ? next.trim() : "";
+    if (nextSearch === lastSearchTextRef.current) return;
+    lastSearchTextRef.current = nextSearch;
+    if (searchTimerRef.current !== null) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    const seq = ++searchSeqRef.current;
+    setMessages([]);
+    setContacts([]);
+    if (nextSearch.length < 2) {
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    searchTimerRef.current = setTimeout(() => {
+      searchTimerRef.current = null;
+      Promise.all([api.search(nextSearch).catch(() => []), api.contacts(nextSearch).catch(() => [])]).then(
+        ([messageHits, contactHits]) => {
+          if (seq !== searchSeqRef.current) return;
+          setMessages(messageHits);
+          setContacts(contactHits);
+          setSearching(false);
+        },
+      );
+    }, 250);
+  };
 
   const today = useToday();
   const executeCommand = (command: PaletteCommand): void => {
@@ -252,41 +258,40 @@ function PaletteRoot({
         return;
     }
   };
-  const executeRef = useRef(execute);
-  executeRef.current = execute;
-
   // Roving selection: document-level capture so arrows/Enter work while the
   // input keeps focus. Esc is left to the global dispatcher's escape ladder.
-  const cursorRef = useRef(cursor);
-  cursorRef.current = cursor;
+  const onKey = useEffectEvent((e: KeyboardEvent): void => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (flat.length === 0) return;
+    if (e.key === "Enter") {
+      const item = flat[cursor.indexRef.current];
+      if (item) execute(item);
+      return;
+    }
+    cursor.move(e.key === "ArrowDown" ? 1 : -1);
+  });
+  // ⌘E settles the highlighted conversation, never the one open behind the palette: on any other row it does
+  // nothing. Window capture runs before the global dispatcher's document listener, so stopping it here keeps ⌘E single.
+  const onSettle = useEffectEvent((e: KeyboardEvent): void => {
+    if (e.key.toLowerCase() !== "e" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const item = flat[cursor.indexRef.current];
+    if (item?.kind === "conversation" || item?.kind === "group") void toggleSettleChat(item.chat);
+  });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
-      e.preventDefault();
-      e.stopPropagation();
-      const items = flatRef.current;
-      if (items.length === 0) return;
-      if (e.key === "Enter") {
-        const item = items[cursorRef.current.indexRef.current];
-        if (item) executeRef.current(item);
-        return;
-      }
-      cursorRef.current.move(e.key === "ArrowDown" ? 1 : -1);
-    };
-    // ⌘E settles the highlighted conversation, never the one open behind the palette: on any other row it does
-    // nothing. Window capture runs before the global dispatcher's document listener, so stopping it here keeps ⌘E single.
-    const onSettle = (e: KeyboardEvent): void => {
-      if (e.key.toLowerCase() !== "e" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const item = flatRef.current[cursorRef.current.indexRef.current];
-      if (item?.kind === "conversation" || item?.kind === "group") void toggleSettleChat(item.chat);
-    };
     document.addEventListener("keydown", onKey, true);
     window.addEventListener("keydown", onSettle, true);
     return () => {
       document.removeEventListener("keydown", onKey, true);
       window.removeEventListener("keydown", onSettle, true);
+      if (searchTimerRef.current !== null) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+      searchSeqRef.current += 1;
     };
   }, []);
 
@@ -300,7 +305,7 @@ function PaletteRoot({
         <Ionicons aria-hidden name="search" size={17} color={theme.icon} />
         <TextInput
           value={query}
-          onChangeText={setQuery}
+          onChangeText={handleQueryChange}
           placeholder="Search people and messages, or type a command"
           placeholderTextColor={theme.popTertiary}
           accessibilityLabel="Search or jump to"
@@ -309,7 +314,7 @@ function PaletteRoot({
           style={[styles.input, { color: theme.text }]}
         />
         {query.length > 0 && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Clear" onPress={() => setQuery("")} hitSlop={8}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Clear" onPress={() => handleQueryChange("")} hitSlop={8}>
             {({ hovered, pressed }) => <Ionicons name="close-circle" size={16} color={hovered || pressed ? theme.text : theme.popTertiary} />}
           </Pressable>
         )}

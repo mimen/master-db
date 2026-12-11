@@ -2,7 +2,7 @@ import type { PendingEdit } from "@/lib/pending-edits";
 import { runCommand } from "@/lib/convex-commands";
 import { messagingCommandError } from "@/lib/messaging-api";
 import { useQuery } from "convex/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Reanimated, { FadeIn } from "react-native-reanimated";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -62,71 +62,106 @@ export function useReplySuggestions(
   const mode = useSuggestionMode();
   const selectedModel = useSuggestionModel();
   const showSheet = useActionSheet();
-  const [result, setResult] = useState<ReplySuggestions | null>(null);
-  const currentResult = useRef(result);
-  currentResult.current = result;
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [resolved, setResolved] = useState(false);
+  const resetKey = `${conversationId}|${enabled}|${awaitingReply}|${mode}|${selectedModel}`;
+  const [state, setState] = useState<{
+    key: string;
+    result: ReplySuggestions | null;
+    loading: boolean;
+    failed: boolean;
+    resolved: boolean;
+    showSkeleton: boolean;
+  }>({ key: resetKey, result: null, loading: false, failed: false, resolved: false, showSkeleton: false });
+  const current = state.key === resetKey
+    ? state
+    : { key: resetKey, result: null, loading: false, failed: false, resolved: false, showSkeleton: false };
+  const { result, loading, failed, resolved, showSkeleton } = current;
   const activeRequest = useRef(0);
+  const skeletonTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const conversation = useConversation(conversationId);
   const anchorGuid = conversation?.lastMessage?.guid;
   const currentAnchor = useRef(anchorGuid);
   currentAnchor.current = anchorGuid;
   const stale = !!result && (result.stale || !anchorGuid || result.basedOnMessageGuid !== anchorGuid);
-  const [showSkeleton, setShowSkeleton] = useState(false);
-  useEffect(() => {
-    if (!loading) { setShowSkeleton(false); return; }
-    const timer = setTimeout(() => setShowSkeleton(true), SKELETON_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [loading]);
+
+  const clearSkeletonTimer = useCallback(() => {
+    if (skeletonTimer.current !== null) {
+      clearTimeout(skeletonTimer.current);
+      skeletonTimer.current = null;
+    }
+  }, []);
 
   const fetchSuggestions = useCallback(
     async (refresh: boolean) => {
       const requestId = ++activeRequest.current;
       const startedAtAnchor = currentAnchor.current;
-      setLoading(true);
-      setFailed(false);
+      const forKey = resetKey;
+      clearSkeletonTimer();
+      setState((prev) => ({
+        key: forKey,
+        result: prev.key === forKey ? prev.result : null,
+        loading: true,
+        failed: false,
+        resolved: prev.key === forKey ? prev.resolved : false,
+        showSkeleton: false,
+      }));
+      skeletonTimer.current = setTimeout(() => {
+        skeletonTimer.current = null;
+        if (activeRequest.current !== requestId) return;
+        setState((prev) => (prev.key === forKey && prev.loading ? { ...prev, showSkeleton: true } : prev));
+      }, SKELETON_DELAY_MS);
       try {
         const next = await api.aiSuggestions(conversationId, selectedModel, refresh);
         if (activeRequest.current !== requestId) return;
-        setResult({ ...next, stale: next.stale || currentAnchor.current !== startedAtAnchor });
-        setResolved(true);
+        clearSkeletonTimer();
+        setState({
+          key: forKey,
+          result: { ...next, stale: next.stale || currentAnchor.current !== startedAtAnchor },
+          loading: false,
+          failed: false,
+          resolved: true,
+          showSkeleton: false,
+        });
       } catch {
-        if (activeRequest.current === requestId) setFailed(true);
-      } finally {
-        if (activeRequest.current === requestId) setLoading(false);
+        if (activeRequest.current !== requestId) return;
+        clearSkeletonTimer();
+        setState((prev) => ({
+          key: forKey,
+          result: prev.key === forKey ? prev.result : null,
+          loading: false,
+          failed: true,
+          resolved: prev.key === forKey ? prev.resolved : false,
+          showSkeleton: false,
+        }));
       }
     },
-    [conversationId, selectedModel],
+    [clearSkeletonTimer, conversationId, resetKey, selectedModel],
   );
 
   // The bridge precomputes suggestions for the newest inbound message, so a fresh one renders
   // instantly instead of after a model call.
   const precomputed = usePrecomputedSuggestions(conversationId, selectedModel);
 
-  useEffect(() => {
+  const syncPrecomputed = useEffectEvent((incoming: ReplySuggestions) => {
+    // A delayed copy of the displayed set must not clear a manual refresh failure or replace
+    // its pending request.
+    if (result && !result.stale && result.basedOnMessageGuid === incoming.basedOnMessageGuid &&
+      result.generatedAt >= incoming.generatedAt) return;
     activeRequest.current++;
-    currentResult.current = null;
-    setResult(null);
-    setLoading(false);
-    setResolved(false);
-    setFailed(false);
-  }, [conversationId, enabled, awaitingReply, mode, selectedModel]);
+    clearSkeletonTimer();
+    setState({
+      key: resetKey,
+      result: incoming,
+      loading: false,
+      failed: false,
+      resolved: true,
+      showSkeleton: false,
+    });
+  });
 
   useEffect(() => {
     if (!enabled || !awaitingReply || mode !== "auto" || !anchorGuid || precomputed === undefined) return;
     if (precomputed) {
-      // A delayed copy of the displayed set must not clear a manual refresh failure or replace
-      // its pending request.
-      const displayed = currentResult.current;
-      if (displayed && !displayed.stale && displayed.basedOnMessageGuid === precomputed.basedOnMessageGuid &&
-        displayed.generatedAt >= precomputed.generatedAt) return;
-      activeRequest.current++;
-      setResult(precomputed);
-      setResolved(true);
-      setLoading(false);
-      setFailed(false);
+      syncPrecomputed(precomputed);
     } else {
       void fetchSuggestions(false);
     }
@@ -134,8 +169,11 @@ export function useReplySuggestions(
 
   useEffect(() => {
     const request = activeRequest;
-    return () => { request.current++; };
-  }, []);
+    return () => {
+      request.current++;
+      clearSkeletonTimer();
+    };
+  }, [clearSkeletonTimer]);
 
   const confirmReaction = (suggestion: ReplySuggestion, from: ReplySuggestions): void => {
     if (!reactionSuggestions || !suggestion.reaction || !suggestion.targetMessageGuid) return;
@@ -213,27 +251,26 @@ export function SuggestionAlternates({ state, wide }: { state: ReplySuggestionsS
   const { slots, apply, load, modelName, event } = state;
   const alternates = slots.kind === "ready" ? slots.alternates : [];
   const stale = slots.kind === "ready" && slots.stale;
-  const current = useRef({ apply, alternates });
-  current.current = { apply, alternates };
   const listening = Platform.OS === "web" && wide && alternates.length > 0;
   const rowRef = useRef<View>(null);
 
+  const handleAlternateKey = useEffectEvent((keyEvent: KeyboardEvent) => {
+    const index = alternateIndexForKey(keyEvent);
+    const suggestion = index === null ? undefined : alternates[index];
+    if (!suggestion) return;
+    const pane = (rowRef.current as unknown as HTMLElement | null)?.closest?.(PANE);
+    const active = document.activeElement;
+    if (!shelfTakesKeys({ inThisPane: pane?.contains(active) === true, inAnyPane: active?.closest(PANE) != null, panes: document.querySelectorAll(PANE).length })) return;
+    // Option+digit would otherwise type ¡ ™ £ into the field.
+    keyEvent.preventDefault();
+    apply(suggestion);
+  });
+
   useEffect(() => {
     if (!listening || typeof window === "undefined") return;
-    const onKeyDown = (keyEvent: KeyboardEvent) => {
-      const index = alternateIndexForKey(keyEvent);
-      const suggestion = index === null ? undefined : current.current.alternates[index];
-      if (!suggestion) return;
-      const pane = (rowRef.current as unknown as HTMLElement | null)?.closest?.(PANE);
-      const active = document.activeElement;
-      if (!shelfTakesKeys({ inThisPane: pane?.contains(active) === true, inAnyPane: active?.closest(PANE) != null, panes: document.querySelectorAll(PANE).length })) return;
-      // Option+digit would otherwise type ¡ ™ £ into the field.
-      keyEvent.preventDefault();
-      current.current.apply(suggestion);
-    };
     // Capture: the field's own handlers stop the bubble before it reaches the window.
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keydown", handleAlternateKey, true);
+    return () => window.removeEventListener("keydown", handleAlternateKey, true);
   }, [listening]);
 
   if (slots.kind === "hidden" || slots.kind === "pending") return null;
