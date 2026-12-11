@@ -42,14 +42,14 @@ export class ReconcileBridge {
     const now = options.now ?? Date.now;
     this.work = new RetryWork("reconcile", () => writer.exclusive(async () => {
       await writer.refreshChats();
-      const inventory = this.chatDb?.query<InventoryRow, [number]>(
-        "SELECT ROWID AS originalROWID, guid FROM message WHERE ROWID > ? ORDER BY ROWID",
-      ).all(this.cursor);
       const latest = bbValue(await writer.deps.bb.queryMessages({ limit: 1, offset: 0, highestRowid: true }))[0];
       if (latest) sourceVersion(latest);
-      const max = this.chatDb
-        ? this.chatDb.query<{ rowid: number }, []>("SELECT COALESCE(MAX(ROWID), 0) AS rowid FROM message").get()!.rowid
-        : latest?.originalROWID ?? 0;
+      // Read inventory and MAX(ROWID) in one SQLite statement so max can never advance past a row missing from inventory.
+      const snapshot = this.chatDb?.query<InventoryRow, [number]>(
+        "SELECT ROWID AS originalROWID, guid FROM message WHERE ROWID > ? OR ROWID = (SELECT MAX(ROWID) FROM message) ORDER BY ROWID",
+      ).all(this.cursor);
+      const max = snapshot ? (snapshot.at(-1)?.originalROWID ?? 0) : latest?.originalROWID ?? 0;
+      const inventory = snapshot?.filter((row) => row.originalROWID > this.cursor);
       if (max < this.cursor) throw new Error("Source ROWID reset, refusing to move cursor backwards");
       for (let after = this.cursor; after < max; after += 1000) {
         const through = Math.min(after + 1000, max);

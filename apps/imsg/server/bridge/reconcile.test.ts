@@ -104,3 +104,44 @@ test("startup resumes the matching backfill checkpoint and inventories orphan RO
     reconcile.stop();
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("reconcile reads chat.db max ROWID and inventory from the same snapshot so rows arriving mid-await are never skipped", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "comma-reconcile-snapshot-"));
+  try {
+    const { writer, bb, ingest } = fixture();
+    const chatDbPath = join(dir, "chat.db");
+    const source = new Database(chatDbPath);
+    source.exec("CREATE TABLE message (guid TEXT); INSERT INTO message (ROWID, guid) VALUES (1, 'old'), (2, 'recent');");
+    const dbPath = join(dir, "overlay");
+    writer.deps.db.setBridgeCursor(`${config.convexSiteUrl}|${config.bbUrl}`, 2);
+
+    let inserted = false;
+    const origQueryMessages = bb.queryMessages.bind(bb);
+    spyOn(bb, "queryMessages").mockImplementation(async (options) => {
+      if (options.highestRowid && !inserted) {
+        inserted = true;
+        // Simulate macOS Messages writing ROWID 3 into chat.db while highestRowid is in flight.
+        source.exec("INSERT INTO message (ROWID, guid) VALUES (3, 'arrived-mid-await');");
+      }
+      return origQueryMessages(options);
+    });
+    const origRead = bb.messageWithReactions.bind(bb);
+    spyOn(bb, "messageWithReactions").mockImplementation((guid) => guid === "arrived-mid-await"
+      ? Promise.resolve({
+        ok: true,
+        value: [{ guid, originalROWID: 3, text: "never skip me", dateCreated: NOW, chats: [{ guid: CHAT }] }],
+      })
+      : origRead(guid));
+
+    const reconcile = new ReconcileBridge(writer, { ...config, dbPath }, { chatDbPath, now: () => NOW });
+    stops.push(() => reconcile.stop());
+    await reconcile.flush();
+    source.close();
+
+    expect(reconcile.cursor).toBe(3);
+    const postedGuids = ingest.calls
+      .filter((call) => call.kind === "messages")
+      .flatMap((call) => call.body.messages.map((row) => row.guid));
+    expect(postedGuids).toContain("arrived-mid-await");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
