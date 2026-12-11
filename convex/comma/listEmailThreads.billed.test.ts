@@ -10,8 +10,8 @@ import { email, readTest, seedIdentityGraph } from "../readFixture.vitest";
 // Production: 36 calls/day, 18.8 MB/day, about 528 KB per call (usage API 2026-12-01..07). The Mail workspace and the
 // Today hook subscribe to the newest 50 inbox threads; the metric is that first page.
 const CEILING = 203;
-// The page as the client sees it, ids and creation times aside, on the baseline build (harness v1 of this site, 4779460f).
-const RESULT_SHA256 = "500352de7c05a9ddc53dc04ed411bb570fbb2fe217b78f0857b24b4048c6facc";
+// The page as the client sees it, ids and creation times aside (compact conversationView wire projection).
+const RESULT_SHA256 = "5acd73f09e13e8481197d3f49086bb27a0be43eebb2956b9ade3eb32de7e8f3a";
 
 const NOW = Date.UTC(2026, 11, 7, 12);
 const SELF = "me@example.test";
@@ -59,7 +59,7 @@ test("listEmailThreads billed reads for the first page of a production-size inbo
   expect(run.result.page).toHaveLength(50);
   expect(run.result.page.filter((row) => row.lastMessage?.isFromMe)).toHaveLength(9);
   expect(run.errors).toBe(0);
-  const rows = run.result.page.map(({ _id, _creationTime, accountId: _accountId, ...row }) => row);
+  const rows = run.result.page.map(({ _id, accountId: _accountId, ...row }) => row);
   expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe(RESULT_SHA256);
   expect(run.docs).toBeLessThanOrEqual(CEILING);
 }, 120_000);

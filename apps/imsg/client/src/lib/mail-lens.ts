@@ -3,14 +3,14 @@
 export type MailLens = "people" | "all";
 
 export interface MailRow {
-  known: boolean;
+  known?: false;
   gmail?: { bulk: boolean };
-  flags: { unresponded: boolean };
+  flags?: { unresponded?: true };
 }
 
 /** People: someone who resolves to a person wrote last and is owed a reply. All inbox: everything in the inbox. */
 export function inLens(row: MailRow, lens: MailLens): boolean {
-  return lens === "all" || (row.known && !row.gmail?.bulk && row.flags.unresponded);
+  return lens === "all" || (row.known !== false && !row.gmail?.bulk && row.flags?.unresponded === true);
 }
 
 /** How many inbox threads make a sender one the user gets regularly. */

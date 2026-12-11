@@ -10,14 +10,9 @@ import { groupCrm } from "../identity/groupCrm";
 import { personName } from "../identity/names";
 import {
   attachmentDoc,
-  conversationCrmView,
-  conversationDoc,
-  conversationKind as conversationKindValidator,
   draftListItem,
   draftView,
-  laterView,
   messageDoc,
-  participant,
   platform as platformValidator,
   reaction,
   scheduledDoc,
@@ -31,35 +26,13 @@ import {
 import { soleAccountScope } from "./accounts";
 import { ruledOf, slack } from "./conversationIdentity";
 import { findByChatGuid, findByKey, findMessage, shownInThread } from "./conversationLookup";
+import { compactConversationView, conversationView } from "./conversationView";
 import { attachmentRead, messageRead as readMessage, scopeOf } from "./messageShape";
 import { resolveConversationNames } from "./names";
 import { normalizedAddress, personForNormalized } from "./photos";
 import { reactionsOf } from "./reactionStore";
 
-export const conversationView = v.object({
-  ...conversationDoc.fields,
-  kind: conversationKindValidator,
-  participants: v.array(v.object({ ...participant.fields, photoUrl: v.optional(v.union(v.string(), v.null())) })),
-  flags: v.object({
-    unresponded: v.boolean(),
-    waiting: v.boolean(),
-    unread: v.boolean(),
-    mutedUnresponded: v.boolean(),
-    pinned: v.boolean(),
-  }),
-  unreadCount: v.number(),
-  later: v.optional(laterView),
-  /** A participant resolves to a named person in the identity graph. */
-  known: v.boolean(),
-  /** False while the identity graph holds no Apple contacts, so the Unknown lens fails open. */
-  contactsAvailable: v.boolean(),
-  /** Every name the participants' people go by, for conversation search. */
-  searchNames: v.array(v.string()),
-  groupPhotoUrl: v.union(v.string(), v.null()),
-  crm: v.optional(conversationCrmView),
-  /** A Slack thread's: the DM, group DM or channel Comma holds it in, and how many replies it has. */
-  thread: v.optional(v.object({ parentId: v.optional(v.id("comma_conversations")), replyCount: v.number() })),
-});
+export { conversationView };
 
 /** Reads the same CRM ChatSummary.crm carries: groups own theirs, a DM inherits its person's. */
 async function conversationCrm(
@@ -153,13 +126,31 @@ export async function withConversationState(
     if (senderAddress) senderName = personName(await read.person(senderAddress)) ?? formatAddress(senderAddress);
   }
   const later = laterOf(state ?? undefined);
-  return { ...conversation, kind: ruled.kind, displayName: names.displayName, participants, flags, unreadCount, ...(crm ? { crm } : {}),
-    ...(later ? { later } : {}),
-    known: names.known, contactsAvailable: await read.contactsAvailable(), searchNames: names.searchNames,
+  return compactConversationView({
+    _id: conversation._id,
+    platform: conversation.platform,
+    accountId: conversation.accountId,
+    primaryChatGuid: conversation.primaryChatGuid,
+    slack: conversation.slack,
+    gmail: conversation.gmail,
+    displayName: names.displayName,
+    kind: ruled.kind,
+    isGroup: conversation.isGroup,
+    participants,
     ...(lastMessage ? { lastMessage: { ...lastMessage, senderName } } : {}),
+    isSpam: conversation.isSpam,
+    hasGroupPhoto: conversation.hasGroupPhoto,
     groupPhotoUrl: conversation.groupPhotoStorageId ? await read.storageUrl(conversation.groupPhotoStorageId) : null,
+    unread: conversation.unread,
+    flags,
+    unreadCount,
+    ...(later ? { later } : {}),
+    known: names.known,
+    contactsAvailable: await read.contactsAvailable(),
+    searchNames: names.searchNames,
+    ...(crm ? { crm } : {}),
     ...(ruled.kind === "thread" ? { thread: await threadSummary(ctx, conversation) } : {}),
-  };
+  });
 }
 
 export const stateOf = (ctx: QueryCtx, conversationId: Id<"comma_conversations">) =>

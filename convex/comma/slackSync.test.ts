@@ -9,6 +9,7 @@ import crons from "../crons";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
 
+import { expandFlags } from "./conversationView";
 import { sealCredentials } from "./credentials";
 import { eventCallback, FakeSlack, MILAD, signedEvent, stubSlackEnv, TEAM, TOKEN } from "./fakeSlack.vitest";
 import { parseSlackPayload, parseSlackUser, slackRef } from "./slackEvents";
@@ -86,7 +87,8 @@ describe("the Events webhook", () => {
     expect(conversation).toMatchObject({ platform: "slack", conversationKey: "im:D1", kind: "dm", slack: { channel: "D1" }, participants: [{ address: `slack:${SAM}` }] });
     expect(await messages(t)).toEqual([expect.objectContaining({ guid: `D1:${event.event.ts}`, text: "lunch? menu", modelText: "lunch? menu (https://x.test)", isFromMe: false })]);
     const { page: [row] } = await as.query(api.comma.queries.listConversations, { paginationOpts });
-    expect(row).toMatchObject({ displayName: "Sam Lee", flags: { unresponded: true, waiting: false } });
+    expect(row?.displayName).toBe("Sam Lee");
+    expect(expandFlags(row?.flags)).toMatchObject({ unresponded: true, waiting: false });
     expect(fetched().filter((method) => method === "conversations.info")).toHaveLength(1);
   });
 
@@ -98,7 +100,7 @@ describe("the Events webhook", () => {
     await settle(t);
     expect((await messages(t)).map((message) => [message.text, message.isFromMe])).toEqual([["lunch?", false], ["yes", true]]);
     const { page: [row] } = await as.query(api.comma.queries.listConversations, { paginationOpts });
-    expect(row!.flags).toMatchObject({ unresponded: false, waiting: true });
+    expect(expandFlags(row!.flags)).toMatchObject({ unresponded: false, waiting: true });
   });
 
   test("channel chatter Milad is not in is dropped before any fetch or write", async () => {
@@ -144,13 +146,15 @@ describe("the Events webhook", () => {
     }
     await settle(t);
     const list = async () => (await as.query(api.comma.queries.listConversations, { paginationOpts })).page;
-    expect(await list()).toEqual([expect.objectContaining({ kind: "channel", displayName: "#ops", participants: [], flags: expect.objectContaining({ unresponded: false, waiting: false }) })]);
+    const initial = await list();
+    expect(initial).toEqual([expect.objectContaining({ kind: "channel", displayName: "#ops", participants: [] })]);
+    expect(expandFlags(initial[0]!.flags)).toMatchObject({ unresponded: false, waiting: false });
     await post(t, eventCallback("EvMention", messageEvent("C2", "channel", { user: SAM, text: "<@U066UCP4FS6> sign off?", ts: ago(1) })));
     await settle(t);
-    expect((await list())[0]!.flags).toMatchObject({ unresponded: true });
+    expect(expandFlags((await list())[0]!.flags)).toMatchObject({ unresponded: true });
     await post(t, eventCallback("EvMine", messageEvent("C2", "channel", { user: MILAD, text: "done", ts: ago(0) })));
     await settle(t);
-    expect((await list())[0]!.flags).toMatchObject({ unresponded: false, waiting: false });
+    expect(expandFlags((await list())[0]!.flags)).toMatchObject({ unresponded: false, waiting: false });
   });
 
   test("an edit replaces the text and a delete retracts the message", async () => {
@@ -229,7 +233,7 @@ describe("threads", () => {
     expect((await messages(t)).map((message) => [message.text, message.conversationId === channel._id, message.replyCount])).toEqual([
       ["van's here", true, 1], ["unloading", false, undefined],
     ]);
-    expect((await list(as)).map((row) => row.conversationKey)).toEqual(["ch:C2"]);
+    expect((await list(as)).map((row) => row._id)).toEqual([channel._id]);
     expect((await thread(as, channel._id)).map((message) => [message.text, message.thread])).toEqual([
       ["van's here", { conversationId: reply._id, replyCount: 1 }],
     ]);
@@ -237,18 +241,18 @@ describe("threads", () => {
 
     await say(t, "C2", "channel", { ts: ago(8), user: SAM, text: `<@${MILAD}> can you sign?`, thread_ts: root });
     expect(await list(as)).toEqual([
-      expect.objectContaining({ conversationKey: `th:C2:${root}`, kind: "thread", flags: expect.objectContaining({ unresponded: true }), thread: { parentId: channel._id, replyCount: 2 } }),
-      expect.objectContaining({ conversationKey: "ch:C2" }),
+      expect.objectContaining({ _id: reply._id, kind: "thread", flags: expect.objectContaining({ unresponded: true }), thread: { parentId: channel._id, replyCount: 2 } }),
+      expect.objectContaining({ _id: channel._id }),
     ]);
     expect((await byKey(t, `th:C2:${root}`))!.unlisted).toBeUndefined();
     await say(t, "C2", "channel", { ts: ago(7), user: MILAD, text: "signed", thread_ts: root });
-    expect((await list(as)).map((row) => row.conversationKey)).toEqual(["ch:C2"]);
+    expect((await list(as)).map((row) => row._id)).toEqual([channel._id]);
     expect((await messages(t)).find((message) => message.text === "van's here")!.replyCount).toBe(3);
   });
 
   describe("a thread in a channel is owed for its unanswered mention of Milad, not for whoever wrote last", () => {
     const flags = async (as: Awaited<ReturnType<typeof connected>>["as"], conversationId: Id<"comma_conversations">) =>
-      (await as.query(api.comma.queries.getConversation, { conversationId }))!.flags;
+      expandFlags((await as.query(api.comma.queries.getConversation, { conversationId }))!.flags);
     const opsThread = async (rootText: string, rootUser = SAM) => {
       const context = await connected(["C2"]);
       slack.channel({ id: "C2", type: "channel", name: "ops" });
@@ -274,7 +278,7 @@ describe("threads", () => {
       await reply("thanks!", SAM, 17);
       const conversation = (await byKey(t, `th:C2:${root}`))!;
       expect(await flags(as, conversation._id)).toMatchObject({ unresponded: false, waiting: false });
-      expect((await list(as)).map((row) => row.conversationKey)).toEqual(["ch:C2"]);
+      expect((await list(as)).map((row) => row.displayName)).toEqual(["#ops"]);
       await reply(`<@${MILAD}> one more form`, DANA, 16);
       expect(await flags(as, conversation._id)).toMatchObject({ unresponded: true });
     });
@@ -433,7 +437,7 @@ describe("Slack profile pictures", () => {
     return await t.run((ctx) => ctx.db.get(identity!.person_id!));
   };
   const participantPhotos = async (as: Awaited<ReturnType<typeof connected>>["as"]) => Object.fromEntries(
-    (await as.query(api.comma.queries.listConversations, { paginationOpts })).page.flatMap((row) => row.participants.map((p) => [p.address, p.photoUrl])));
+    (await as.query(api.comma.queries.listConversations, { paginationOpts })).page.flatMap((row) => row.participants.map((p) => [p.address, p.photoUrl ?? null])));
 
   test("a picture the user set parses at 192px, falling back to 72px; Slack's generated default parses as none", () => {
     const user = (profile: object) => parseSlackUser({ id: DANA, profile: { display_name: "Dana", ...profile } });

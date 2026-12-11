@@ -598,24 +598,21 @@ export declare const api: {
         "public",
         {},
         Array<{
-          _creationTime: number;
           _id: Id<"comma_conversations">;
           accountId?: Id<"comma_accounts">;
-          chatGuids?: Array<string>;
-          contactsAvailable: boolean;
-          conversationKey: string;
+          contactsAvailable?: false;
           crm?: {
             is_favorite?: boolean;
             priority?: number;
             tags?: Array<string>;
           };
           displayName: string;
-          flags: {
-            mutedUnresponded: boolean;
-            pinned: boolean;
-            unread: boolean;
-            unresponded: boolean;
-            waiting: boolean;
+          flags?: {
+            mutedUnresponded?: true;
+            pinned?: true;
+            unread?: true;
+            unresponded?: true;
+            waiting?: true;
           };
           gmail?: {
             archiveError?: string;
@@ -626,24 +623,21 @@ export declare const api: {
             threadId: string;
             unread?: number;
           };
-          groupPhotoGuid?: string;
-          groupPhotoStorageId?: Id<"_storage">;
-          groupPhotoUrl: string | null;
-          hasGroupPhoto?: boolean;
-          isGroup: boolean;
-          isSpam: boolean;
-          kind: "dm" | "group" | "channel" | "thread" | "emailThread";
-          known: boolean;
+          groupPhotoUrl?: string;
+          hasGroupPhoto?: true;
+          isGroup?: true;
+          isSpam?: true;
+          kind?: "group" | "channel" | "thread" | "emailThread";
+          known?: false;
           lastMessage?: {
             dateCreated: number;
             guid: string;
-            hasAttachments: boolean;
-            isFromMe: boolean;
-            mentionsMe?: boolean;
-            senderName: string | null;
+            hasAttachments?: true;
+            isFromMe?: true;
+            mentionsMe?: true;
+            senderName?: string;
             text: string;
           };
-          lastMessageAt: number;
           later?: {
             followUp?: { at: number; due: boolean; since: number };
             returned?: {
@@ -655,13 +649,12 @@ export declare const api: {
           };
           participants: Array<{
             address: string;
-            name: string | null;
-            photoUrl?: string | null;
+            name?: string;
+            photoUrl?: string;
           }>;
-          platform?: "imessage" | "slack" | "gmail";
+          platform?: "slack" | "gmail";
           primaryChatGuid?: string;
-          rawDisplayName?: string;
-          searchNames: Array<string>;
+          searchNames?: Array<string>;
           slack?: {
             channel: string;
             following?: boolean;
@@ -669,10 +662,8 @@ export declare const api: {
             threadTs?: string;
           };
           thread?: { parentId?: Id<"comma_conversations">; replyCount: number };
-          unlisted?: true;
           unread?: { count: number; firstAt: number };
-          unreadCount: number;
-          updatedAt: number;
+          unreadCount?: number;
         }>
       >;
       setFollowUp: FunctionReference<
@@ -2145,24 +2136,21 @@ export declare const api: {
         "public",
         { conversationId: string },
         {
-          _creationTime: number;
           _id: Id<"comma_conversations">;
           accountId?: Id<"comma_accounts">;
-          chatGuids?: Array<string>;
-          contactsAvailable: boolean;
-          conversationKey: string;
+          contactsAvailable?: false;
           crm?: {
             is_favorite?: boolean;
             priority?: number;
             tags?: Array<string>;
           };
           displayName: string;
-          flags: {
-            mutedUnresponded: boolean;
-            pinned: boolean;
-            unread: boolean;
-            unresponded: boolean;
-            waiting: boolean;
+          flags?: {
+            mutedUnresponded?: true;
+            pinned?: true;
+            unread?: true;
+            unresponded?: true;
+            waiting?: true;
           };
           gmail?: {
             archiveError?: string;
@@ -2173,24 +2161,21 @@ export declare const api: {
             threadId: string;
             unread?: number;
           };
-          groupPhotoGuid?: string;
-          groupPhotoStorageId?: Id<"_storage">;
-          groupPhotoUrl: string | null;
-          hasGroupPhoto?: boolean;
-          isGroup: boolean;
-          isSpam: boolean;
-          kind: "dm" | "group" | "channel" | "thread" | "emailThread";
-          known: boolean;
+          groupPhotoUrl?: string;
+          hasGroupPhoto?: true;
+          isGroup?: true;
+          isSpam?: true;
+          kind?: "group" | "channel" | "thread" | "emailThread";
+          known?: false;
           lastMessage?: {
             dateCreated: number;
             guid: string;
-            hasAttachments: boolean;
-            isFromMe: boolean;
-            mentionsMe?: boolean;
-            senderName: string | null;
+            hasAttachments?: true;
+            isFromMe?: true;
+            mentionsMe?: true;
+            senderName?: string;
             text: string;
           };
-          lastMessageAt: number;
           later?: {
             followUp?: { at: number; due: boolean; since: number };
             returned?: {
@@ -2202,13 +2187,12 @@ export declare const api: {
           };
           participants: Array<{
             address: string;
-            name: string | null;
-            photoUrl?: string | null;
+            name?: string;
+            photoUrl?: string;
           }>;
-          platform?: "imessage" | "slack" | "gmail";
+          platform?: "slack" | "gmail";
           primaryChatGuid?: string;
-          rawDisplayName?: string;
-          searchNames: Array<string>;
+          searchNames?: Array<string>;
           slack?: {
             channel: string;
             following?: boolean;
@@ -2216,10 +2200,8 @@ export declare const api: {
             threadTs?: string;
           };
           thread?: { parentId?: Id<"comma_conversations">; replyCount: number };
-          unlisted?: true;
           unread?: { count: number; firstAt: number };
-          unreadCount: number;
-          updatedAt: number;
+          unreadCount?: number;
         } | null
       >;
       getDraft: FunctionReference<
@@ -2299,24 +2281,21 @@ export declare const api: {
           continueCursor: string;
           isDone: boolean;
           page: Array<{
-            _creationTime: number;
             _id: Id<"comma_conversations">;
             accountId?: Id<"comma_accounts">;
-            chatGuids?: Array<string>;
-            contactsAvailable: boolean;
-            conversationKey: string;
+            contactsAvailable?: false;
             crm?: {
               is_favorite?: boolean;
               priority?: number;
               tags?: Array<string>;
             };
             displayName: string;
-            flags: {
-              mutedUnresponded: boolean;
-              pinned: boolean;
-              unread: boolean;
-              unresponded: boolean;
-              waiting: boolean;
+            flags?: {
+              mutedUnresponded?: true;
+              pinned?: true;
+              unread?: true;
+              unresponded?: true;
+              waiting?: true;
             };
             gmail?: {
               archiveError?: string;
@@ -2327,24 +2306,21 @@ export declare const api: {
               threadId: string;
               unread?: number;
             };
-            groupPhotoGuid?: string;
-            groupPhotoStorageId?: Id<"_storage">;
-            groupPhotoUrl: string | null;
-            hasGroupPhoto?: boolean;
-            isGroup: boolean;
-            isSpam: boolean;
-            kind: "dm" | "group" | "channel" | "thread" | "emailThread";
-            known: boolean;
+            groupPhotoUrl?: string;
+            hasGroupPhoto?: true;
+            isGroup?: true;
+            isSpam?: true;
+            kind?: "group" | "channel" | "thread" | "emailThread";
+            known?: false;
             lastMessage?: {
               dateCreated: number;
               guid: string;
-              hasAttachments: boolean;
-              isFromMe: boolean;
-              mentionsMe?: boolean;
-              senderName: string | null;
+              hasAttachments?: true;
+              isFromMe?: true;
+              mentionsMe?: true;
+              senderName?: string;
               text: string;
             };
-            lastMessageAt: number;
             later?: {
               followUp?: { at: number; due: boolean; since: number };
               returned?: {
@@ -2356,13 +2332,12 @@ export declare const api: {
             };
             participants: Array<{
               address: string;
-              name: string | null;
-              photoUrl?: string | null;
+              name?: string;
+              photoUrl?: string;
             }>;
-            platform?: "imessage" | "slack" | "gmail";
+            platform?: "slack" | "gmail";
             primaryChatGuid?: string;
-            rawDisplayName?: string;
-            searchNames: Array<string>;
+            searchNames?: Array<string>;
             slack?: {
               channel: string;
               following?: boolean;
@@ -2373,10 +2348,8 @@ export declare const api: {
               parentId?: Id<"comma_conversations">;
               replyCount: number;
             };
-            unlisted?: true;
             unread?: { count: number; firstAt: number };
-            unreadCount: number;
-            updatedAt: number;
+            unreadCount?: number;
           }>;
           pageStatus?: "SplitRecommended" | "SplitRequired" | null;
           splitCursor?: string | null;
@@ -2412,24 +2385,21 @@ export declare const api: {
           continueCursor: string;
           isDone: boolean;
           page: Array<{
-            _creationTime: number;
             _id: Id<"comma_conversations">;
             accountId?: Id<"comma_accounts">;
-            chatGuids?: Array<string>;
-            contactsAvailable: boolean;
-            conversationKey: string;
+            contactsAvailable?: false;
             crm?: {
               is_favorite?: boolean;
               priority?: number;
               tags?: Array<string>;
             };
             displayName: string;
-            flags: {
-              mutedUnresponded: boolean;
-              pinned: boolean;
-              unread: boolean;
-              unresponded: boolean;
-              waiting: boolean;
+            flags?: {
+              mutedUnresponded?: true;
+              pinned?: true;
+              unread?: true;
+              unresponded?: true;
+              waiting?: true;
             };
             gmail?: {
               archiveError?: string;
@@ -2440,24 +2410,21 @@ export declare const api: {
               threadId: string;
               unread?: number;
             };
-            groupPhotoGuid?: string;
-            groupPhotoStorageId?: Id<"_storage">;
-            groupPhotoUrl: string | null;
-            hasGroupPhoto?: boolean;
-            isGroup: boolean;
-            isSpam: boolean;
-            kind: "dm" | "group" | "channel" | "thread" | "emailThread";
-            known: boolean;
+            groupPhotoUrl?: string;
+            hasGroupPhoto?: true;
+            isGroup?: true;
+            isSpam?: true;
+            kind?: "group" | "channel" | "thread" | "emailThread";
+            known?: false;
             lastMessage?: {
               dateCreated: number;
               guid: string;
-              hasAttachments: boolean;
-              isFromMe: boolean;
-              mentionsMe?: boolean;
-              senderName: string | null;
+              hasAttachments?: true;
+              isFromMe?: true;
+              mentionsMe?: true;
+              senderName?: string;
               text: string;
             };
-            lastMessageAt: number;
             later?: {
               followUp?: { at: number; due: boolean; since: number };
               returned?: {
@@ -2469,13 +2436,12 @@ export declare const api: {
             };
             participants: Array<{
               address: string;
-              name: string | null;
-              photoUrl?: string | null;
+              name?: string;
+              photoUrl?: string;
             }>;
-            platform?: "imessage" | "slack" | "gmail";
+            platform?: "slack" | "gmail";
             primaryChatGuid?: string;
-            rawDisplayName?: string;
-            searchNames: Array<string>;
+            searchNames?: Array<string>;
             slack?: {
               channel: string;
               following?: boolean;
@@ -2486,10 +2452,8 @@ export declare const api: {
               parentId?: Id<"comma_conversations">;
               replyCount: number;
             };
-            unlisted?: true;
             unread?: { count: number; firstAt: number };
-            unreadCount: number;
-            updatedAt: number;
+            unreadCount?: number;
           }>;
           pageStatus?: "SplitRecommended" | "SplitRequired" | null;
           splitCursor?: string | null;
@@ -2695,24 +2659,21 @@ export declare const api: {
         "public",
         { chatGuid: string },
         {
-          _creationTime: number;
           _id: Id<"comma_conversations">;
           accountId?: Id<"comma_accounts">;
-          chatGuids?: Array<string>;
-          contactsAvailable: boolean;
-          conversationKey: string;
+          contactsAvailable?: false;
           crm?: {
             is_favorite?: boolean;
             priority?: number;
             tags?: Array<string>;
           };
           displayName: string;
-          flags: {
-            mutedUnresponded: boolean;
-            pinned: boolean;
-            unread: boolean;
-            unresponded: boolean;
-            waiting: boolean;
+          flags?: {
+            mutedUnresponded?: true;
+            pinned?: true;
+            unread?: true;
+            unresponded?: true;
+            waiting?: true;
           };
           gmail?: {
             archiveError?: string;
@@ -2723,24 +2684,21 @@ export declare const api: {
             threadId: string;
             unread?: number;
           };
-          groupPhotoGuid?: string;
-          groupPhotoStorageId?: Id<"_storage">;
-          groupPhotoUrl: string | null;
-          hasGroupPhoto?: boolean;
-          isGroup: boolean;
-          isSpam: boolean;
-          kind: "dm" | "group" | "channel" | "thread" | "emailThread";
-          known: boolean;
+          groupPhotoUrl?: string;
+          hasGroupPhoto?: true;
+          isGroup?: true;
+          isSpam?: true;
+          kind?: "group" | "channel" | "thread" | "emailThread";
+          known?: false;
           lastMessage?: {
             dateCreated: number;
             guid: string;
-            hasAttachments: boolean;
-            isFromMe: boolean;
-            mentionsMe?: boolean;
-            senderName: string | null;
+            hasAttachments?: true;
+            isFromMe?: true;
+            mentionsMe?: true;
+            senderName?: string;
             text: string;
           };
-          lastMessageAt: number;
           later?: {
             followUp?: { at: number; due: boolean; since: number };
             returned?: {
@@ -2752,13 +2710,12 @@ export declare const api: {
           };
           participants: Array<{
             address: string;
-            name: string | null;
-            photoUrl?: string | null;
+            name?: string;
+            photoUrl?: string;
           }>;
-          platform?: "imessage" | "slack" | "gmail";
+          platform?: "slack" | "gmail";
           primaryChatGuid?: string;
-          rawDisplayName?: string;
-          searchNames: Array<string>;
+          searchNames?: Array<string>;
           slack?: {
             channel: string;
             following?: boolean;
@@ -2766,10 +2723,8 @@ export declare const api: {
             threadTs?: string;
           };
           thread?: { parentId?: Id<"comma_conversations">; replyCount: number };
-          unlisted?: true;
           unread?: { count: number; firstAt: number };
-          unreadCount: number;
-          updatedAt: number;
+          unreadCount?: number;
         } | null
       >;
       searchMessages: FunctionReference<

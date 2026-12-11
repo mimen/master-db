@@ -12,10 +12,46 @@ export type ConvexMessage = FunctionReturnType<typeof commaApi.listMessages>["pa
 export type ConvexSearchMessage = FunctionReturnType<typeof commaApi.searchMessages>[number];
 export type ConvexScheduled = FunctionReturnType<typeof commaApi.listScheduled>[number];
 
-// `unread` and `crm` are optional until the committed generated API catches up with the view.
-export function conversationToChat(
-  row: ConvexConversation & { unread?: { firstAt: number }; crm?: ChatSummary["crm"] },
-): ChatSummary {
+export function conversationToChat(row: ConvexConversation): ChatSummary {
+  const isGroup = row.isGroup ?? false;
+  const known = row.known ?? true;
+  const isSingleDm = !isGroup && row.participants.length === 1;
+  const participants = row.participants.map((p) => ({
+    address: p.address,
+    name: p.name ?? (isSingleDm && known ? row.displayName : null),
+    photoUrl: p.photoUrl ?? null,
+  }));
+  const lm = row.lastMessage;
+  const lastMessage = lm
+    ? {
+        guid: lm.guid,
+        text: lm.text,
+        dateCreated: lm.dateCreated,
+        isFromMe: lm.isFromMe ?? false,
+        senderName: lm.senderName ?? (!lm.isFromMe && isSingleDm ? row.displayName : null),
+        hasAttachments: lm.hasAttachments ?? false,
+        ...(lm.mentionsMe ? { mentionsMe: true } : {}),
+      }
+    : null;
+  const unreadCount = row.unreadCount ?? 0;
+  let searchNames: string[];
+  if (isSingleDm && known && !row.searchNames) {
+    searchNames = [row.displayName.trim().toLowerCase()];
+  } else if (participants.length === 0 && !row.searchNames) {
+    searchNames = [];
+  } else {
+    searchNames = [];
+    for (const p of participants) {
+      if (!p.name) continue;
+      const lower = p.name.trim().toLowerCase();
+      if (!searchNames.includes(lower)) searchNames.push(lower);
+    }
+    if (row.searchNames) {
+      for (const alias of row.searchNames) {
+        if (!searchNames.includes(alias)) searchNames.push(alias);
+      }
+    }
+  }
   return {
     conversationId: row._id,
     route: row.platform === "slack" && row.slack && row.accountId
@@ -24,22 +60,28 @@ export function conversationToChat(
         ? { platform: "gmail", accountId: row.accountId, gmail: { threadId: row.gmail.threadId } }
         : { platform: "imessage", accountId: row.accountId ?? null, imessage: { chatGuid: row.primaryChatGuid ?? "" } },
     displayName: row.displayName,
-    kind: row.kind,
-    isGroup: row.isGroup,
-    hasGroupPhoto: row.hasGroupPhoto,
-    groupPhotoUrl: row.groupPhotoUrl,
-    participants: row.participants,
-    known: row.known,
-    contactsAvailable: row.contactsAvailable,
-    isSpam: row.isSpam,
+    kind: row.kind ?? "dm",
+    isGroup,
+    hasGroupPhoto: row.hasGroupPhoto ?? false,
+    groupPhotoUrl: row.groupPhotoUrl ?? null,
+    participants,
+    known,
+    contactsAvailable: row.contactsAvailable ?? true,
+    isSpam: row.isSpam ?? false,
     ...(row.gmail?.bulk ? { bulk: true } : {}),
     ...(row.gmail?.subject ? { subject: row.gmail.subject } : {}),
-    lastMessage: row.lastMessage ?? null,
-    unreadCount: row.unreadCount,
-    firstUnreadAt: row.unreadCount ? row.unread?.firstAt ?? null : null,
-    flags: row.flags,
+    lastMessage,
+    unreadCount,
+    firstUnreadAt: unreadCount ? row.unread?.firstAt ?? null : null,
+    flags: {
+      unresponded: row.flags?.unresponded === true,
+      waiting: row.flags?.waiting === true,
+      unread: row.flags?.unread === true,
+      mutedUnresponded: row.flags?.mutedUnresponded === true,
+      pinned: row.flags?.pinned === true,
+    },
     ...(row.later ? { later: row.later } : {}),
-    searchNames: row.searchNames,
+    searchNames,
     ...(row.crm ? { crm: row.crm } : {}),
     ...(row.thread ? { thread: row.thread } : {}),
   };

@@ -464,7 +464,7 @@ export function EmailReader({ conversationId, subject, regularSenders: listed, p
     scroller.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 12), animated: false });
   };
   const images = conversation ? loadsRemoteImages(
-    { platform: "gmail", known: conversation.known, isSpam: conversation.isSpam, bulk: conversation.gmail?.bulk },
+    { platform: "gmail", known: conversation.known ?? true, isSpam: conversation.isSpam ?? false, bulk: conversation.gmail?.bulk },
     conversation.participants.some((participant) => regular?.has(participant.address.toLowerCase()) === true),
   ) : false;
   // Archive is the one triage gesture, so it answers with a toast and Undo, and moves Mail on to the next thread.

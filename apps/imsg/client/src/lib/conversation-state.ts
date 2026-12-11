@@ -20,24 +20,63 @@ export interface ConversationStateClient extends Pick<ResultCommandClient, "watc
   mutation<Ref extends Mutation>(ref: Ref, args: FunctionArgs<Ref>, options?: { optimisticUpdate?: OptimisticUpdate<FunctionArgs<Ref>> }): Promise<FunctionReturnType<Ref>>;
 }
 
+function patchFlags(flags: Row["flags"], patch: Partial<Record<"unresponded" | "waiting" | "unread" | "mutedUnresponded" | "pinned", boolean>>): Row["flags"] {
+  const next: NonNullable<Row["flags"]> = { ...(flags ?? {}) };
+  for (const [key, value] of Object.entries(patch) as [keyof NonNullable<Row["flags"]>, boolean | undefined][]) {
+    if (value === true) next[key] = true;
+    else if (value === false) delete next[key];
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 /** What each write does to a listed conversation, the way Convex will derive it. */
 export const rowAfter = {
-  settle: (row: Row, anchor: string | undefined): Row => !row.lastMessage || (anchor !== undefined && anchor !== row.lastMessage.guid)
-    ? row : { ...row, flags: { ...row.flags, unresponded: false, waiting: false } },
+  settle: (row: Row, anchor: string | undefined): Row => {
+    if (!row.lastMessage || (anchor !== undefined && anchor !== row.lastMessage.guid)) return row;
+    const flags = patchFlags(row.flags, { unresponded: false, waiting: false });
+    const { flags: _prev, ...rest } = row;
+    return flags ? { ...rest, flags } : rest;
+  },
   unsettle: (row: Row): Row => {
     if (!row.lastMessage) return row;
-    const attention = attentionOf({ ...row, platform: row.platform ?? "imessage" }, row.lastMessage);
-    return { ...row, flags: { ...row.flags, unresponded: attention === "needsYou", waiting: attention === "waiting" } };
+    const attention = attentionOf(
+      {
+        platform: row.platform ?? "imessage",
+        kind: row.kind ?? "dm",
+        following: row.slack?.following,
+        participants: row.participants.map((p) => ({ address: p.address })),
+      },
+      { isFromMe: row.lastMessage.isFromMe ?? false, mentionsMe: row.lastMessage.mentionsMe },
+    );
+    const flags = patchFlags(row.flags, { unresponded: attention === "needsYou", waiting: attention === "waiting" });
+    const { flags: _prev, ...rest } = row;
+    return flags ? { ...rest, flags } : rest;
   },
-  pin: (row: Row, pinned: boolean): Row => ({ ...row, flags: { ...row.flags, pinned } }),
-  markUnread: (row: Row): Row => ({ ...row, flags: { ...row.flags, unread: true } }),
-  snooze: (row: Row, until: number): Row => ({
-    ...row, unreadCount: 0, flags: { ...row.flags, unresponded: false, waiting: false, unread: false },
-    later: { ...(row.later?.followUp ? { followUp: row.later.followUp } : {}), snoozedUntil: until },
-  }),
+  pin: (row: Row, pinned: boolean): Row => {
+    const flags = patchFlags(row.flags, { pinned });
+    const { flags: _prev, ...rest } = row;
+    return flags ? { ...rest, flags } : rest;
+  },
+  markUnread: (row: Row): Row => ({ ...row, flags: patchFlags(row.flags, { unread: true }) }),
+  snooze: (row: Row, until: number): Row => {
+    const flags = patchFlags(row.flags, { unresponded: false, waiting: false, unread: false });
+    const { flags: _prev, unreadCount: _unreadCount, unread: _unread, ...rest } = row;
+    return {
+      ...rest,
+      ...(flags ? { flags } : {}),
+      later: { ...(row.later?.followUp ? { followUp: row.later.followUp } : {}), snoozedUntil: until },
+    };
+  },
   read: (row: Row, at: number): Row => {
-    const unreadCount = at >= row.lastMessageAt ? 0 : row.unreadCount;
-    return { ...row, unreadCount, flags: { ...row.flags, unread: unreadCount > 0 } };
+    const lastMessageAt = row.lastMessage?.dateCreated ?? 0;
+    const unreadCount = at >= lastMessageAt ? 0 : (row.unreadCount ?? 0);
+    const flags = patchFlags(row.flags, { unread: unreadCount > 0 });
+    const { flags: _prev, unreadCount: _prevCount, unread: _prevUnread, ...rest } = row;
+    return {
+      ...rest,
+      ...(unreadCount > 0 ? { unreadCount, ...(row.unread ? { unread: row.unread } : {}) } : {}),
+      ...(flags ? { flags } : {}),
+    };
   },
 };
 

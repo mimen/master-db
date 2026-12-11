@@ -6,7 +6,11 @@ import { regularSenders } from "./mail-lens";
 import { inLens } from "./mail-lens";
 
 describe("inLens", () => {
-  const row = (known: boolean, bulk: boolean, unresponded: boolean) => ({ known, gmail: { bulk }, flags: { unresponded } });
+  const row = (known: boolean, bulk: boolean, unresponded: boolean) => ({
+    ...(known ? {} : { known: false as const }),
+    gmail: { bulk },
+    ...(unresponded ? { flags: { unresponded: true as const } } : {}),
+  });
 
   test("People holds a known sender owed a reply; bulk mail, strangers and answered threads stay in All inbox", () => {
     expect(inLens(row(true, false, true), "people")).toBe(true);

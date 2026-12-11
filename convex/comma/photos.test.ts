@@ -83,7 +83,7 @@ test("people and conversation queries expose photo URLs without changing stored 
   }));
   const { api } = await import("../_generated/api");
   const authed = t.withIdentity({ email: ALLOWED_EMAIL });
-  const expected = [{ address: "+16195551234", name: "Photo Person", photoUrl }, { address: "unknown@example.com", name: null, photoUrl: null }];
+  const expected = [{ address: "+16195551234", name: "Photo Person", photoUrl }, { address: "unknown@example.com" }];
   expect((await authed.query(api.comma.queries.getConversation, { conversationId }))?.participants).toEqual(expected);
   expect((await authed.query(api.comma.queries.listConversations, { paginationOpts: { numItems: 5, cursor: null } })).page[0].participants).toEqual(expected);
   expect((await t.run((ctx) => ctx.db.get(conversationId)))?.participants[0]).not.toHaveProperty("photoUrl");

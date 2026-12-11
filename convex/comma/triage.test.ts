@@ -9,6 +9,8 @@ import schema from "../schema";
 import type { CommaOutboxPayload } from "../schema/comma/validators";
 import { normalizeModules } from "../test-utils.vitest";
 
+import { expandFlags } from "./conversationView";
+
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
 const previous = process.env.COMMA_BRIDGE_SECRET;
 beforeEach(() => {
@@ -47,7 +49,7 @@ function ingest(t: T, c: ConversationId,
 async function row(as: ReturnType<T["withIdentity"]>, c: ConversationId) {
   const conversation = await as.query(api.comma.queries.getConversation, { conversationId: c });
   if (!conversation) throw new Error("missing conversation");
-  return conversation;
+  return { ...conversation, flags: expandFlags(conversation.flags), unreadCount: conversation.unreadCount ?? 0 };
 }
 
 const events = (t: T) => t.run(async (ctx) => (await ctx.db.query("comma_triage_events").collect())
