@@ -251,6 +251,7 @@ export class WebAudioRecorder {
   uri: string | null = null;
   private options: RecordingOptions;
   private mediaRecorder: MediaRecorder | null = null;
+  private stream: MediaStream | null = null;
   private startedAt = 0;
   private elapsedMs = 0;
   private recording = false;
@@ -275,14 +276,23 @@ export class WebAudioRecorder {
     };
   }
 
+  private releaseStream(): void {
+    if (!this.stream) return;
+    for (const track of this.stream.getTracks()) track.stop();
+    this.stream = null;
+  }
+
   async prepareToRecordAsync(): Promise<void> {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       throw new Error("No media devices available");
     }
+    this.releaseStream();
+    this.mediaRecorder = null;
     this.startedAt = 0;
     this.elapsedMs = 0;
     this.recording = false;
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    this.stream = stream;
 
     const recorderOpts: MediaRecorderOptions = {};
     const mimeType = this.options.web?.mimeType ?? "audio/webm";
@@ -314,6 +324,7 @@ export class WebAudioRecorder {
       this.elapsedMs = 0;
       this.recording = false;
       for (const track of stream.getTracks()) track.stop();
+      if (this.stream === stream) this.stream = null;
       this.emit();
     });
     this.mediaRecorder = recorder;
