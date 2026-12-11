@@ -26,9 +26,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  validate:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -39,28 +39,25 @@ jobs:
           bun install --frozen-lockfile
           bun install --frozen-lockfile --cwd apps/imsg
           bun install --frozen-lockfile --cwd apps/imsg/client
-          bun install --frozen-lockfile --cwd apps/imsg/desktop
       - name: Build fixture web export
         working-directory: apps/imsg
         run: bun run fixture:build
       - name: First-visit JS size ratchet
         working-directory: apps/imsg
         run: bun test ./scripts/bundle-size.ratchet.ts
-      - name: Fixture browser suite (ratchets, iMessage golden paths, every fixture spec)
-        working-directory: apps/imsg
-        env:
-          IMSG_FIXTURE_PREBUILT: "1"
-        run: |
-          bunx playwright install --with-deps chromium-headless-shell
-          bunx playwright test --config e2e/fixture.playwright.config.ts --reporter=line,html
-      # The HTML report carries each failed test's trace (the config retains traces on failure).
-      - name: Upload Playwright report
-        if: failure()
+      - name: Upload fixture web export
         uses: actions/upload-artifact@v4
         with:
-          name: imsg-fixture-playwright-report
-          path: apps/imsg/playwright-report
-          retention-days: 14
+          name: imsg-fixture-dist
+          path: apps/imsg/e2e/fixture/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
       - name: Install Linux Tauri system libraries
         run: |
           sudo apt-get update
@@ -75,3 +72,92 @@ jobs:
           COMMA_DEV_GUARDED: "1"
           COMMA_SOURCE_SHA: ${{ github.sha }}
         run: cargo test --manifest-path apps/imsg/desktop/src-tauri/Cargo.toml
+
+  ratchet:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - name: Install locked dependencies
+        run: |
+          bun install --frozen-lockfile
+          bun install --frozen-lockfile --cwd apps/imsg
+      - name: Download fixture web export
+        uses: actions/download-artifact@v4
+        with:
+          name: imsg-fixture-dist
+          path: apps/imsg/e2e/fixture/dist
+      - name: Fixture ratchet suite (isolated worker)
+        working-directory: apps/imsg
+        env:
+          IMSG_FIXTURE_PREBUILT: "1"
+        run: |
+          bunx playwright install chromium-headless-shell
+          bunx playwright test --config e2e/fixture.playwright.config.ts --project=ratchet --reporter=line,html
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: imsg-fixture-playwright-report-ratchet
+          path: apps/imsg/playwright-report
+          retention-days: 14
+
+  fixture:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - name: Install locked dependencies
+        run: |
+          bun install --frozen-lockfile
+          bun install --frozen-lockfile --cwd apps/imsg
+      - name: Download fixture web export
+        uses: actions/download-artifact@v4
+        with:
+          name: imsg-fixture-dist
+          path: apps/imsg/e2e/fixture/dist
+      - name: Fixture browser suite (shard ${{ matrix.shard }}/6)
+        working-directory: apps/imsg
+        env:
+          IMSG_FIXTURE_PREBUILT: "1"
+        run: |
+          bunx playwright install chromium-headless-shell
+          bunx playwright test --config e2e/fixture.playwright.config.ts --project=fixture --shard=${{ matrix.shard }}/6 --reporter=line,html
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: imsg-fixture-playwright-report-shard-${{ matrix.shard }}
+          path: apps/imsg/playwright-report
+          retention-days: 14
+
+  validate:
+    needs: [build, desktop, ratchet, fixture]
+    if: ${{ always() && !cancelled() && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all Validate imsg jobs succeeded
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          DESKTOP_RESULT: ${{ needs.desktop.result }}
+          RATCHET_RESULT: ${{ needs.ratchet.result }}
+          FIXTURE_RESULT: ${{ needs.fixture.result }}
+        run: |
+          echo "build=$BUILD_RESULT desktop=$DESKTOP_RESULT ratchet=$RATCHET_RESULT fixture=$FIXTURE_RESULT"
+          test "$BUILD_RESULT" = "success"
+          test "$DESKTOP_RESULT" = "success"
+          test "$RATCHET_RESULT" = "success"
+          test "$FIXTURE_RESULT" = "success"
