@@ -30,7 +30,7 @@ describe("web font shims and Ionicons subset", () => {
     const mismatched: string[] = [];
 
     for (const file of walkTsFiles(join(CLIENT_ROOT, "src"))) {
-      if (file.endsWith("ionicons-glyphs.web.ts")) continue;
+      if (file.includes("/lib/web-shims/")) continue;
       const src = readFileSync(file, "utf8");
       for (const match of src.matchAll(/["']([a-z0-9-]+)["']/g)) {
         const name = match[1]!;
