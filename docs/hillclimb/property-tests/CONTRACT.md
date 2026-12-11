@@ -37,3 +37,18 @@
   - Never add an env flag or a `package.json` script for the harness.
   - Never hide a production fix inside a `[PROP]` PR.
 - **Stop.** Every live behavioral historical fix commit in `apps/imsg/server/bridge/` and `convex/identity/` has an encoded shrinking property test proven on revert, every core invariant class (ordering, idempotence, commutativity, non-negativity, fencing, drift guards) is tested, every discovered live bug has a standalone `[BUG]` PR, and all non-equivalent mutants across the five mutation targets are killed or explicitly documented as equivalent.
+
+## Post-sweep checkpoint
+
+At `prop/07-identity-mutations-queries-key` (`errors=0`, `work=431`):
+- Historical bug-history property checks proven on revert: **36 checks across 33 unique commits** (100% of live behavioral fixes in `apps/imsg/server/bridge/` and `convex/identity/`; 1 superseded commit covered by its replacement, 2 retired/moved commits, and 2 type-only commits accounted for).
+- Overall mutation-kill rate: **95.13%** (410/431 killed+timeout; 396 killed, 14 timeout, 21 verified equivalent survivors), **+26.45pp** over baseline.
+
+| Target file | Baseline | Post-sweep | Delta | Survivors |
+|---|---:|---:|---:|---:|
+| `apps/imsg/server/bridge/outbox.ts` | 66.29% (59/89) | 97.75% (87/89) | +31.46pp | 2 (equivalent) |
+| `apps/imsg/server/bridge/reconcile.ts` | 53.13% (51/96) | 97.92% (94/96) | +44.79pp | 2 (equivalent) |
+| `apps/imsg/server/bridge/retry.ts` | 45.95% (17/37) | 94.59% (35/37) | +48.64pp | 2 (equivalent) |
+| `apps/imsg/server/bridge/unread.ts` | 75.61% (31/41) | 100.00% (41/41) | +24.39pp | 0 |
+| `convex/identity/canonicalReconciliation.ts` | 82.14% (138/168) | 91.07% (153/168) | +8.93pp | 15 (equivalent) |
+| **Total** | **68.68% (296/431)** | **95.13% (410/431)** | **+26.45pp** | **21** |
