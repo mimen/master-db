@@ -131,6 +131,26 @@ describe("whoIs", () => {
     expect(result.person?._id).toBe(personId);
   });
 
+  test("skips rows pointing to deleted or merged people and returns the live person", async () => {
+    const t = convexTest(schema, modules);
+    const liveId = await seedPerson(t, { display_name: "Live Person" });
+    const mergedId = await seedPerson(t, { display_name: "Merged Tombstone", merged_into: liveId });
+    const deletedId = await seedPerson(t, { display_name: "Deleted Person" });
+    await t.run((ctx) => ctx.db.delete(deletedId));
+
+    // Leading identity rows point to deleted and merged people; only the third points to the live person.
+    await seedIdentity(t, deletedId, { source: "participant" });
+    await seedIdentity(t, mergedId, { source: "participant" });
+    await seedIdentity(t, liveId, { source: "apple_contact" });
+
+    const result = (await t.query(whoIsRef, { key: TEST_KEY, handle: "6195551234" })) as {
+      found: boolean;
+      person?: { _id: Id<"people"> };
+    };
+    expect(result.found).toBe(true);
+    expect(result.person?._id).toBe(liveId);
+  });
+
   test("rejects a wrong key", async () => {
     const t = convexTest(schema, modules);
     await expect(t.query(whoIsRef, { key: "wrong", handle: "6195551234" })).rejects.toThrow();

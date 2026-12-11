@@ -107,11 +107,15 @@ export const whoIs = query({
       .query("identities")
       .withIndex("by_normalized", (q) => q.eq("normalized", normalized))
       .collect();
-    const match = rows.find((r) => r.person_id);
-    if (!match || !match.person_id) {
-      return { found: false as const, normalized };
+    let person: Doc<"people"> | null = null;
+    for (const r of rows) {
+      if (!r.person_id) continue;
+      const candidate = await ctx.db.get(r.person_id);
+      if (candidate && !candidate.merged_into) {
+        person = candidate;
+        break;
+      }
     }
-    const person = await ctx.db.get(match.person_id);
     if (!person) return { found: false as const, normalized };
     const identities = await ctx.db
       .query("identities")
