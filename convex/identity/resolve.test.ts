@@ -78,6 +78,18 @@ describe("aggregateIdentityCandidates", () => {
     const aggregated = aggregateIdentityCandidates(raws);
     expect(aggregated).toHaveLength(3);
   });
+
+  test("distinct (network, value) pairs with colons or undefined vs empty network never collide", () => {
+    const raws = [
+      raw({ network: "a:b", value: "c" }),
+      raw({ network: "a", value: "b:c" }),
+      raw({ network: undefined, value: "handle" }),
+      raw({ network: "", value: "handle" }),
+    ];
+    const aggregated = aggregateIdentityCandidates(raws);
+    expect(aggregated).toHaveLength(4);
+    expect(aggregated.every((c) => c.chat_count === 1)).toBe(true);
+  });
 });
 
 /**
