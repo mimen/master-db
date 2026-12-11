@@ -1,4 +1,5 @@
 import { useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import type { GenericId } from "convex/values";
 import { useEffect, useRef } from "react";
 import type { ConversationId } from "@shared/types";
@@ -9,7 +10,16 @@ import { getDraft, setDraft, subscribeDrafts } from "@/lib/drafts";
 import { convexClient } from "@/lib/identity";
 import { showToast } from "@/lib/toast";
 
-export function useComposerDraft(conversationId: ConversationId, editing: boolean, onRemote: (text: string) => void) {
+export type RemoteDraftAttachment = NonNullable<
+  NonNullable<FunctionReturnType<typeof commaApi.getDraft>>["attachments"]
+>[number];
+
+export function useComposerDraft(
+  conversationId: ConversationId,
+  editing: boolean,
+  onRemote: (text: string) => void,
+  onRemoteAttachments?: (attachments: readonly RemoteDraftAttachment[]) => void,
+) {
   const { isAuthenticated: enabled } = useConvexAuth();
   const remote = useQuery(commaApi.getDraft, enabled ? { conversationId } : "skip");
   const sync = useRef<ReturnType<typeof createDraftSync> | null>(null);
@@ -42,7 +52,10 @@ export function useComposerDraft(conversationId: ConversationId, editing: boolea
 
   useEffect(() => {
     if (enabled && !editing && remote !== undefined) sync.current?.receive(remote);
-  }, [conversationId, enabled, editing, remote]);
+    if (remote && remote.conversationId === conversationId && remote.attachments?.length) {
+      onRemoteAttachments?.(remote.attachments);
+    }
+  }, [conversationId, enabled, editing, remote, onRemoteAttachments]);
 
   return {
     /** The conversation's stored draft, for its note and attachments. The text flows through onRemote. */

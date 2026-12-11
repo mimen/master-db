@@ -811,6 +811,7 @@ export function ThreadView({
       )}
       <ToastAnchor active={toastActive}>
         {conversation ? <Composer
+          key={conversationId}
           suggestions={{
             // A Slack channel gets no reply suggestions, so its line never offers or retries them.
             enabled: aiStatus?.suggestions === true && !editing && conversation.kind !== "channel",

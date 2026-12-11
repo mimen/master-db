@@ -2,7 +2,6 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef
 import {
   FlatList,
   type GestureResponderEvent,
-  Keyboard,
   Platform,
   Pressable,
   StyleSheet,
@@ -50,7 +49,8 @@ import { useTheme } from "@/hooks/use-theme";
 import { useType } from "@/hooks/use-type";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
 import { TriageGeometry } from "@/constants/triage-theme";
-import { useComposerDraft } from "@/hooks/use-composer-draft";
+import { useComposerDraft, type RemoteDraftAttachment } from "@/hooks/use-composer-draft";
+import { useKeyboardVisible } from "@/hooks/use-keyboard-height";
 import { useRouteSupport } from "@/hooks/use-route-support";
 import { gated, reasonOf } from "@/lib/route-support";
 import { HOVER_DIM, PRESS_DIM, Radii } from "@/constants/theme";
@@ -198,35 +198,20 @@ function cleanupPendingAttachment(attachment: PendingAttachment): void {
 /** Searchable contact picker for attaching a contact card. */
 function ContactPicker({
   visible,
+  query,
+  results,
+  onQueryChange,
   onClose,
   onPick,
 }: {
   visible: boolean;
+  query: string;
+  results: readonly Contact[];
+  onQueryChange: (next: string) => void;
   onClose: () => void;
   onPick: (contact: Contact) => void;
 }) {
   const theme = useTheme();
-  const [q, setQ] = useState("");
-  const [results, setResults] = useState<Contact[]>([]);
-  useEffect(() => {
-    if (!visible) return;
-    let cancelled = false;
-    const handle = setTimeout(() => {
-      api
-        .contacts(q)
-        .then((r) => {
-          if (!cancelled) setResults(r);
-        })
-        .catch(() => undefined);
-    }, 150);
-    return () => {
-      cancelled = true;
-      clearTimeout(handle);
-    };
-  }, [q, visible]);
-  useEffect(() => {
-    if (!visible) setQ("");
-  }, [visible]);
   return (
     <OverlayShell
       visible={visible}
@@ -238,8 +223,8 @@ function ContactPicker({
       <View style={[pickerStyles.field, { backgroundColor: theme.backgroundElement }]}>
         <Ionicons name="search" size={16} color={theme.textSecondary} />
         <TextInput
-          value={q}
-          onChangeText={setQ}
+          value={query}
+          onChangeText={onQueryChange}
           autoFocus
           placeholder="Search contacts"
           placeholderTextColor={theme.textSecondary}
@@ -297,37 +282,90 @@ export function Composer({
   const { wide: card } = useLayoutMode();
   const insets = useSafeAreaInsets();
   const showSheet = useActionSheet();
-  const [keyboardUp, setKeyboardUp] = useState(false);
+  const keyboardUp = useKeyboardVisible();
   const [text, setText] = useState(() => getDraft(conversationId));
-  const textRef = useRef(text);
-  textRef.current = text;
+  const [prevEditing, setPrevEditing] = useState(editing);
   const [inputHeight, setInputHeight] = useState(IOS_INPUT_MIN_HEIGHT);
   const [selection, setSelection] = useState({ start: text.length, end: text.length });
   const onSelection = (next: { start: number; end: number }): void =>
     setSelection((current) => (current.start === next.start && current.end === next.end ? current : next));
   const [mentions, setMentions] = useState<MentionAnnotation[]>([]);
+  if (editing !== prevEditing) {
+    setPrevEditing(editing);
+    if (editing) {
+      setText(editing.text);
+      setSelection({ start: editing.text.length, end: editing.text.length });
+      setMentions([]);
+    }
+  }
+  const textRef = useRef(text);
+  textRef.current = text;
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const pendingRef = useRef<PendingAttachment[]>([]);
   const suggestionAttribution = useRef<SuggestionAttribution | null>(null);
   const [contactPickerOpen, setContactPickerOpen] = useState(false);
+  const [contactQuery, setContactQuery] = useState("");
+  const [contactResults, setContactResults] = useState<Contact[]>([]);
+  const contactTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const contactSeqRef = useRef(0);
   const [customScheduleOpen, setCustomScheduleOpen] = useState(false);
   const [customScheduleAt, setCustomScheduleAt] = useState(Date.now() + 3_600_000);
   const [scheduleAnchor, setScheduleAnchor] = useState<{ right: number; bottom: number } | null>(null);
   const containerRef = useRef<View>(null);
   const config = composerConfig(conversationRoute({ route: chat.route, isGroup }), chat.displayName);
   const enterSends = config.enterSends;
+  const enterSendsRef = useRef(enterSends);
+  enterSendsRef.current = enterSends;
   const can = useRouteSupport({ route: chat.route, isGroup });
+  const canRef = useRef(can);
+  canRef.current = can;
   // A route that can't send greys the whole composer with its reason.
   const sendBlocked = reasonOf(can("send"));
   const checkExecutor = `Check ${EXECUTOR_NAME[chat.route.platform]} connection.`;
+  const replacePending = useCallback((next: PendingAttachment[]): void => {
+    pendingRef.current = next;
+    setPending(next);
+  }, []);
+  // Attachments are staged as drafts above the composer; nothing sends until
+  // the user hits the send button.
+  const stage = useCallback(
+    (offered: PendingAttachment[]): void => {
+      // Every way in (the + sheet, drop, paste, an agent's draft) meets the route's attachment support.
+      const refused = reasonOf(canRef.current("attachments"));
+      const assets = refused ? offered.filter((asset) => asset.contact || asset.voice) : offered;
+      if (assets.length < offered.length) {
+        for (const asset of offered) if (!assets.includes(asset)) cleanupPendingAttachment(asset);
+        showToast(refused!);
+      }
+      if (assets.length === 0) return;
+      const merged = mergePendingAttachments(pendingRef.current, assets);
+      for (const rejected of merged.rejected) cleanupPendingAttachment(rejected);
+      if (merged.rejected.length > 0) showToast(`You can attach up to ${MAX_PENDING_ATTACHMENTS} items`);
+      replacePending(merged.items);
+    },
+    [replacePending],
+  );
+  // A drafted attachment stages once per conversation visit, so removing or sending it sticks.
+  const stagedDraftAttachments = useRef(new Set<string>());
+  const stageRemoteAttachments = useCallback(
+    (attachments: readonly RemoteDraftAttachment[]) => {
+      const fresh = attachments.filter((a) => a.url && !stagedDraftAttachments.current.has(a.storageId));
+      for (const a of fresh) stagedDraftAttachments.current.add(a.storageId);
+      stage(fresh.map((a): PendingAttachment => ({
+        uri: a.url ?? "", name: a.filename, mime: a.mimeType, isImage: a.mimeType.startsWith("image/"), cleanup: null, storageId: a.storageId,
+      })));
+    },
+    [stage],
+  );
   const loadRemoteDraft = useCallback((draft: string) => {
+    textRef.current = draft;
     setText(draft);
     setSelection({ start: draft.length, end: draft.length });
     setMentions([]);
     suggestionAttribution.current = null;
     setInputHeight(IOS_INPUT_MIN_HEIGHT);
   }, []);
-  const draftSync = useComposerDraft(conversationId, editing !== null, loadRemoteDraft);
+  const draftSync = useComposerDraft(conversationId, editing !== null, loadRemoteDraft, stageRemoteAttachments);
   const replySuggestions = useReplySuggestions(conversationId, { ...suggestions, enabled: suggestions.enabled && !sendBlocked, pend: onEdit });
   const ghost = replySuggestions.slots.kind === "ready" ? replySuggestions.slots.ghost : null;
   // Picking an alternate replaces the field, so they stand aside while it holds text.
@@ -336,24 +374,23 @@ export function Composer({
     ? <SuggestionAlternates state={replySuggestions} wide={card} /> : null;
   const [ghostTextHeight, setGhostHeight] = useState(0);
 
-  // Track native keyboard visibility for keyboard-specific composer edge spacing.
-  useEffect(() => {
-    if (Platform.OS === "web") return;
-    const show = Keyboard.addListener("keyboardWillShow", () => setKeyboardUp(true));
-    const hide = Keyboard.addListener("keyboardWillHide", () => setKeyboardUp(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
   const [busy, setBusy] = useState(false);
   // Drives the send button's arrow, ring and check. "sent" holds the check, then returns to idle.
   const [sendStatus, setSendStatus] = useState<SendStatus>("idle");
-  useEffect(() => {
-    if (sendStatus !== "sent") return;
-    const timer = setTimeout(() => setSendStatus("idle"), SENT_HOLD_MS);
-    return () => clearTimeout(timer);
-  }, [sendStatus]);
+  const sentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setStatus = (next: SendStatus): void => {
+    if (sentTimerRef.current) {
+      clearTimeout(sentTimerRef.current);
+      sentTimerRef.current = null;
+    }
+    setSendStatus(next);
+    if (next === "sent") {
+      sentTimerRef.current = setTimeout(() => {
+        sentTimerRef.current = null;
+        setSendStatus("idle");
+      }, SENT_HOLD_MS);
+    }
+  };
   const inputRef = useRef<TextInput>(null);
   const acceptMentionRef = useRef<() => boolean>(() => false);
   const acceptGhostRef = useRef<() => boolean>(() => false);
@@ -363,43 +400,55 @@ export function Composer({
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder);
-  const replacePending = useCallback((next: PendingAttachment[]): void => {
-    pendingRef.current = next;
-    setPending(next);
-  }, []);
+
+  const scheduleContactSearch = (nextQuery: string): void => {
+    if (contactTimerRef.current) clearTimeout(contactTimerRef.current);
+    const seq = ++contactSeqRef.current;
+    contactTimerRef.current = setTimeout(() => {
+      contactTimerRef.current = null;
+      api
+        .contacts(nextQuery)
+        .then((r) => {
+          if (contactSeqRef.current === seq) setContactResults(r);
+        })
+        .catch(() => undefined);
+    }, 150);
+  };
+  const openContactPicker = (): void => {
+    setContactQuery("");
+    setContactPickerOpen(true);
+    scheduleContactSearch("");
+  };
+  const closeContactPicker = (): void => {
+    if (contactTimerRef.current) {
+      clearTimeout(contactTimerRef.current);
+      contactTimerRef.current = null;
+    }
+    contactSeqRef.current++;
+    setContactQuery("");
+    setContactPickerOpen(false);
+  };
+  const updateContactQuery = (next: string): void => {
+    setContactQuery(next);
+    scheduleContactSearch(next);
+  };
 
   useEffect(
     () => () => {
       for (const attachment of pendingRef.current) cleanupPendingAttachment(attachment);
+      if (sentTimerRef.current) clearTimeout(sentTimerRef.current);
+      if (typingIdle.current) clearTimeout(typingIdle.current);
+      if (contactTimerRef.current) clearTimeout(contactTimerRef.current);
+      contactSeqRef.current++;
     },
     [],
   );
-
-  // Swap drafts when the conversation changes.
-  useEffect(() => {
-    const draft = getDraft(conversationId);
-    setText(draft);
-    setSelection({ start: draft.length, end: draft.length });
-    setMentions([]);
-    suggestionAttribution.current = null;
-    setInputHeight(IOS_INPUT_MIN_HEIGHT);
-    for (const attachment of pendingRef.current) cleanupPendingAttachment(attachment);
-    replacePending([]);
-  }, [conversationId, replacePending]);
-
-  useEffect(() => {
-    if (editing) {
-      suggestionAttribution.current = null;
-      setText(editing.text);
-      setSelection({ start: editing.text.length, end: editing.text.length });
-      setMentions([]);
-    }
-  }, [editing]);
 
   // Suggestion shelf drops text in here for editing; never auto-sends.
   useEffect(
     () =>
       onFillComposer(conversationId, (fill) => {
+        textRef.current = fill.text;
         setText(fill.text);
         setSelection({ start: fill.text.length, end: fill.text.length });
         setMentions([]);
@@ -410,17 +459,19 @@ export function Composer({
     [conversationId],
   );
 
-  // The composer is a focus target: desktop reply-intent selections and the empty lens's
-  // Nudge request it (docs/keyboard-design.md). Type-anywhere is gone: it can't coexist with
-  // glide-mode single keys, and its char-append was wrong for IME/dead-key/emoji input anyway.
-  useEffect(() => registerFocusTarget("composer", () => inputRef.current), [conversationId]);
-
-  // Desktop web, where the platform sends on Enter: Enter sends, Shift+Enter newlines
-  // (RN multiline swallows submit on web). Guards: IME composition, key repeat, in-flight send.
-  useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const node = inputRef.current as unknown as HTMLTextAreaElement | null;
-    if (!node || typeof node.addEventListener !== "function") return;
+  // The composer is a focus target (desktop reply-intent selections and the empty lens's Nudge
+  // request it) and on desktop web handles Enter/Tab directly on the mounted textarea node.
+  const attachInputRef = useCallback((node: TextInput | null) => {
+    inputRef.current = node;
+    if (!node) return;
+    const unregisterFocus = registerFocusTarget("composer", () => inputRef.current);
+    const dom = Platform.OS === "web" ? (node as unknown as HTMLTextAreaElement) : null;
+    if (!dom || typeof dom.addEventListener !== "function") {
+      return () => {
+        unregisterFocus();
+        if (inputRef.current === node) inputRef.current = null;
+      };
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) && acceptMentionRef.current()) {
         event.preventDefault();
@@ -430,7 +481,7 @@ export function Composer({
         event.preventDefault();
         return;
       }
-      if (enterSends && event.key === "Enter" && !event.shiftKey) {
+      if (enterSendsRef.current && event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         // Deliberately NOT gated on an in-flight send: each send gets its own
         // optimistic temp message and resolves independently, so waiting for
@@ -442,9 +493,13 @@ export function Composer({
         sendRef.current();
       }
     };
-    node.addEventListener("keydown", onKeyDown);
-    return () => node.removeEventListener("keydown", onKeyDown);
-  }, [enterSends]);
+    dom.addEventListener("keydown", onKeyDown);
+    return () => {
+      dom.removeEventListener("keydown", onKeyDown);
+      unregisterFocus();
+      if (inputRef.current === node) inputRef.current = null;
+    };
+  }, []);
 
   const setTyping = (active: boolean) => {
     if (!can("typing")?.ok) return;
@@ -456,6 +511,7 @@ export function Composer({
   };
 
   const onChangeText = (value: string) => {
+    textRef.current = value;
     setMentions((current) => reconcileMentionAnnotations(text, value, current));
     setText(value);
     // Web: take the caret with the text, so the select event that follows finds it equal and skips a render.
@@ -484,6 +540,7 @@ export function Composer({
 
   /** Programmatic clear (send/schedule/edit-cancel): text + growth reset together. */
   const clearText = () => {
+    textRef.current = "";
     setText("");
     setSelection({ start: 0, end: 0 });
     setMentions([]);
@@ -509,13 +566,6 @@ export function Composer({
   }, [text, card]);
 
   const sendRef = useRef<() => void>(() => undefined);
-  // Taps queued behind a busy frame all run against the same render's `text`, so the
-  // clear inside send() can't stop them; the latch is claimed synchronously and
-  // released by the next text the composer holds.
-  const sentText = useRef<string | null>(null);
-  useEffect(() => {
-    if (text !== sentText.current) sentText.current = null;
-  }, [text]);
   const send = async () => {
     if (sendBlocked) return;
     const outgoing = trimMentionAnnotations(text, mentions);
@@ -523,9 +573,9 @@ export function Composer({
     const outgoingMentions = can("mentions")?.ok ? outgoing.mentions : [];
     const staged = pendingRef.current;
     if (!trimmed && staged.length === 0) return;
-    // Staged attachments guard themselves: replacePending empties pendingRef synchronously.
-    if (staged.length === 0 && sentText.current === text) return;
-    sentText.current = text;
+    // Taps queued behind a busy frame all run against the same render's `text`.
+    // clearText() zeroes textRef synchronously on the first tap, blocking a duplicate send.
+    if (staged.length === 0 && textRef.current !== text) return;
 
     if (editing) {
       const rollback = onEdit(editing.guid, { kind: "edit", text: trimmed });
@@ -555,7 +605,7 @@ export function Composer({
       // when you commit, and a confirmation that waits on the network reads as lag.
       playSend();
       hapticSend();
-      setSendStatus("sending");
+      setStatus("sending");
       let sent = 0;
       let textSent = false;
       try {
@@ -578,15 +628,16 @@ export function Composer({
         }
         setDraft(conversationId, "");
         onClearReply();
-        setSendStatus("sent");
+        setStatus("sent");
         // No playSend() here — confirmation already fired on touch-up above.
       } catch (error) {
-        setSendStatus("idle");
+        setStatus("idle");
         hapticFailure();
         // What did not go out comes back: the files still to send, and the text unless it already went.
         stage(attachments.slice(sent));
         const textLeft = (caption !== undefined && sent === 0) || (textApart && !textSent);
         if (textLeft && textRef.current.trim().length === 0) {
+          textRef.current = trimmed;
           setText(trimmed);
           setMentions(outgoing.mentions);
           setSelection({ start: trimmed.length, end: trimmed.length });
@@ -607,7 +658,7 @@ export function Composer({
     onSending();
     playSend();
     hapticSend();
-    setSendStatus("sending");
+    setStatus("sending");
     try {
       await sendWithSuggestionFeedback(
         () => landed,
@@ -615,9 +666,9 @@ export function Composer({
           ? api.recordSuggestionFeedback(conversationId, { ...attribution, finalText: trimmed })
           : Promise.resolve(),
       );
-      setSendStatus("sent");
+      setStatus("sent");
     } catch (error) {
-      setSendStatus("idle");
+      setStatus("idle");
       // pendingSends toasts the failure, with Retry and Open, wherever the user has gone.
       if (!(error instanceof SendCancelledError)) hapticFailure();
     }
@@ -641,39 +692,6 @@ export function Composer({
       throw error;
     }
   };
-
-  // Attachments are staged as drafts above the composer; nothing sends until
-  // the user hits the send button.
-  const canRef = useRef(can);
-  canRef.current = can;
-  const stage = useCallback(
-    (offered: PendingAttachment[]): void => {
-      // Every way in (the + sheet, drop, paste, an agent's draft) meets the route's attachment support.
-      const refused = reasonOf(canRef.current("attachments"));
-      const assets = refused ? offered.filter((asset) => asset.contact || asset.voice) : offered;
-      if (assets.length < offered.length) {
-        for (const asset of offered) if (!assets.includes(asset)) cleanupPendingAttachment(asset);
-        showToast(refused!);
-      }
-      if (assets.length === 0) return;
-      const merged = mergePendingAttachments(pendingRef.current, assets);
-      for (const rejected of merged.rejected) cleanupPendingAttachment(rejected);
-      if (merged.rejected.length > 0) showToast(`You can attach up to ${MAX_PENDING_ATTACHMENTS} items`);
-      replacePending(merged.items);
-    },
-    [replacePending],
-  );
-
-  // A drafted attachment stages once per conversation visit, so removing or sending it sticks.
-  const stagedDraftAttachments = useRef(new Set<string>());
-  useEffect(() => { stagedDraftAttachments.current = new Set(); }, [conversationId]);
-  useEffect(() => {
-    const fresh = (draftSync.draft?.attachments ?? []).filter((a) => a.url && !stagedDraftAttachments.current.has(a.storageId));
-    for (const a of fresh) stagedDraftAttachments.current.add(a.storageId);
-    stage(fresh.map((a): PendingAttachment => ({
-      uri: a.url ?? "", name: a.filename, mime: a.mimeType, isImage: a.mimeType.startsWith("image/"), cleanup: null, storageId: a.storageId,
-    })));
-  }, [draftSync.draft?.attachments, stage]);
 
   const removePending = (index: number): void => {
     const removed = pendingRef.current[index];
@@ -801,6 +819,7 @@ ${url}` : url;
       length: label.length,
       address: participant.address,
     };
+    textRef.current = next;
     setText(next);
     setMentions([...reconciled, annotation].sort((a, b) => a.start - b.start));
     setDraft(conversationId, next);
@@ -842,7 +861,7 @@ ${url}` : url;
       ...gated(media, { label: "Photo or Video Library", onPress: pick("pickPhotos") }),
       ...(Platform.OS !== "web" ? gated(media, { label: "Paste Image", onPress: pick("pasteNativeImage") }) : []),
       { label: "Current Location", onPress: () => void addCurrentLocation() },
-      ...gated(can("contactCard"), { label: "Contact", onPress: () => void setContactPickerOpen(true) }),
+      ...gated(can("contactCard"), { label: "Contact", onPress: openContactPicker }),
       ...gated(media, { label: "File", onPress: pick("pickFiles") }),
     ];
     // Desktop: popover mounted at the + button (opens upward); mobile keeps the sheet.
@@ -948,6 +967,7 @@ ${url}` : url;
           // Clears and confirms on the tap; a failure puts the text back with the error.
           const restore = { text, mentions };
           void scheduleLater(option.at).catch((error: unknown) => {
+            textRef.current = restore.text;
             setText(restore.text);
             setMentions(restore.mentions);
             setDraft(conversationId, restore.text);
@@ -1125,7 +1145,7 @@ ${url}` : url;
         </Text>
       )}
       <TextInput
-        ref={inputRef}
+        ref={attachInputRef}
         value={text}
         selection={selection}
         onSelectionChange={(event) => onSelection(event.nativeEvent.selection)}
@@ -1215,10 +1235,13 @@ ${url}` : url;
       />
       <ContactPicker
         visible={contactPickerOpen}
-        onClose={() => setContactPickerOpen(false)}
+        query={contactQuery}
+        results={contactResults}
+        onQueryChange={updateContactQuery}
+        onClose={closeContactPicker}
         onPick={(contact) => {
           stageContact(contact);
-          setContactPickerOpen(false);
+          closeContactPicker();
         }}
       />
       {draftSync.draft?.note && !editing && (
