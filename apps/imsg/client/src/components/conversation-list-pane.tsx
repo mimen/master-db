@@ -569,24 +569,26 @@ export function ConversationListPane({
           }
           renderItem={renderRow}
         />
-      <ConversationFiltersPanel
-        visible={filterOpen}
-        onClose={() => setFilterOpen(false)}
-        anchor={filterAnchor}
-        type={filters.type}
-        refinements={refinements}
-        onTypeChange={setType}
-        onRefinementsChange={setRefinements}
-        onClearAll={clearAll}
-        onSaveView={() => saveView({ name: viewName(filters, refinements), state: filters.state, type: filters.type, refinements })}
-        tags={tags}
-        platforms={platforms}
-        counts={toggleCounts}
-        showing={lensShowing}
-        total={lensTotal}
-        lensLabel={lensLabel}
-        today={onToday}
-      />
+      {filterOpen && (
+        <ConversationFiltersPanel
+          visible={filterOpen}
+          onClose={() => setFilterOpen(false)}
+          anchor={filterAnchor}
+          type={filters.type}
+          refinements={refinements}
+          onTypeChange={setType}
+          onRefinementsChange={setRefinements}
+          onClearAll={clearAll}
+          onSaveView={() => saveView({ name: viewName(filters, refinements), state: filters.state, type: filters.type, refinements })}
+          tags={tags}
+          platforms={platforms}
+          counts={toggleCounts}
+          showing={lensShowing}
+          total={lensTotal}
+          lensLabel={lensLabel}
+          today={onToday}
+        />
+      )}
     </SidebarFrame>
   );
   return pane;

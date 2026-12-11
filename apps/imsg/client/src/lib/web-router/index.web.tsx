@@ -18,17 +18,6 @@ import TabsLayout from "../../app/(tabs)/_layout";
 import ContactsTabScreen from "../../app/(tabs)/contacts";
 import IndexTabScreen from "../../app/(tabs)/index";
 import MailTabScreen from "../../app/(tabs)/mail";
-import AgentScreen from "../../app/agent";
-import ConversationScreen from "../../app/c/[conversationId]";
-import ChatInfoScreen from "../../app/chat-info";
-import LegacyChatRedirect from "../../app/chat/[guid]";
-import ForwardScreen from "../../app/forward";
-import NewChatScreen from "../../app/new-chat";
-import PersonScreen from "../../app/person";
-import ScheduledScreen from "../../app/scheduled";
-import SearchScreen from "../../app/search";
-import SettingsScreen from "../../app/settings";
-import UiGalleryScreen from "../../app/ui-gallery";
 import { FocusContext, HeaderHeightContext, useNavTheme } from "./react-navigation.web";
 import {
   LocalParamsContext,
@@ -40,6 +29,31 @@ import {
   type Href,
   type StackEntry,
 } from "./store.web";
+
+function lazyScreen(load: () => Promise<{ default: ComponentType }>): ComponentType {
+  let loaded: ComponentType | null = null;
+  let pending: Promise<ComponentType> | null = null;
+  return function LazyScreen() {
+    const [Screen, setScreen] = useState<ComponentType | null>(() => loaded);
+    useEffect(() => {
+      if (Screen) return;
+      let live = true;
+      (pending ??= load().then(
+        (mod) => (loaded = mod.default),
+        (err: unknown) => {
+          pending = null;
+          throw err;
+        },
+      )).then((next) => {
+        if (live) setScreen(() => next);
+      }, () => undefined);
+      return () => {
+        live = false;
+      };
+    }, [Screen]);
+    return Screen ? <Screen /> : <View style={styles.fill} />;
+  };
+}
 
 export { router, useGlobalSearchParams, useLocalSearchParams, usePathname };
 export type { Href };
@@ -93,17 +107,17 @@ const ScreenHeaderContext = createContext<HeaderStore | null>(null);
 
 const STACK_ROUTES: Record<string, ComponentType> = {
   "(tabs)": TabsLayout,
-  "c/[conversationId]": ConversationScreen,
-  "chat/[guid]": LegacyChatRedirect,
-  search: SearchScreen,
-  "new-chat": NewChatScreen,
-  "chat-info": ChatInfoScreen,
-  scheduled: ScheduledScreen,
-  agent: AgentScreen,
-  forward: ForwardScreen,
-  person: PersonScreen,
-  settings: SettingsScreen,
-  "ui-gallery": UiGalleryScreen,
+  "c/[conversationId]": lazyScreen(() => import("../../app/c/[conversationId]")),
+  "chat/[guid]": lazyScreen(() => import("../../app/chat/[guid]")),
+  search: lazyScreen(() => import("../../app/search")),
+  "new-chat": lazyScreen(() => import("../../app/new-chat")),
+  "chat-info": lazyScreen(() => import("../../app/chat-info")),
+  scheduled: lazyScreen(() => import("../../app/scheduled")),
+  agent: lazyScreen(() => import("../../app/agent")),
+  forward: lazyScreen(() => import("../../app/forward")),
+  person: lazyScreen(() => import("../../app/person")),
+  settings: lazyScreen(() => import("../../app/settings")),
+  "ui-gallery": lazyScreen(() => import("../../app/ui-gallery")),
 };
 
 function matchStackRoute(pathname: string): string {

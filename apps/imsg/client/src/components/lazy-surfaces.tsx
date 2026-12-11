@@ -66,26 +66,29 @@ export const RowPan = deferred(
  * when a new build is out. The tray's chunk loads at boot, like the thread's, so it is in before the first press.
  */
 export const TapbackTray = deferred(() => import("@/components/tapback-tray").then((m) => m.TapbackTray), () => <></>);
-TapbackTray.preload().catch(() => undefined);
-/** Mounted closed under every list; it loads at boot so the first open never waits. */
+/** Mounted closed under every list; loads on first open instead of on cold boot. */
 export const ConversationFiltersPanel = deferred(
   () => import("@/components/conversation-filters-panel").then((m) => m.ConversationFiltersPanel),
   () => <></>,
 );
-ConversationFiltersPanel.preload().catch(() => undefined);
 export const KeyboardHelp = deferred(() => import("@/components/keyboard-help").then((m) => m.KeyboardHelp), () => <></>);
+export const UnknownSenderBanner = deferred(
+  () => import("@/components/contacts-add-panel").then((m) => m.UnknownSenderBanner),
+  () => <></>,
+);
+export const ActionSheetModal = deferred(
+  () => import("@/lib/action-sheet-modal").then((m) => m.ActionSheetModal),
+  () => <></>,
+);
+export const LightboxModal = deferred(
+  () => import("@/lib/lightbox-modal").then((m) => m.LightboxModal),
+  () => <></>,
+);
 export const ReleaseUpdateBanners = deferred(
   () => import("@/components/release-update-banners").then((m) => m.ReleaseUpdateBanners),
   () => <></>,
 );
 /** Dev and fixture only, so it is not preloaded. */
 export const UiGallery = deferred(() => import("@/components/ui-gallery").then((m) => m.UiGallery));
-
-const surfaces = [AgentPane, ChatInfoContent, CommandPalette, ContactsWorkspace, MailWorkspace, ForwardContent, NewChatContent, PersonContent, ScheduledContent, SearchContent, SettingsContent, RowPan, ReleaseUpdateBanners, KeyboardHelp];
-
-/** Fetches every surface chunk off the critical path, so a first open renders without the empty frame. */
-export function preloadSurfaces(): void {
-  for (const surface of surfaces) surface.preload().catch(() => undefined);
-}
 
 const styles = StyleSheet.create({ fill: { flex: 1 } });

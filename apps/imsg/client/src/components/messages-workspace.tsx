@@ -5,12 +5,11 @@ import { router, useGlobalSearchParams, usePathname } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 
-import { UnknownSenderBanner } from "@/components/contacts-add-panel";
 import { ConversationListPane } from "@/components/conversation-list-pane";
 import { useDesktopShellContext, useDesktopShellState } from "@/components/desktop-shell-context";
 import { DesktopSplit } from "@/components/desktop-split";
 import { SelectionEmpty, UnavailableState } from "@/components/empty-state";
-import { EmailReader, ThreadBeside, ThreadView } from "@/components/lazy-surfaces";
+import { EmailReader, ThreadBeside, ThreadView, UnknownSenderBanner } from "@/components/lazy-surfaces";
 import { useAgentEnabled } from "@/hooks/use-agent";
 import { useConversation } from "@/hooks/use-chat-directory";
 import { useChats } from "@/hooks/use-chats";

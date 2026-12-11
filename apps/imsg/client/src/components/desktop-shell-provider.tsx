@@ -20,7 +20,6 @@ import {
   KeyboardHelp,
   NewChatContent,
   PersonContent,
-  preloadSurfaces,
   ScheduledContent,
   SearchContent,
   SettingsContent,
@@ -164,12 +163,6 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
     }
     dispatch({ type: "route/committed", route: projection });
   }, [projection, wide]);
-
-  useEffect(() => {
-    // After the list has had the link to itself, fetch the surface chunks so a first open has no empty frame.
-    const timer = setTimeout(() => (globalThis.requestIdleCallback ?? setTimeout)(preloadSurfaces), 3000);
-    return () => clearTimeout(timer);
-  }, []);
 
   useEffect(() => {
     if (!wide) return;

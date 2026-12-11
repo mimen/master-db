@@ -37,6 +37,7 @@ import { keyEmoji, platformBadge, PROFILES } from "@shared/platform-profile";
 import type { Message, Participant } from "@shared/types";
 import { useMessages, type JumpTarget } from "@/hooks/use-messages";
 import { useTheme } from "@/hooks/use-theme";
+import { ActionSheetModal, TapbackTray } from "./lazy-surfaces";
 import { useType } from "@/hooks/use-type";
 import { CardShadow, HOVER_DIM, Radii } from "@/constants/theme";
 import { showToast, ToastAnchor } from "@/lib/toast";
@@ -152,6 +153,10 @@ export function ThreadView({
   const showSheet = useActionSheet();
   const paneRef = useRef<View>(null);
   const [fileDragActive, setFileDragActive] = useState(false);
+  useEffect(() => {
+    ActionSheetModal.preload().catch(() => undefined);
+    TapbackTray.preload().catch(() => undefined);
+  }, []);
   const messagesRef = useRef<Message[]>([]);
   const conversation = useConversation(conversationId);
   // Read at tap time, so a new last message does not hand every row a new long-press handler.
