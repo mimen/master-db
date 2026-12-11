@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { version } from "convex";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -77,5 +77,44 @@ describe("postExport", () => {
   test("loading shell grounds match the app's light and dark backgrounds", async () => {
     expect(LOADING_SHELL_CSS).toContain(`#root:empty{background:${Palette.light.background}}`);
     expect(LOADING_SHELL_CSS).toContain(`(prefers-color-scheme:dark){#root:empty{background:${Palette.dark.background}}`);
+  });
+
+  test("defers an async-only __common chunk to meta[name=comma-common-chunk] and keeps it eager when entry depends on it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "comma-post-export-"));
+    roots.push(root);
+    const jsDir = join(root, "_expo/static/js/web");
+    mkdirSync(jsDir, { recursive: true });
+    writeFileSync(join(jsDir, "__common-abc.js"), "__d(function(){},500,[1]);\n");
+    writeFileSync(
+      join(jsDir, "entry-def.js"),
+      '__d(function(){},0,{"0":1,"1":600,"paths":{"600":"/_expo/static/js/web/lazy.js"}});\n__r(0);\n',
+    );
+    writeFileSync(
+      join(root, "index.html"),
+      '<html><head></head><body><script src="/_expo/static/js/web/__common-abc.js" defer></script><script src="/_expo/static/js/web/entry-def.js" defer></script></body></html>',
+    );
+
+    await postExport(root, undefined);
+    const deferred = await Bun.file(join(root, "index.html")).text();
+    expect(deferred).not.toContain('src="/_expo/static/js/web/__common-abc.js"');
+    expect(deferred).toContain('<meta name="comma-common-chunk" content="/_expo/static/js/web/__common-abc.js"/>');
+    expect(deferred).toContain('src="/_expo/static/js/web/entry-def.js"');
+
+    // When entry statically requires a module in __common, keep the <script> tag intact.
+    const rootEager = mkdtempSync(join(tmpdir(), "comma-post-export-"));
+    roots.push(rootEager);
+    const jsDirEager = join(rootEager, "_expo/static/js/web");
+    mkdirSync(jsDirEager, { recursive: true });
+    writeFileSync(join(jsDirEager, "__common-abc.js"), "__d(function(){},500,[1]);\n");
+    writeFileSync(join(jsDirEager, "entry-def.js"), "__d(function(){},0,[500]);\n__r(0);\n");
+    writeFileSync(
+      join(rootEager, "index.html"),
+      '<html><head></head><body><script src="/_expo/static/js/web/__common-abc.js" defer></script><script src="/_expo/static/js/web/entry-def.js" defer></script></body></html>',
+    );
+
+    await postExport(rootEager, undefined);
+    const eager = await Bun.file(join(rootEager, "index.html")).text();
+    expect(eager).toContain('src="/_expo/static/js/web/__common-abc.js"');
+    expect(eager).not.toContain("comma-common-chunk");
   });
 });

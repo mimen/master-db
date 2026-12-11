@@ -70,7 +70,7 @@ export const ConversationFiltersPanel = deferred(
 );
 export const KeyboardHelp = deferred(() => import("@/components/keyboard-help").then((m) => m.KeyboardHelp), () => <></>);
 export const UnknownSenderBanner = deferred(
-  () => import("@/components/contacts-add-panel").then((m) => m.UnknownSenderBanner),
+  () => import("@/components/unknown-sender-banner").then((m) => m.UnknownSenderBanner),
   () => <></>,
 );
 export const ActionSheetModal = deferred(
