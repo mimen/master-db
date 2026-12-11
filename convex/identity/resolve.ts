@@ -64,7 +64,7 @@ export function aggregateIdentityCandidates(
 ): AggregatedIdentityCandidate[] {
   const byKey = new Map<string, AggregatedIdentityCandidate>();
   for (const r of raws) {
-    const key = `${r.network ?? ""}:${r.value}`;
+    const key = JSON.stringify([r.network ?? null, r.value]);
     const existing = byKey.get(key);
     if (!existing) {
       byKey.set(key, { ...r, chat_count: 1 });
