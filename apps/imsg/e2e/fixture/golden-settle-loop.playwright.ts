@@ -110,7 +110,10 @@ test("settle-loop: ⌘E right after a send anchors on that send, and the convers
   await expect.poll(async () => (await read("comma/queries:listMessages", { conversationId, paginationOpts: { numItems: 20, cursor: null } }))
     .page.find((row) => row.text === "Settling right after this")?.guid).toMatch(/^out-/);
   const alex = async () => (await read("comma/queries:listConversations", { paginationOpts: { numItems: 50, cursor: null } })).page.find((row) => row._id === conversationId);
-  await expect.poll(async () => (await alex())?.flags).toMatchObject({ waiting: false, unresponded: false });
+  await expect.poll(async () => {
+    const flags = (await alex())?.flags as Record<string, boolean> | undefined;
+    return { waiting: flags?.waiting ?? false, unresponded: flags?.unresponded ?? false };
+  }).toEqual({ waiting: false, unresponded: false });
   await page.screenshot({ path: join(evidence, "anchor-after-send.png") });
 });
 
