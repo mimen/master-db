@@ -24,7 +24,7 @@ import { openAgentPane } from "@/lib/agent-pane";
 import { useActionSheet } from "@/lib/action-sheet";
 import { markChatUnread, undoLastAction } from "@/lib/chat-actions";
 import { openDeferMenu, skipToday } from "@/lib/later";
-import { DEFAULT_INBOX_FILTERS, desktopInboxTitle } from "@/lib/inbox-model";
+import { DEFAULT_INBOX_FILTERS, desktopInboxTitle, type InboxFilters } from "@/lib/inbox-model";
 import {
   getListAdapter,
   isListMode,
@@ -90,22 +90,23 @@ export function MessagesWorkspace({
 
   // Opening a conversation whose agent wants the user opens its pane, as does any pick in the Agents
   // lens. Focus stays where the open put it, so j/k keeps walking the list. Any pane already open stays put.
-  const maybeAutoOpenAgent = (conversationId: ConversationId): void => {
+  const maybeAutoOpenAgent = useCallback((agent: ChatSummary["agent"] | undefined): void => {
     if (!wide || !active || !agentEnabled || store.getState().utility !== null) return;
-    const agent = allChats.find((chat) => chat.conversationId === conversationId)?.agent;
-    if (agent && (state === "agents" || WANTS_YOU.has(agent.attention))) {
+    const currentState = store.getState().messages.filters.state;
+    if (agent && (currentState === "agents" || WANTS_YOU.has(agent.attention))) {
       dispatch({ type: "utility/toggled", utility: { kind: "agent", workspace: "messages" } });
     }
-  };
+  }, [wide, active, agentEnabled, dispatch, store]);
 
   // Wide selection has one synchronous write path. Previously local state and
   // DesktopShell mirrored each other in opposing effects; clicking B while A
   // was selected made both effects publish their stale side and swap A/B every
   // commit.
-  const commitChatSelection = (
+  const commitChatSelection = useCallback((
     selection: Selection,
     intent: "reply" | "preview",
     target: JumpTarget | null = null,
+    agent?: ChatSummary["agent"],
   ): void => {
     setJumpTarget(target);
     setSelectionIntent(intent);
@@ -120,13 +121,14 @@ export function MessagesWorkspace({
         intent,
       },
     });
-    maybeAutoOpenAgent(selection.conversationId);
-  };
+    maybeAutoOpenAgent(agent);
+  }, [dispatch, maybeAutoOpenAgent]);
 
   useReceiveSound(loading ? null : allChats, playReceive);
 
   const handleSelectChatEvent = useEffectEvent((selection: Selection) => {
-    commitChatSelection(selection, "reply", selection.jumpTarget ?? null);
+    const agent = allChats.find((chat) => chat.conversationId === selection.conversationId)?.agent;
+    commitChatSelection(selection, "reply", selection.jumpTarget ?? null, agent);
     router.replace(conversationRoute(selection.conversationId, selection.jumpTarget));
   });
 
@@ -154,7 +156,7 @@ export function MessagesWorkspace({
     router.replace("/");
   });
   const openChatAction = useEffectEvent((chat: ChatSummary) => {
-    commitChatSelection(selectionOf(chat), "reply");
+    commitChatSelection(selectionOf(chat), "reply", null, chat.agent);
     router.replace(conversationRoute(chat.conversationId));
   });
   const refreshAction = useEffectEvent(() => refresh());
@@ -172,16 +174,16 @@ export function MessagesWorkspace({
     return () => registerMessagesActions(null);
   }, [registerMessagesActions, wide]);
 
-  const openChat = (chat: ChatSummary): void => {
+  const openChat = useCallback((chat: ChatSummary): void => {
     if (wide) {
-      commitChatSelection(selectionOf(chat), "reply");
+      commitChatSelection(selectionOf(chat), "reply", null, chat.agent);
       router.replace(conversationRoute(chat.conversationId));
       setListMode(false);
       requestFocus("composer");
       return;
     }
     router.push(conversationRoute(chat.conversationId));
-  };
+  }, [wide, commitChatSelection]);
 
   // Auto-advance (round4 ux.md daily loop): in Today, To review and Unread, a reply or a settle
   // moves straight on to the next conversation in lens order with the composer focused.
@@ -247,9 +249,15 @@ export function MessagesWorkspace({
   useEffect(() => onTriageSettling(handleTriageSettling), []);
 
   /** Glide-mode j/k: show the thread, keep list focus, don't mark read. */
-  const previewChat = (chat: ChatSummary): void => {
-    commitChatSelection(selectionOf(chat), "preview");
-  };
+  const previewChat = useCallback((chat: ChatSummary): void => {
+    commitChatSelection(selectionOf(chat), "preview", null, chat.agent);
+  }, [commitChatSelection]);
+
+  const handleFiltersChange = useCallback((filters: InboxFilters): void => {
+    setState(filters.state);
+    setType(filters.type);
+    dispatch({ type: "messages/filters-changed", filters });
+  }, [dispatch]);
 
   const openNewMessage = (): void => router.push("/new-chat");
 
@@ -375,11 +383,7 @@ export function MessagesWorkspace({
       active={active}
       selectedId={wide ? selected?.conversationId : undefined}
       held={wide ? held : null}
-      onFiltersChange={(filters) => {
-        setState(filters.state);
-        setType(filters.type);
-        dispatch({ type: "messages/filters-changed", filters });
-      }}
+      onFiltersChange={handleFiltersChange}
       onOpenChat={openChat}
       onPreviewChat={previewChat}
       onRefresh={refresh}

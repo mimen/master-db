@@ -11,6 +11,7 @@ import { useTypeRamp } from "@/hooks/use-type";
 import type { AgentAttachmentMeta, AgentEntry, AgentItem, AgentTodo } from "@/lib/agent-api";
 import { attachmentPreviews } from "@/lib/agent-pane";
 import { formatWorking, stepInput, stepLabel, stepOutput, stoppedLabel, type LiveStatus, type TranscriptRow } from "@/lib/agent-transcript";
+import { useSecondClock } from "@/lib/clock";
 
 import { AgentMarkdown } from "./agent-markdown";
 import { CopyButton } from "./copy-button";
@@ -318,13 +319,7 @@ export function WorkingStatus({ chatKey, status }: { readonly chatKey: string; r
   const last = useRef(status);
   if (status) last.current = status;
   const visible = useDelayedStatus(chatKey, status ? "working" : null);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!visible) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [visible]);
+  const now = useSecondClock(Boolean(visible));
   const shown = visible ? last.current : null;
   if (!shown) return null;
   return (

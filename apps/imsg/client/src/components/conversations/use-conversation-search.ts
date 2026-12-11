@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef } from "react";
-import type { TextInput } from "react-native";
+import { useCallback, useMemo, useReducer, useRef } from "react";
 import type { ConversationId } from "@shared/types";
 
 import { api, type SearchHit } from "@/lib/api";
@@ -32,7 +31,6 @@ export interface ConversationSearchController {
   /** Changes exactly when the rendered view changes (lens or query) — the
    * pane watches this to start each new view from the top. */
   readonly viewKey: string;
-  readonly inputRef: React.RefObject<TextInput | null>;
 
   setQuery(value: string): void;
   /** Clears search if active; returns whether anything was cleared (the
@@ -40,6 +38,8 @@ export interface ConversationSearchController {
   clear(): boolean;
   /** Badge tap: picking a lens exits search — the two never compose. */
   applyFilters(filters: InboxFilters): void;
+  /** Cancels any pending debounced deep search (called on search input unmount). */
+  cancelDeepSearch(): void;
 }
 
 /**
@@ -53,23 +53,28 @@ export function useConversationSearch(args: {
   readonly onFiltersChange: (filters: InboxFilters) => void;
 }): ConversationSearchController {
   const { filters, onFiltersChange } = args;
+  const { state: filterState, type: filterType } = filters;
   const [state, dispatch] = useReducer(conversationSearchReducer, INITIAL_CONVERSATION_SEARCH);
-  const inputRef = useRef<TextInput>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduledQueryRef = useRef("");
 
-  const normalizedQuery = normalizeSearchQuery(state.query);
-  // Synced in an effect: writing a ref during render bails the compiler out of
-  // this hook, and every reader below is an async continuation or a handler.
-  const filtersRef = useRef(args);
-  useEffect(() => {
-    filtersRef.current = args;
-  });
+  const cancelDeepSearch = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
 
   // Deep search: match conversations by message body, merged into the live
   // filter so typing surfaces chats even when the term is buried in history.
-  useEffect(() => {
-    if (normalizedQuery.length < 2) return;
-    const q = normalizedQuery;
-    const handle = setTimeout(() => {
+  const scheduleDeepSearch = useCallback((nextNormalized: string) => {
+    if (nextNormalized === scheduledQueryRef.current) return;
+    scheduledQueryRef.current = nextNormalized;
+    cancelDeepSearch();
+    if (nextNormalized.length < 2) return;
+    const q = nextNormalized;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
       dispatch({ type: "deep-pending", query: q });
       // Email lists in Mail, not here: searched apart, so a busy mailbox never crowds out the list's own hits.
       const matching = (messages: readonly SearchHit[]) => new Set(messages.filter((m) => hasEveryWord(m.text, q)).map((m) => m.conversationId));
@@ -81,9 +86,9 @@ export function useConversationSearch(args: {
         })
         .catch(() => dispatch({ type: "deep-failed", query: q }));
     }, 250);
-    return () => clearTimeout(handle);
-  }, [normalizedQuery]);
+  }, [cancelDeepSearch]);
 
+  const normalizedQuery = normalizeSearchQuery(state.query);
   const deepMatches = usableDeepMatches(state);
 
   return useMemo<ConversationSearchController>(() => {
@@ -95,31 +100,36 @@ export function useConversationSearch(args: {
       deepSearch: state.deepSearch,
       deepMatches,
       mailMatches: mailMatches(state),
-      viewKey: `${filters.state}|${filters.type}|${normalizedQuery}`,
-      inputRef,
+      viewKey: `${filterState}|${filterType}|${normalizedQuery}`,
+      cancelDeepSearch,
       setQuery(value) {
+        const nextNormalized = normalizeSearchQuery(value);
         dispatch({ type: "set-query", value });
+        scheduleDeepSearch(nextNormalized);
         // Searching wipes the lenses — results span everything, and the
         // pills visibly reset to the default to say so. Firing at most once:
         // after the wipe the filters ARE the default, so later keystrokes
         // no-op. The guard must test "is default", not "is all". Once Known
         // became the default, a literal "all" here fired on every keystroke
         // and stranded the user on Everyone when they cleared the query.
-        const { filters: f, onFiltersChange: change } = filtersRef.current;
-        const atDefault = isDefaultStateLens(f.state) && isDefaultTypeLens(f.type);
-        if (normalizeSearchQuery(value).length > 0 && !atDefault) {
-          change(resetInboxFilters());
+        const atDefault = isDefaultStateLens(filterState) && isDefaultTypeLens(filterType);
+        if (nextNormalized.length > 0 && !atDefault) {
+          onFiltersChange(resetInboxFilters());
         }
       },
       clear() {
         if (!active) return false;
+        scheduledQueryRef.current = "";
+        cancelDeepSearch();
         dispatch({ type: "clear" });
         return true;
       },
       applyFilters(next) {
+        scheduledQueryRef.current = "";
+        cancelDeepSearch();
         dispatch({ type: "clear" });
-        filtersRef.current.onFiltersChange(next);
+        onFiltersChange(next);
       },
     };
-  }, [state, normalizedQuery, deepMatches, filters.state, filters.type]);
+  }, [state, normalizedQuery, deepMatches, filterState, filterType, onFiltersChange, scheduleDeepSearch, cancelDeepSearch]);
 }

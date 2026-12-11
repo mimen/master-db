@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 
-export const CEILING_USE_EFFECT = 167;
+export const CEILING_USE_EFFECT = 157;
 export const CEILING_USE_LAYOUT_EFFECT = 7;
 
 /**
@@ -26,7 +26,7 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "app/agent.tsx": [1, 0],
   "components/agent/agent-input.tsx": [2, 0],
   "components/agent/agent-pane.tsx": [1, 0],
-  "components/agent/agent-transcript.tsx": [3, 0],
+  "components/agent/agent-transcript.tsx": [2, 0],
   "components/agent/copy-button.tsx": [1, 0],
   "components/agent/question-card.tsx": [1, 0],
   "components/agent/use-live-follow.ts": [1, 0],
@@ -42,10 +42,9 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/contacts-theme.tsx": [1, 0],
   "components/contacts-ui.tsx": [1, 0],
   "components/conversation-filters-panel.tsx": [1, 0],
-  "components/conversation-list-pane.tsx": [11, 0],
-  "components/conversations/use-conversation-list-keyboard.ts": [2, 0],
+  "components/conversation-list-pane.tsx": [6, 0],
+  "components/conversations/use-conversation-list-keyboard.ts": [1, 0],
   "components/conversations/use-conversation-list-viewport.ts": [2, 0],
-  "components/conversations/use-conversation-search.ts": [2, 0],
   "components/desktop-shell-provider.tsx": [5, 0],
   "components/desktop-split.tsx": [1, 0],
   "components/empty-state.tsx": [1, 0],
@@ -69,7 +68,6 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/search-content.tsx": [2, 0],
   "components/settings-content.tsx": [2, 0],
   "components/sidebar/sidebar-header.tsx": [1, 0],
-  "components/state-strip.tsx": [1, 0],
   "components/suggestion-shelf.tsx": [5, 0],
   "components/tapback-tray.tsx": [3, 0],
   "components/thread-view.tsx": [8, 0],

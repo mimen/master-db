@@ -1,4 +1,4 @@
-import { requestSavedView } from "@/lib/palette/saved-views";
+import { inboxFilterSnapshot, setLensFilters } from "@/lib/palette/saved-views";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { ChatSummary, Contact, StateFilter, TypeFilter } from "@shared/types";
 import { useQuery } from "convex/react";
@@ -22,7 +22,7 @@ import { commandQuery, peopleFirstSections, recencyAge, turnAge, type RowAge } f
 import { splitAroundMatch } from "@/lib/split-match";
 import { toggleSettleChat } from "@/hooks/use-triage-actions";
 import { accountsApi } from "@/lib/convex-api";
-import { runCommand as runKeyboardCommand } from "@/lib/keyboard/controller";
+import { getListAdapter, runCommand as runKeyboardCommand } from "@/lib/keyboard/controller";
 import { openPersonPane } from "@/lib/person-pane";
 import { openScheduledPane } from "@/lib/scheduled-pane";
 import { openSettingsPane } from "@/lib/settings-pane";
@@ -188,10 +188,14 @@ function PaletteRoot({
         return onApplyState(id.value);
       case "type":
         return onApplyType(id.value);
-      case "view":
-        requestSavedView(id.value);
-        router.navigate("/");
+      case "view": {
+        const view = inboxFilterSnapshot().views.find((v) => v.id === id.value);
+        if (!view) return;
+        setLensFilters(view.state, { type: view.type, refinements: view.refinements });
+        getListAdapter()?.clearSearch();
+        onApplyState(view.state);
         return;
+      }
       case "tab":
         router.navigate(workspacePath(id.value));
         return;
