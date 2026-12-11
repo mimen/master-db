@@ -1,6 +1,12 @@
+import { convexTest } from 'convex-test';
 import { describe, test, expect } from 'vitest';
 
+import { api, internal } from '../../_generated/api';
 import type { Doc } from '../../_generated/dataModel';
+import schema from '../../schema';
+import { normalizeModules } from '../../test-utils.vitest';
+
+const modules = normalizeModules(import.meta.glob('../../**/*.*s'), import.meta.url);
 
 // Mock routine helper (following pattern from todoist tests)
 function createMockRoutine(
@@ -128,5 +134,15 @@ describe('getRoutinesByProject', () => {
 
     expect(filtered).toHaveLength(1);
     expect(filtered[0].name).toBe('With Project');
+  });
+
+  test('retired routines queries and actions reject with retiredByReap22 (stage 1)', async () => {
+    const t = convexTest(schema, modules);
+    await expect(
+      t.query(api.routines.queries.getRoutinesByProject.getRoutinesByProject, { projectId: 'project-123' }),
+    ).rejects.toThrow('retiredByReap22: routines/queries/getRoutinesByProject:getRoutinesByProject');
+    await expect(
+      t.action(internal.routines.crons.dailyRoutineGeneration, {}),
+    ).rejects.toThrow('retiredByReap22: routines/crons:dailyRoutineGeneration');
   });
 });

@@ -1,14 +1,9 @@
 import { v } from "convex/values";
 
 import { internalMutation } from "../../_generated/server";
+import { retiredByReap22 } from "../../_lib/retired";
 
-/**
- * Delete a routine task record from the database
- * Used when clearing pending routine tasks
- */
 export const deleteRoutineTask = internalMutation({
   args: { routineTaskId: v.id("routineTasks") },
-  handler: async (ctx, { routineTaskId }) => {
-    await ctx.db.delete(routineTaskId);
-  },
+  handler: () => retiredByReap22("routines/internalMutations/deleteRoutineTask:deleteRoutineTask"),
 });

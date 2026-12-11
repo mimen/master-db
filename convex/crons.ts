@@ -4,15 +4,6 @@ import { internal } from "./_generated/api";
 
 const crons = cronJobs();
 
-// NOTE: Crons temporarily disabled due to cloud validation issue with new directory structure
-// TODO: Re-enable after investigating Convex cloud validation requirements
-// Run incremental sync every 10 minutes
-crons.interval(
-  "todoist-sync-incremental",
-  { minutes: 10 },
-  internal.todoist.sync.performIncrementalSync.performIncrementalSync
-);
-
 // Airtable Humans -> identity graph. Full refresh; the table's small enough
 // that incremental sync isn't worth the complexity. Every 4 hours: each run reads
 // every AUF Human and its contacts, about 1.2 GiB a day of AUF's Convex I/O when

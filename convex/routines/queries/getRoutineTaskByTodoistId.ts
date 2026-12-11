@@ -1,32 +1,14 @@
 import { v } from "convex/values";
 
-import { internalQuery } from "../../_generated/server";
-import { authedQuery } from "../../_lib/authed";
+import { internalQuery, query } from "../../_generated/server";
+import { retiredByReap22 } from "../../_lib/retired";
 
-/**
- * Find a routine task by its Todoist task ID (internal version)
- * Used by webhook to link Todoist events to routine tasks
- */
 export const getRoutineTaskByTodoistId = internalQuery({
   args: { todoistTaskId: v.string() },
-  handler: async (ctx, { todoistTaskId }) => {
-    return await ctx.db
-      .query("routineTasks")
-      .withIndex("by_todoist_task", (q) => q.eq("todoistTaskId", todoistTaskId))
-      .first();
-  },
+  handler: () => retiredByReap22("routines/queries/getRoutineTaskByTodoistId:getRoutineTaskByTodoistId"),
 });
 
-/**
- * Find a routine task by its Todoist task ID (public version)
- * Used by UI to check if a task is a routine task
- */
-export const getRoutineTaskByTodoistIdPublic = authedQuery({
+export const getRoutineTaskByTodoistIdPublic = query({
   args: { todoistTaskId: v.string() },
-  handler: async (ctx, { todoistTaskId }) => {
-    return await ctx.db
-      .query("routineTasks")
-      .withIndex("by_todoist_task", (q) => q.eq("todoistTaskId", todoistTaskId))
-      .first();
-  },
+  handler: () => retiredByReap22("routines/queries/getRoutineTaskByTodoistId:getRoutineTaskByTodoistIdPublic"),
 });

@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 
 import { internalMutation } from "../../_generated/server";
+import { retiredByReap22 } from "../../_lib/retired";
 
 export const createProjectMetadata = internalMutation({
   args: {
@@ -16,7 +17,5 @@ export const createProjectMetadata = internalMutation({
     last_updated: v.number(),
     sync_version: v.number(),
   },
-  handler: async (ctx, args) => {
-    return await ctx.db.insert("todoist_project_metadata", args);
-  },
+  handler: () => retiredByReap22("todoist/internalMutations/createProjectMetadata:createProjectMetadata"),
 });

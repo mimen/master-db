@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 
 import { internalMutation } from "../../_generated/server";
+import { retiredByReap22 } from "../../_lib/retired";
 import { Duration } from "../types/duration";
 import { Frequency } from "../types/frequency";
 
@@ -44,30 +45,5 @@ export const createRoutine = internalMutation({
     todoistLabels: v.optional(v.array(v.string())),
     priority: v.optional(v.number()), // 1-4, defaults to 1 (P4)
   },
-  handler: async (ctx, args) => {
-    const now = Date.now();
-
-    const routineData = {
-      name: args.name,
-      description: args.description,
-      category: args.category,
-      frequency: args.frequency,
-      duration: args.duration,
-      timeOfDay: args.timeOfDay,
-      idealDay: args.idealDay,
-      todoistProjectId: args.todoistProjectId,
-      todoistLabels: args.todoistLabels ?? [],
-      priority: args.priority ?? 1, // Default to P4
-      defer: false, // New routines start active
-      deferralDate: undefined,
-      lastCompletedDate: undefined,
-      completionRateOverall: null, // No data yet
-      completionRateMonth: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const routineId = await ctx.db.insert("routines", routineData);
-    return routineId;
-  },
+  handler: () => retiredByReap22("routines/internalMutations/createRoutine:createRoutine"),
 });

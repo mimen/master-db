@@ -8,7 +8,7 @@ import { normalizeModules } from "../../test-utils.vitest";
 const modules = normalizeModules(import.meta.glob("../../**/*.*s"), import.meta.url);
 
 describe('updateItem', () => {
-  test('a null clears a clearable field, a value sets it, and an absent field stays', async () => {
+  test('rejects with retiredByReap22 without mutating stored item (stage 1)', async () => {
     const t = convexTest(schema, modules);
     const id = await t.run((ctx) => ctx.db.insert("todoist_items", {
       todoist_id: "item-1", content: "Old", description: "Keep", section_id: "s1", parent_id: "p1",
@@ -17,14 +17,15 @@ describe('updateItem', () => {
       due: { date: "2026-01-02" }, deadline: { date: "2026-01-03", lang: "en" }, completed_at: "2026-01-04T00:00:00Z",
     }));
 
-    await t.mutation(internal.todoist.internalMutations.updateItem.updateItem, {
-      todoistId: "item-1",
-      updates: { content: "New", priority: 4, due: null, deadline: null, completed_at: null, section_id: null, parent_id: "p2" },
-    });
+    await expect(
+      t.mutation(internal.todoist.internalMutations.updateItem.updateItem, {
+        todoistId: "item-1",
+        updates: { content: "New", priority: 4, due: null, deadline: null, completed_at: null, section_id: null, parent_id: "p2" },
+      }),
+    ).rejects.toThrow("retiredByReap22: todoist/internalMutations/updateItem:updateItem");
 
     const item = await t.run((ctx) => ctx.db.get(id));
-    expect(item).toMatchObject({ content: "New", priority: 4, description: "Keep", parent_id: "p2" });
-    for (const cleared of ["due", "deadline", "completed_at", "section_id"]) expect(item).not.toHaveProperty(cleared);
+    expect(item).toMatchObject({ content: "Old", priority: 1, description: "Keep", parent_id: "p1", section_id: "s1" });
   });
 
   test('validates todoistId parameter', () => {

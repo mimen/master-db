@@ -1,15 +1,11 @@
 import { v } from "convex/values";
 
-import { authedQuery } from "../../_lib/authed";
+import { query } from "../../_generated/server";
+import { retiredByReap22 } from "../../_lib/retired";
 
-export const getProjectMetadata = authedQuery({
+export const getProjectMetadata = query({
   args: {
     projectId: v.string(),
   },
-  handler: async (ctx, args) => {
-    return await ctx.db
-      .query("todoist_project_metadata")
-      .withIndex("by_project", q => q.eq("project_id", args.projectId))
-      .first();
-  },
+  handler: () => retiredByReap22("todoist/queries/getProjectMetadata:getProjectMetadata"),
 });

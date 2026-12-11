@@ -1,4 +1,9 @@
+import { convexTest } from "convex-test";
 import { describe, test, expect } from "vitest";
+
+import { api } from "../../_generated/api";
+import schema from "../../schema";
+import { normalizeModules } from "../../test-utils.vitest";
 
 import {
   aggregateDashboardStats,
@@ -6,6 +11,8 @@ import {
   extractStartTime,
   type DashboardStats,
 } from "./getDashboardStats";
+
+const modules = normalizeModules(import.meta.glob("../../**/*.*s"), import.meta.url);
 
 type Input = Parameters<typeof aggregateDashboardStats>[0];
 
@@ -470,5 +477,14 @@ describe("aggregateDashboardStats", () => {
       ],
     });
     expect(stats.dueToday).toBe(1);
+  });
+});
+
+describe("getDashboardStats (REAP-22 stage 1)", () => {
+  test("rejects with retiredByReap22", async () => {
+    const t = convexTest(schema, modules);
+    await expect(
+      t.query(api.dashboard.queries.getDashboardStats.getDashboardStats, {}),
+    ).rejects.toThrow("retiredByReap22: dashboard/queries/getDashboardStats:getDashboardStats");
   });
 });

@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 
 import { internalMutation } from "../../_generated/server";
-import { isMetadataTask } from "../helpers/computedProperties";
+import { retiredByReap22 } from "../../_lib/retired";
 
 // Schema for partial updates to a Todoist item
 const itemUpdateSchema = v.object({
@@ -41,27 +41,5 @@ export const updateItem = internalMutation({
     todoistId: v.string(),
     updates: itemUpdateSchema,
   },
-  handler: async (ctx, { todoistId, updates }) => {
-    const existing = await ctx.db
-      .query("todoist_items")
-      .withIndex("by_todoist_id", (q) => q.eq("todoist_id", todoistId))
-      .first();
-
-    if (!existing) {
-      console.error(`Item not found: ${todoistId}`);
-      return;
-    }
-
-    // Only these fields accept null, and a null clears the field: Convex's patch removes a field set to undefined.
-    const { due, deadline, completed_at, section_id, parent_id, ...rest } = updates;
-    const patch = {
-      ...rest,
-      ...(due !== undefined && { due: due ?? undefined }),
-      ...(deadline !== undefined && { deadline: deadline ?? undefined }),
-      ...(completed_at !== undefined && { completed_at: completed_at ?? undefined }),
-      ...(section_id !== undefined && { section_id: section_id ?? undefined }),
-      ...(parent_id !== undefined && { parent_id: parent_id ?? undefined }),
-    };
-    await ctx.db.patch(existing._id, { ...patch, is_project_metadata: isMetadataTask({ ...existing, ...patch }) });
-  },
+  handler: () => retiredByReap22("todoist/internalMutations/updateItem:updateItem"),
 });
