@@ -491,53 +491,65 @@ const AnimatedView = forwardRef<View, AnimatedViewProps>(function AnimatedView(
     : null;
 
   const updatersRef = useRef(updaters);
+  const unsubsRef = useRef<Map<InternalSharedValue<unknown>, () => void>>(new Map());
+  const flushRef = useRef<() => void>(() => undefined);
   useLayoutEffect(() => {
     updatersRef.current = updaters;
     if (evaluated) {
       prevKeysRef.current = new Set(Object.keys(evaluated));
     }
-  });
-
-  // Subscribe to all SharedValues accessed by useAnimatedStyle and patch DOM directly on ticks.
-  const depList = [...initialDeps];
-  useEffect(() => {
-    if (updatersRef.current.length === 0) return;
-    const unsubs = new Map<InternalSharedValue<unknown>, () => void>();
+    const unsubs = unsubsRef.current;
     const flush = () => {
       const el = nodeRef.current;
       const nextDeps = new Set<InternalSharedValue<unknown>>();
       const merged = runTracked(() => Object.assign({}, ...updatersRef.current.map((u) => u())), nextDeps);
       for (const dep of nextDeps) {
-        if (!unsubs.has(dep)) unsubs.set(dep, dep._subscribe(flush));
+        if (!unsubs.has(dep)) unsubs.set(dep, dep._subscribe(() => flushRef.current()));
       }
       if (el) applyAnimatedStylesToDom(el, merged, prevKeysRef.current);
     };
-    for (const dep of depList) unsubs.set(dep, dep._subscribe(flush));
+    flushRef.current = flush;
+    for (const [dep, unsub] of unsubs) {
+      if (!initialDeps.has(dep)) {
+        unsub();
+        unsubs.delete(dep);
+      }
+    }
+    if (updaters.length > 0) {
+      for (const dep of initialDeps) {
+        if (!unsubs.has(dep)) unsubs.set(dep, dep._subscribe(() => flushRef.current()));
+      }
+    }
+  });
+
+  useEffect(() => {
+    const unsubs = unsubsRef.current;
     return () => {
       for (const unsub of unsubs.values()) unsub();
+      unsubs.clear();
     };
-    // Re-bind when the initial set of SharedValues changes (e.g. conditional animated style).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [depList.length, ...depList]);
+  }, []);
 
   // Optional entering transition (FadeIn / FadeInUp), skipped under prefers-reduced-motion.
+  const enteringRef = useRef(entering);
   useEffect(() => {
-    if (!entering || shouldSkipMotion(ReduceMotion.System)) return;
+    const initialEntering = enteringRef.current;
+    if (!initialEntering || shouldSkipMotion(ReduceMotion.System)) return;
     const el = nodeRef.current;
     if (!el) return;
     el.style.opacity = "0";
-    if (entering.kind === "fadeUp") el.style.transform = "translateY(12px)";
+    if (initialEntering.kind === "fadeUp") el.style.transform = "translateY(12px)";
     let raf2 = 0;
     let clearTimer: ReturnType<typeof setTimeout> | undefined;
     const raf1 = requestAnimationFrame(() => {
-      el.style.transition = `opacity ${entering.durationMs}ms ease-out ${entering.delayMs}ms, transform ${entering.durationMs}ms ease-out ${entering.delayMs}ms`;
+      el.style.transition = `opacity ${initialEntering.durationMs}ms ease-out ${initialEntering.delayMs}ms, transform ${initialEntering.durationMs}ms ease-out ${initialEntering.delayMs}ms`;
       raf2 = requestAnimationFrame(() => {
         el.style.opacity = "1";
-        if (entering.kind === "fadeUp") el.style.transform = "translateY(0px)";
+        if (initialEntering.kind === "fadeUp") el.style.transform = "translateY(0px)";
         clearTimer = setTimeout(() => {
           el.style.transition = "";
-          if (entering.kind === "fadeUp") el.style.transform = "";
-        }, entering.delayMs + entering.durationMs + 30);
+          if (initialEntering.kind === "fadeUp") el.style.transform = "";
+        }, initialEntering.delayMs + initialEntering.durationMs + 30);
       });
     });
     return () => {
@@ -545,8 +557,6 @@ const AnimatedView = forwardRef<View, AnimatedViewProps>(function AnimatedView(
       cancelAnimationFrame(raf2);
       if (clearTimer !== undefined) clearTimeout(clearTimer);
     };
-    // Mount-only entering transition.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const setRef = (node: View | null) => {
