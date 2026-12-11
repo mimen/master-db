@@ -109,6 +109,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -133,16 +137,17 @@ jobs:
         with:
           name: imsg-fixture-dist
           path: apps/imsg/e2e/fixture/dist
-      - name: Fixture ratchet suite (isolated worker)
+      - name: Fixture ratchet suite (shard ${{ matrix.shard }}/2, isolated worker)
         working-directory: apps/imsg
         env:
           IMSG_FIXTURE_PREBUILT: "1"
-        run: bunx playwright test --config e2e/fixture.playwright.config.ts --project=ratchet --reporter=line,html
+          IMSG_FIXTURE_WORKERS: "1"
+        run: bunx playwright test --config e2e/fixture.playwright.config.ts --project=ratchet --shard=${{ matrix.shard }}/2 --reporter=line,html
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: imsg-fixture-playwright-report-ratchet
+          name: imsg-fixture-playwright-report-ratchet-${{ matrix.shard }}
           path: apps/imsg/playwright-report
           retention-days: 14
 
@@ -178,10 +183,11 @@ jobs:
         with:
           name: imsg-fixture-dist
           path: apps/imsg/e2e/fixture/dist
-      - name: Fixture browser suite (shard ${{ matrix.shard }}/6)
+      - name: Fixture browser suite (shard ${{ matrix.shard }}/6, 2 isolated workers)
         working-directory: apps/imsg
         env:
           IMSG_FIXTURE_PREBUILT: "1"
+          IMSG_FIXTURE_WORKERS: "2"
         run: bunx playwright test --config e2e/fixture.playwright.config.ts --project=fixture --shard=${{ matrix.shard }}/6 --reporter=line,html
       - name: Upload Playwright report
         if: failure()

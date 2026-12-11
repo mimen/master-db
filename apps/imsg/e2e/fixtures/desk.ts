@@ -1,5 +1,14 @@
+import { spawn } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test as base, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { CHAT_GUIDS } from "../fixture/world";
+
+const IMSG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
+
+interface WorkerFixture {
+  readonly fixtureOrigin: string;
+}
 
 interface DeskFixture {
   readonly desk: {
@@ -11,7 +20,58 @@ interface DeskFixture {
   };
 }
 
-export const test = base.extend<DeskFixture>({
+async function waitForHealth(origin: string, hasExited: () => number | null, getStderr: () => string): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const code = hasExited();
+    if (code !== null) throw new Error(`fixture server exited early (${code}): ${getStderr().trim()}`);
+    try {
+      const response = await fetch(`${origin}/api/health`);
+      if (response.ok) return;
+    } catch {
+      // Server still booting.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`fixture server at ${origin} did not become healthy within 30s: ${getStderr().trim()}`);
+}
+
+export const test = base.extend<DeskFixture, WorkerFixture>({
+  fixtureOrigin: [async ({ browserName: _browserName }, provide, workerInfo): Promise<void> => {
+    const basePort = Number(process.env.IMSG_FIXTURE_PORT ?? 8399);
+    const reuse = process.env.IMSG_FIXTURE_REUSE === "1";
+    const workers = reuse ? 1 : Math.max(1, Number(process.env.IMSG_FIXTURE_WORKERS ?? 1));
+    if (workers === 1) {
+      await provide(`http://127.0.0.1:${basePort}`);
+      return;
+    }
+    const port = basePort + workerInfo.workerIndex;
+    const origin = `http://127.0.0.1:${port}`;
+    const child = spawn("bun", ["--no-env-file", "e2e/fixture/start.ts"], {
+      cwd: IMSG_ROOT,
+      env: { ...process.env, IMSG_FIXTURE_PORT: String(port) },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    let exitCode: number | null = null;
+    child.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.once("exit", (code) => { exitCode = code ?? -1; });
+    try {
+      await waitForHealth(origin, () => exitCode, () => stderr);
+      await provide(origin);
+    } finally {
+      if (exitCode === null) {
+        child.kill("SIGTERM");
+        await Promise.race([
+          new Promise<void>((resolve) => child.once("exit", () => resolve())),
+          new Promise<void>((resolve) => setTimeout(() => { child.kill("SIGKILL"); resolve(); }, 3_000)),
+        ]);
+      }
+    }
+  }, { scope: "worker" }],
+  baseURL: async ({ fixtureOrigin }, provide): Promise<void> => {
+    await provide(fixtureOrigin);
+  },
   desk: async ({ page, request }, provide): Promise<void> => {
     await page.addInitScript(() => {
       let fullscreen = false;
