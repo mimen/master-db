@@ -14,6 +14,10 @@ import { join } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 
 /**
+ * 2026-12-11, NBR H7 (defer Metro's async-only __common chunk via post-export.ts + async-require.web.ts,
+ * splitting UnknownSenderBanner behind its own lazy chunk so entry has zero static deps on __common):
+ * 209,974 bytes brotli (-56.5% vs 483,164 baseline), plus ~1%.
+ *
  * 2026-12-11, NBR H5 (migrate 3 RN Animated callers to Reanimated, shim expo-location/image-picker/document-picker
  * + sounds.web.ts, defer ActionSheet/Lightbox/UnknownSenderBanner/ConversationFiltersPanel and non-index routes,
  * remove 3s preloadSurfaces dump): 239,517 bytes brotli (-50.4% vs 483,164 baseline), plus ~1%.
@@ -41,7 +45,7 @@ import { brotliCompressSync, constants } from "node:zlib";
  * new email landed: Mail's agent pane wiring and the new-email command sit in the shell. Milad judged the
  * ceiling arbitrary next to feature work and approved raising it; the composer's picker and uploader stay lazy.
  */
-const CEILING_BYTES = 242_500;
+const CEILING_BYTES = 212_500;
 
 const exportDirectory = process.env.IMSG_BUNDLE_DIR ?? join(import.meta.dir, "../e2e/fixture/dist");
 

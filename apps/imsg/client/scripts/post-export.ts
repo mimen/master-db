@@ -1,7 +1,77 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { version as convexVersion } from "convex";
 
 import { Palette } from "../src/constants/tokens";
 import { bootScript, convexSocketUrl } from "../src/lib/boot-handoff";
+
+interface ParsedMetroChunk {
+  readonly defined: ReadonlySet<number>;
+  readonly staticDeps: ReadonlySet<number>;
+}
+
+/**
+ * Extracts every module ID defined (`__d`) and every non-async dependency ID required by a Metro web chunk.
+ * Async imports appear in Metro's `paths` map on the dependency object and are loaded via `__loadBundleAsync`.
+ */
+export function parseMetroChunk(source: string): ParsedMetroChunk {
+  const defined = new Set<number>();
+  const staticDeps = new Set<number>();
+  for (const part of source.split(/(?:^|\n)__d\(/).slice(1)) {
+    const cleaned = part.replace(/\n__r\([\s\S]*$/, "").trimEnd();
+    const match = cleaned.match(/\}\s*,\s*(\d+)\s*,\s*(\[[^\]]*\]|\{(?:[^{}]|\{[^{}]*\})*\})\s*\)\s*;?$/);
+    if (!match) throw new Error(`Unparsed Metro module tail: ${cleaned.slice(-140)}`);
+    defined.add(Number(match[1]));
+    const depMap = JSON.parse(match[2]!) as unknown;
+    if (Array.isArray(depMap)) {
+      for (const id of depMap) {
+        if (typeof id === "number") staticDeps.add(id);
+      }
+    } else if (depMap && typeof depMap === "object") {
+      const record = depMap as Record<string, unknown>;
+      const paths = record.paths && typeof record.paths === "object" ? (record.paths as Record<string, unknown>) : {};
+      const asyncIds = new Set(Object.keys(paths).map(Number));
+      for (const [key, value] of Object.entries(record)) {
+        if (key !== "paths" && typeof value === "number" && !asyncIds.has(value)) staticDeps.add(value);
+      }
+    }
+  }
+  for (const match of source.matchAll(/(?:^|\n)__r\(\s*(\d+)\s*\)/g)) {
+    staticDeps.add(Number(match[1]));
+  }
+  return { defined, staticDeps };
+}
+
+/**
+ * Moves Expo's `__common` chunk from a boot `<script>` tag to `<meta name="comma-common-chunk">` when `entry`
+ * has zero static (or pathless-async) dependencies on it. `async-require.web.ts` loads `__common` in parallel
+ * with the first async chunk, keeping async-only shared modules off the first-visit critical path.
+ */
+export async function deferAsyncCommonChunk(html: string, outputDirectory: string): Promise<string> {
+  const commonMatch = html.match(/<script[^>]*\ssrc="([^"]*__common-[^"]+\.js)"[^>]*><\/script>/);
+  const entryMatch = html.match(/<script[^>]*\ssrc="([^"]*entry-[^"]+\.js)"[^>]*><\/script>/);
+  if (!commonMatch || !entryMatch) return html;
+  const commonHref = commonMatch[1]!;
+  const entryHref = entryMatch[1]!;
+  const commonPath = join(outputDirectory, commonHref);
+  const entryPath = join(outputDirectory, entryHref);
+  if (!existsSync(commonPath) || !existsSync(entryPath)) return html;
+  const [commonSource, entrySource] = await Promise.all([
+    Bun.file(commonPath).text(),
+    Bun.file(entryPath).text(),
+  ]);
+  const common = parseMetroChunk(commonSource);
+  const entry = parseMetroChunk(entrySource);
+  if (common.defined.size === 0) return html;
+  for (const id of common.defined) {
+    if (entry.staticDeps.has(id)) return html;
+  }
+  let next = html.replace(commonMatch[0], "");
+  if (!next.includes('name="comma-common-chunk"')) {
+    next = next.replace("</head>", `<meta name="comma-common-chunk" content="${commonHref}"/></head>`);
+  }
+  return next;
+}
 
 /**
  * Painted while #root is still empty. React's first commit fills #root and the
@@ -77,6 +147,7 @@ if (convexUrl && !html.includes("__commaBoot")) {
 if (!html.includes("manifest.webmanifest")) {
   html = html.replace("</head>", `${tags}</head>`);
 }
+html = await deferAsyncCommonChunk(html, outputDirectory);
 await Bun.write(path, html);
 console.log("PWA tags + zoom lock injected");
 }
