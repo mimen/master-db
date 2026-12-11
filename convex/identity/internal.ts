@@ -405,8 +405,10 @@ export const assignCluster = internalMutation({
       }));
 
     let moved = false;
+    const movedFrom = new Set<Id<"people">>();
     for (const i of ids) {
       if (i.person_id !== personId) {
+        if (i.person_id) movedFrom.add(i.person_id);
         await ctx.db.patch(i._id, { person_id: personId, updated_at: now });
         moved = true;
       }
@@ -420,6 +422,7 @@ export const assignCluster = internalMutation({
       const patch = personAggregatePatch(person, [...members.values()]);
       if (patch) await ctx.db.patch(personId, patch);
     }
+    for (const prev of movedFrom) await recomputePersonAggregates(ctx, prev);
     return personId;
   },
 });

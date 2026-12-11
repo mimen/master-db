@@ -520,4 +520,28 @@ describe("assignCluster", () => {
     await t.mutation(internal.identity.internal.assignCluster, { identityIds: ids });
     expect(await t.run((ctx) => ctx.db.get(personId))).toEqual(refreshed);
   });
+
+  test("recomputes former owner aggregates when moving an identity from another person", async () => {
+    const t = convexTest(schema, modules);
+    const keep = await seedPerson(t, { display_name: "Keep" });
+    const former = await seedPerson(t, {
+      display_name: "Former",
+      normalized_phones: ["+16195551234"],
+      identity_count: 1,
+      message_count: 1,
+    });
+    await t.run((ctx) => ctx.db.patch(former, { primary_handle: "+16195551234" }));
+    const keepId = await identity(t, keep, "a", "Keep");
+    const movedId = await identity(t, former, "b", "Former");
+
+    expect(await t.mutation(internal.identity.internal.assignCluster, { identityIds: [keepId, movedId] })).toBe(keep);
+
+    const formerAfter = await t.run((ctx) => ctx.db.get(former));
+    expect(formerAfter).toMatchObject({
+      identity_count: 0,
+      message_count: 0,
+      normalized_phones: [],
+    });
+    expect(formerAfter?.primary_handle).toBeUndefined();
+  });
 });
