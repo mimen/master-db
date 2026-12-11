@@ -1,5 +1,7 @@
 import { Platform, type TextStyle } from "react-native";
 
+import { HEADER_FONT_SOURCE } from "./header-font-source";
+
 /**
  * Bricolage Grotesque 600, a static instance cut from the variable font so
  * every platform renders the same weight. Only the brand name, the lens tabs
@@ -9,7 +11,7 @@ export const HEADER_FONT = "Bricolage Grotesque";
 /** Defined in lib/web-css.ts, which must not import this file: the require below is a font asset. */
 const HEADER_FALLBACK = "Bricolage Grotesque Fallback";
 
-export const HEADER_FONT_SOURCE = require("../../assets/fonts/BricolageGrotesque-SemiBold.ttf") as number;
+export { HEADER_FONT_SOURCE };
 
 /**
  * The face carries its own weight; a fontWeight here would synthesize bold on web. On web a cold
