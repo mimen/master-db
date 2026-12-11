@@ -103,6 +103,56 @@ if (process.env.COMMA_REANIMATED_WEB_CHILD !== "1") {
         cancelAnimation(svRef);
         expect(typeof svRef.value).toBe("number");
 
+        // Regression: infinite repeat with instant inner timing must settle and stop instead of microtask-spinning.
+        let instantRepeatDone = false;
+        svRef.value = 0;
+        svRef.value = withRepeat(withTiming(1, { duration: 0 }), -1, true, (done) => {
+          instantRepeatDone = Boolean(done);
+        });
+        await Promise.resolve();
+        expect(svRef.value).toBe(1);
+        expect(instantRepeatDone).toBe(true);
+
+        // Regression: cancelAnimation must stop an infinite repeat even after multiple cycles have completed.
+        const prevRaf = globalThis.requestAnimationFrame;
+        const prevCancelRaf = globalThis.cancelAnimationFrame;
+        const prevNow = performance.now.bind(performance);
+        let clock = 0;
+        let nextId = 1;
+        const rafQueue = new Map<number, FrameRequestCallback>();
+        globalThis.requestAnimationFrame = (cb) => {
+          const id = nextId++;
+          rafQueue.set(id, cb);
+          return id;
+        };
+        globalThis.cancelAnimationFrame = (id) => {
+          if (typeof id === "number") rafQueue.delete(id);
+        };
+        performance.now = () => clock;
+        try {
+          const tick = (ms: number) => {
+            clock += ms;
+            const pending = [...rafQueue.entries()];
+            rafQueue.clear();
+            for (const [, cb] of pending) cb(clock);
+          };
+          svRef.value = 0;
+          svRef.value = withRepeat(withTiming(360, { duration: 100 }), -1);
+          tick(50);
+          tick(60); // completes cycle 1, starts cycle 2
+          tick(50); // mid cycle 2
+          cancelAnimation(svRef);
+          const valueAtCancel = svRef.value;
+          tick(50);
+          tick(60);
+          expect(svRef.value).toBe(valueAtCancel);
+          expect(rafQueue.size).toBe(0);
+        } finally {
+          globalThis.requestAnimationFrame = prevRaf;
+          globalThis.cancelAnimationFrame = prevCancelRaf;
+          performance.now = prevNow;
+        }
+
         expect(FadeIn.delay(150).delayMs).toBe(150);
         expect(FadeInUp.springify().damping(22).kind).toBe("fadeUp");
         expect(String(ReduceMotion.System)).toBe("system");

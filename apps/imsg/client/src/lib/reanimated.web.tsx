@@ -155,6 +155,14 @@ function createSharedValue<T>(initialValue: T): InternalSharedValue<T> {
     stop?.(false);
   };
 
+  const isInstantInner = (inner: TimingAnim | SpringAnim): boolean => {
+    if (typeof requestAnimationFrame !== "function") return true;
+    if (inner[ANIM_BRAND] === "timing") {
+      return (inner.config.duration ?? 300) <= 0 || shouldSkipMotion(inner.config.reduceMotion);
+    }
+    return inner.config.duration === 0 || shouldSkipMotion(inner.config.reduceMotion);
+  };
+
   const runTiming = (
     from: number,
     to: number,
@@ -173,11 +181,10 @@ function createSharedValue<T>(initialValue: T): InternalSharedValue<T> {
     const startAt = performance.now();
     const step = (now: number) => {
       if (!alive) return;
-      const t = Math.min(1, (now - startAt) / duration);
+      const t = Math.min(1, Math.max(0, (now - startAt) / duration));
       setImmediate((from + (to - from) * easing(t)) as T);
       if (t >= 1) {
         alive = false;
-        stopActive = null;
         onDone(true);
         return;
       }
@@ -229,7 +236,6 @@ function createSharedValue<T>(initialValue: T): InternalSharedValue<T> {
       const scale = Math.max(1, Math.abs(to - from));
       if (dist <= threshold * scale && speed <= threshold * scale * 10) {
         alive = false;
-        stopActive = null;
         setImmediate(to as T);
         onDone(true);
         return;
@@ -249,15 +255,21 @@ function createSharedValue<T>(initialValue: T): InternalSharedValue<T> {
   const startAnim = (anim: AnyAnim) => {
     const startVal = typeof current === "number" ? current : 0;
     if (anim[ANIM_BRAND] === "timing") {
-      stopActive = runTiming(startVal, anim.toValue, anim.config, (finished) => {
+      let stop: ((completed: boolean) => void) | null = null;
+      stop = runTiming(startVal, anim.toValue, anim.config, (finished) => {
+        if (stopActive === stop) stopActive = null;
         anim.callback?.(finished, current as number);
       });
+      stopActive = stop;
       return;
     }
     if (anim[ANIM_BRAND] === "spring") {
-      stopActive = runSpring(startVal, anim.toValue, anim.config, (finished) => {
+      let stop: ((completed: boolean) => void) | null = null;
+      stop = runSpring(startVal, anim.toValue, anim.config, (finished) => {
+        if (stopActive === stop) stopActive = null;
         anim.callback?.(finished, current as number);
       });
+      stopActive = stop;
       return;
     }
     // Repeat
@@ -266,12 +278,20 @@ function createSharedValue<T>(initialValue: T): InternalSharedValue<T> {
     let count = 0;
     let alive = true;
     let innerStop: ((completed: boolean) => void) | null = null;
+    let stop: ((completed: boolean) => void) | null = null;
     const nextRep = () => {
       if (!alive) return;
       if (reps >= 0 && count >= reps) {
         alive = false;
-        stopActive = null;
+        if (stopActive === stop) stopActive = null;
         callback?.(true, current as number);
+        return;
+      }
+      if (reps < 0 && isInstantInner(inner)) {
+        alive = false;
+        if (stopActive === stop) stopActive = null;
+        setImmediate(inner.toValue as T);
+        queueMicrotask(() => callback?.(true, current as number));
         return;
       }
       const goingBack = reverse && count % 2 === 1;
@@ -287,12 +307,13 @@ function createSharedValue<T>(initialValue: T): InternalSharedValue<T> {
         ? runTiming(from, to, inner.config, done)
         : runSpring(from, to, inner.config, done);
     };
-    stopActive = (completed) => {
+    stop = (completed) => {
       if (!alive) return;
       alive = false;
       innerStop?.(false);
       callback?.(completed, current as number);
     };
+    stopActive = stop;
     nextRep();
   };
 
@@ -383,7 +404,7 @@ export function useAnimatedReaction<T>(
   }, []);
 }
 
-const UNITLESS = new Set(["opacity", "zIndex", "flex", "flexGrow", "flexShrink", "fontWeight", "lineHeight"]);
+const UNITLESS = new Set(["opacity", "zIndex", "flex", "flexGrow", "flexShrink", "fontWeight"]);
 
 function toCssTransform(transforms: unknown): string {
   if (!Array.isArray(transforms)) return typeof transforms === "string" ? transforms : "";
@@ -392,7 +413,11 @@ function toCssTransform(transforms: unknown): string {
     if (!item || typeof item !== "object") continue;
     for (const [key, raw] of Object.entries(item as Record<string, unknown>)) {
       if (typeof raw === "number") {
-        const unit = key.startsWith("translate") ? "px" : "";
+        const unit = key.startsWith("translate") || key === "perspective"
+          ? "px"
+          : key.startsWith("rotate") || key.startsWith("skew")
+            ? "deg"
+            : "";
         parts.push(`${key}(${raw}${unit})`);
       } else if (typeof raw === "string") {
         parts.push(`${key}(${raw})`);
@@ -532,7 +557,7 @@ const AnimatedView = forwardRef<View, AnimatedViewProps>(function AnimatedView(
 
   // Optional entering transition (FadeIn / FadeInUp), skipped under prefers-reduced-motion.
   const enteringRef = useRef(entering);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const initialEntering = enteringRef.current;
     if (!initialEntering || shouldSkipMotion(ReduceMotion.System)) return;
     const el = nodeRef.current;
