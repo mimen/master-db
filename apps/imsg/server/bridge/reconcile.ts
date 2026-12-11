@@ -6,7 +6,12 @@ import { sourceVersion } from "./mapper";
 import { bbValue, MessageWriter, RESCAN_MS } from "./live";
 import { RetryWork } from "./retry";
 
-type InventoryRow = { originalROWID: number; guid: string };
+type InventoryRow = { originalROWID: number; guid: string | null };
+
+/** Reads rows above the cursor and MAX(ROWID) in one primary-key-backed SQLite statement. */
+export const CHATDB_SNAPSHOT_SQL =
+  "SELECT ROWID AS originalROWID, guid FROM message WHERE ROWID > ? " +
+  "UNION ALL SELECT COALESCE(MAX(ROWID), 0) AS originalROWID, NULL AS guid FROM message";
 
 export class ReconcileBridge {
   cursor: number;
@@ -45,11 +50,8 @@ export class ReconcileBridge {
       const latest = bbValue(await writer.deps.bb.queryMessages({ limit: 1, offset: 0, highestRowid: true }))[0];
       if (latest) sourceVersion(latest);
       // Read inventory and MAX(ROWID) in one SQLite statement so max can never advance past a row missing from inventory.
-      const snapshot = this.chatDb?.query<InventoryRow, [number]>(
-        "SELECT ROWID AS originalROWID, guid FROM message WHERE ROWID > ? OR ROWID = (SELECT MAX(ROWID) FROM message) ORDER BY ROWID",
-      ).all(this.cursor);
-      const max = snapshot ? (snapshot.at(-1)?.originalROWID ?? 0) : latest?.originalROWID ?? 0;
-      const inventory = snapshot?.filter((row) => row.originalROWID > this.cursor);
+      const inventory = this.chatDb?.query<InventoryRow, [number]>(CHATDB_SNAPSHOT_SQL).all(this.cursor);
+      const max = inventory ? (inventory.pop()?.originalROWID ?? 0) : latest?.originalROWID ?? 0;
       if (max < this.cursor) throw new Error("Source ROWID reset, refusing to move cursor backwards");
       for (let after = this.cursor; after < max; after += 1000) {
         const through = Math.min(after + 1000, max);
@@ -64,7 +66,7 @@ export class ReconcileBridge {
           if (page.length < 1000) break;
         }
         for (const row of inventory ?? []) {
-          if (row.originalROWID <= after || row.originalROWID > through || unique.has(row.guid)) continue;
+          if (!row.guid || row.originalROWID <= after || row.originalROWID > through || unique.has(row.guid)) continue;
           const fetched = bbValue(await writer.deps.bb.messageWithReactions(row.guid)).find((message) => message.guid === row.guid);
           if (!fetched) throw new Error(`Missing inventory message ${row.guid}`);
           unique.set(row.guid, { ...fetched, originalROWID: row.originalROWID });
