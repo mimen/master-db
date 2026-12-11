@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 
 /**
+ * 2026-12-11, NBR H1 (lightweight web Reanimated + worklets runtime): 410,172 bytes brotli, plus ~1%.
+ *
  * 2026-11-09, the compose sheet (audit 3.5): 482,723 bytes brotli, plus about 1%. compose-sheet.tsx is shared by the
  * new-message, forward and Mail chunks, so Metro puts it in __common, which loads on the first visit (+1.5 KB).
  * Raising it here was pre-approved.
@@ -27,7 +29,7 @@ import { brotliCompressSync, constants } from "node:zlib";
  * new email landed: Mail's agent pane wiring and the new-email command sit in the shell. Milad judged the
  * ceiling arbitrary next to feature work and approved raising it; the composer's picker and uploader stay lazy.
  */
-const CEILING_BYTES = 487_500;
+const CEILING_BYTES = 414_500;
 
 const exportDirectory = process.env.IMSG_BUNDLE_DIR ?? join(import.meta.dir, "../e2e/fixture/dist");
 
