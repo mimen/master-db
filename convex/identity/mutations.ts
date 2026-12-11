@@ -99,7 +99,8 @@ export const createPerson = mutation({
         organization !== undefined;
       if (hasAnyEdit) {
         await ctx.db.patch(dedupePersonId, {
-          ...(hasNameInput ? { display_name: effectiveDisplay, display_name_locked: true } : {}),
+          ...(effectiveDisplay !== undefined ? { display_name: effectiveDisplay } : {}),
+          ...(hasNameInput ? { display_name_locked: true } : {}),
           ...(first_name !== undefined ? { first_name: trimmedFirst } : {}),
           ...(last_name !== undefined ? { last_name: trimmedLast } : {}),
           ...(nickname !== undefined ? { nickname: trimmedNickname } : {}),
