@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 
 import { createAudioPlayer, resolveAudioUri, WebAudioRecorder, RecordingPresets } from "./audio.web";
 import { getImageAsync, getStringAsync, setStringAsync } from "./clipboard.web";
+import { getDocumentAsync } from "./document-picker.web";
 import { cacheDirectory, deleteAsync, EncodingType, writeAsStringAsync } from "./file-system.web";
 import { impactAsync, ImpactFeedbackStyle, notificationAsync, NotificationFeedbackType, selectionAsync } from "./haptics.web";
+import { launchCameraAsync, launchImageLibraryAsync, requestCameraPermissionsAsync } from "./image-picker.web";
+import { Accuracy, getCurrentPositionAsync, requestForegroundPermissionsAsync } from "./location.web";
 import { StatusBar } from "./status-bar.web";
 
 describe("web-shims", () => {
@@ -67,5 +70,15 @@ describe("web-shims", () => {
     await impactAsync();
     await notificationAsync();
     await selectionAsync();
+  });
+
+  test("location and file/image picker web shims handle non-DOM environments safely", async () => {
+    expect(Accuracy.Balanced).toBe(3);
+    expect(await requestForegroundPermissionsAsync()).toEqual({ status: "denied", granted: false });
+    await expect(getCurrentPositionAsync()).rejects.toThrow("Geolocation unavailable");
+    expect(await requestCameraPermissionsAsync()).toEqual({ granted: true, status: "granted" });
+    expect(await launchImageLibraryAsync()).toEqual({ canceled: true, assets: null });
+    expect(await launchCameraAsync()).toEqual({ canceled: true, assets: null });
+    expect(await getDocumentAsync()).toEqual({ canceled: true, assets: null });
   });
 });

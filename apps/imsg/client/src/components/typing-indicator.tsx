@@ -1,6 +1,15 @@
-import { useEffect, useRef } from "react";
-import { useReducedMotion } from "react-native-reanimated";
-import { Animated, Easing, Platform, StyleSheet, View, type ViewStyle } from "react-native";
+import { useEffect } from "react";
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withTiming,
+} from "react-native-reanimated";
+import { StyleSheet, View, type ViewStyle } from "react-native";
 import { useTheme } from "@/hooks/use-theme";
 
 // The one loop motion allows besides the send ring: each dot steps between full and 0.4 opacity, staggered.
@@ -65,33 +74,29 @@ function TypingDot({
   reduceMotion: boolean;
   rest: number;
 }) {
-  const opacity = useRef(new Animated.Value(rest)).current;
+  const opacity = useSharedValue(rest);
 
   useEffect(() => {
     if (reduceMotion) {
-      opacity.setValue(rest);
+      cancelAnimation(opacity);
+      opacity.value = rest;
       return;
     }
-    opacity.setValue(1);
-    const native = Platform.OS !== "web";
-    const pulse = Animated.sequence([
-      Animated.delay(delay),
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(opacity, { duration: STEP_MS, easing: Easing.inOut(Easing.ease), toValue: 0.4, useNativeDriver: native }),
-          Animated.timing(opacity, { duration: STEP_MS, easing: Easing.inOut(Easing.ease), toValue: 1, useNativeDriver: native }),
-        ]),
-      ),
-    ]);
-    pulse.start();
-    return () => pulse.stop();
+    opacity.value = 1;
+    const step = withTiming(0.4, { duration: STEP_MS, easing: Easing.inOut(Easing.ease) });
+    opacity.value = withDelay(delay, withRepeat(step, -1, true));
+    return () => cancelAnimation(opacity);
   }, [delay, opacity, reduceMotion, rest]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+  }));
 
   return (
     <Animated.View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[styles.dot, { backgroundColor: color, opacity }]}
+      style={[styles.dot, { backgroundColor: color }, animatedStyle]}
     />
   );
 }

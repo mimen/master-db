@@ -8,6 +8,7 @@ import { anyApi, type FunctionReturnType } from "convex/server";
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type JSX, type ReactNode } from "react";
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { ActionSheetModal } from "./lazy-surfaces";
 import { Dropdown, type DropdownOption } from "./ui/dropdown";
 
 import { Fonts } from "@/constants/theme";
@@ -346,6 +347,10 @@ export function SettingsContent({ showHeader = false, onClose, onBack, backLabel
   const showSheet = useActionSheet();
   const keyboard = Platform.OS === "web" && wide;
   const [inline, setInline] = useState(false);
+
+  useEffect(() => {
+    ActionSheetModal.preload().catch(() => undefined);
+  }, []);
 
   const clearLearning = (): void => showSheet({
     title: "Clear suggestion learning?",

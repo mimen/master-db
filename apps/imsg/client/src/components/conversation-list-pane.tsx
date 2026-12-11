@@ -143,6 +143,7 @@ export function ConversationListPane({
   const iosMobile = Platform.OS === "ios" && !wide;
   const search = useConversationSearch({ filters, onFiltersChange });
   const [filterOpen, setFilterOpen] = useState(false);
+  const [filterMounted, setFilterMounted] = useState(false);
   const [filterAnchor, setFilterAnchor] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const store = useSyncExternalStore(subscribeInboxFilters, inboxFilterSnapshot, inboxFilterSnapshot);
 
@@ -213,6 +214,7 @@ export function ConversationListPane({
   // useCallback, not a bare arrow: the compiler can't prove a render-scope
   // function that touches a ref is never called during render, and bails.
   const openFilters = useCallback((): void => {
+    setFilterMounted(true);
     if (wide && filterBtnRef.current) {
       filterBtnRef.current.measureInWindow((x, y, width, height) => {
         setFilterAnchor({ x, y, width, height });
@@ -569,24 +571,26 @@ export function ConversationListPane({
           }
           renderItem={renderRow}
         />
-      <ConversationFiltersPanel
-        visible={filterOpen}
-        onClose={() => setFilterOpen(false)}
-        anchor={filterAnchor}
-        type={filters.type}
-        refinements={refinements}
-        onTypeChange={setType}
-        onRefinementsChange={setRefinements}
-        onClearAll={clearAll}
-        onSaveView={() => saveView({ name: viewName(filters, refinements), state: filters.state, type: filters.type, refinements })}
-        tags={tags}
-        platforms={platforms}
-        counts={toggleCounts}
-        showing={lensShowing}
-        total={lensTotal}
-        lensLabel={lensLabel}
-        today={onToday}
-      />
+      {filterMounted && (
+        <ConversationFiltersPanel
+          visible={filterOpen}
+          onClose={() => setFilterOpen(false)}
+          anchor={filterAnchor}
+          type={filters.type}
+          refinements={refinements}
+          onTypeChange={setType}
+          onRefinementsChange={setRefinements}
+          onClearAll={clearAll}
+          onSaveView={() => saveView({ name: viewName(filters, refinements), state: filters.state, type: filters.type, refinements })}
+          tags={tags}
+          platforms={platforms}
+          counts={toggleCounts}
+          showing={lensShowing}
+          total={lensTotal}
+          lensLabel={lensLabel}
+          today={onToday}
+        />
+      )}
     </SidebarFrame>
   );
   return pane;

@@ -57,7 +57,13 @@ type RepeatAnim = {
   readonly callback?: AnimationCallback;
 };
 
-type AnyAnim = SpringAnim | TimingAnim | RepeatAnim;
+type DelayAnim = {
+  readonly [ANIM_BRAND]: "delay";
+  readonly delayMs: number;
+  readonly inner: AnyAnim;
+};
+
+type AnyAnim = SpringAnim | TimingAnim | RepeatAnim | DelayAnim;
 
 function isAnim(value: unknown): value is AnyAnim {
   return typeof value === "object" && value !== null && ANIM_BRAND in value;
@@ -115,6 +121,11 @@ export function withTiming(toValue: number, config: WithTimingConfig = {}, callb
 export function withRepeat(animation: number, numberOfReps = 2, reverse = false, callback?: AnimationCallback): number {
   const inner = animation as unknown as TimingAnim | SpringAnim;
   return { [ANIM_BRAND]: "repeat", inner, reps: numberOfReps, reverse, callback } as unknown as number;
+}
+
+export function withDelay(delayMs: number, nextAnimation: number): number {
+  const inner = nextAnimation as unknown as AnyAnim;
+  return { [ANIM_BRAND]: "delay", delayMs, inner } as unknown as number;
 }
 
 interface InternalSharedValue<T> extends SharedValue<T> {
@@ -254,6 +265,25 @@ function createSharedValue<T>(initialValue: T): InternalSharedValue<T> {
 
   const startAnim = (anim: AnyAnim) => {
     const startVal = typeof current === "number" ? current : 0;
+    if (anim[ANIM_BRAND] === "delay") {
+      if (anim.delayMs <= 0) {
+        startAnim(anim.inner);
+        return;
+      }
+      let alive = true;
+      const timer = setTimeout(() => {
+        if (!alive) return;
+        alive = false;
+        stopActive = null;
+        startAnim(anim.inner);
+      }, anim.delayMs);
+      stopActive = () => {
+        if (!alive) return;
+        alive = false;
+        clearTimeout(timer);
+      };
+      return;
+    }
     if (anim[ANIM_BRAND] === "timing") {
       let stop: ((completed: boolean) => void) | null = null;
       stop = runTiming(startVal, anim.toValue, anim.config, (finished) => {

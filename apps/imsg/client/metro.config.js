@@ -31,6 +31,9 @@ const webShims = {
   "@expo/vector-icons/Ionicons": path.resolve(__dirname, "src/lib/web-shims/ionicons.web.tsx"),
   "expo-font": path.resolve(__dirname, "src/lib/web-shims/font.web.ts"),
   "react-native-safe-area-context": path.resolve(__dirname, "src/lib/web-shims/safe-area.web.tsx"),
+  "expo-location": path.resolve(__dirname, "src/lib/web-shims/location.web.ts"),
+  "expo-image-picker": path.resolve(__dirname, "src/lib/web-shims/image-picker.web.ts"),
+  "expo-document-picker": path.resolve(__dirname, "src/lib/web-shims/document-picker.web.ts"),
 };
 
 const fixtures = process.env.IMSG_VISUAL_FIXTURE === "1"
