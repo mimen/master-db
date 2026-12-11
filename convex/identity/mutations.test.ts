@@ -316,6 +316,55 @@ describe("createPerson", () => {
     expect(person?.first_name).toBe("Chase");
     expect(person?.nickname).toBe("Existing Nick");
   });
+
+  test("dedupe path: passing nickname alone preserves the existing person's display_name", async () => {
+    const t = convexTest(schema, modules);
+    const now = new Date().toISOString();
+    const personId = await t.run((ctx) =>
+      ctx.db.insert("people", {
+        display_name: "Chase Petersen",
+        first_name: "Chase",
+        last_name: "Petersen",
+        normalized_phones: ["+16195551234"],
+        normalized_emails: [],
+        identity_count: 1,
+        message_count: 0,
+        is_self: false,
+        auto_clustered: true,
+        created_at: now,
+        updated_at: now,
+      }),
+    );
+    await t.run((ctx) =>
+      ctx.db.insert("identities", {
+        person_id: personId,
+        kind: "phone",
+        value: "+16195551234",
+        normalized: "+16195551234",
+        network: undefined,
+        message_count: 0,
+        chat_count: 0,
+        is_self: false,
+        source: "apple_contact",
+        first_seen_at: now,
+        last_seen_at: now,
+        created_at: now,
+        updated_at: now,
+      }),
+    );
+
+    const result = await t.mutation(createPersonRef, {
+      key: TEST_KEY,
+      handle: "6195551234",
+      nickname: "Chasey",
+    });
+    expect(result.created).toBe(false);
+    expect(result.personId).toBe(personId);
+    const person = await t.run((ctx) => ctx.db.get(personId));
+    expect(person?.display_name).toBe("Chase Petersen");
+    expect(person?.nickname).toBe("Chasey");
+    expect(person?.display_name_locked).toBe(true);
+  });
 });
 
 describe("addPersonFromAirtable", () => {
