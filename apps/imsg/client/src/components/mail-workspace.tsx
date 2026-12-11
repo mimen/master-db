@@ -16,7 +16,7 @@ import { isSnoozed, settleActionFor } from "@shared/chat-state";
 import { useConvexAuth, usePaginatedQuery, useQuery } from "convex/react";
 import { anyApi, type FunctionReturnType } from "convex/server";
 import { router, useGlobalSearchParams } from "expo-router";
-import { createElement, useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { createElement, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type JSX } from "react";
 import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -93,7 +93,14 @@ export function MailWorkspace({ wide, active = false }: {
   const theme = useTheme();
   const { isAuthenticated } = useConvexAuth();
   const [lens, setLensState] = useState<MailLens>("people");
-  const [selectedId, setSelectedId] = useState<ConversationId | null>(null);
+  // Search opens a mail hit as /mail?thread=<id> on desktop.
+  const { thread: routed } = useGlobalSearchParams<{ thread?: string }>();
+  const [selectedId, setSelectedId] = useState<ConversationId | null>(() => (wide && routed ? (routed as ConversationId) : null));
+  const [prevRouted, setPrevRouted] = useState(wide ? routed : undefined);
+  if (wide && routed !== prevRouted) {
+    setPrevRouted(routed);
+    if (routed) setSelectedId(routed as ConversationId);
+  }
   const [composingNew, setComposingNew] = useState(false);
   const open = (id: ConversationId | null) => setSelectedId(id);
   // The phone reads a thread on the screen a Messages thread opens on, under the same header.
@@ -104,11 +111,6 @@ export function MailWorkspace({ wide, active = false }: {
     setMailSelection(wide ? selectedId : null);
     return () => setMailSelection(null);
   }, [wide, selectedId]);
-  // Search opens a mail hit as /mail?thread=<id>.
-  const { thread: routed } = useGlobalSearchParams<{ thread?: string }>();
-  useEffect(() => {
-    if (routed) show(routed as ConversationId);
-  }, [routed, show]);
   const { results, status, loadMore } = usePaginatedQuery(commaApi.listEmailThreads, isAuthenticated ? {} : "skip", { initialNumItems: 50 });
   // Later takes a thread out of Mail until it comes back, as it leaves every Messages queue.
   const inbox = useMemo(() => results.filter((row) => !isSnoozed(row)), [results]);
@@ -124,21 +126,44 @@ export function MailWorkspace({ wide, active = false }: {
   // message bodies match. Matches outside the loaded inbox (archived, or pages deep) open in Search.
   const [query, setQuery] = useState("");
   const needle = normalizeSearchQuery(query);
-  const searchRef = useRef<TextInput>(null);
+  const searchRef = useRef<TextInput | null>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchSeqRef = useRef(0);
+  const lastNeedleRef = useRef("");
   const [deep, setDeep] = useState<{ query: string; ids: ReadonlySet<string> } | null>(null);
-  useEffect(() => {
-    if (needle.length < 2) return;
-    let current = true;
-    const timer = setTimeout(() => {
-      api.search(needle, { platform: "gmail" })
-        .then((hits) => current && setDeep({ query: needle, ids: new Set(hits.filter((hit) => hasEveryWord(hit.text, needle)).map((hit) => hit.conversationId)) }))
+  const cancelDeepSearch = useCallback(() => {
+    if (searchTimerRef.current !== null) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    searchSeqRef.current += 1;
+  }, []);
+  const handleQueryChange = useCallback((next: string) => {
+    setQuery(next);
+    const nextNeedle = normalizeSearchQuery(next);
+    if (nextNeedle === lastNeedleRef.current) return;
+    lastNeedleRef.current = nextNeedle;
+    cancelDeepSearch();
+    if (nextNeedle.length < 2) return;
+    const seq = searchSeqRef.current;
+    searchTimerRef.current = setTimeout(() => {
+      searchTimerRef.current = null;
+      api.search(nextNeedle, { platform: "gmail" })
+        .then((hits) => {
+          if (seq === searchSeqRef.current) {
+            setDeep({ query: nextNeedle, ids: new Set(hits.filter((hit) => hasEveryWord(hit.text, nextNeedle)).map((hit) => hit.conversationId)) });
+          }
+        })
         .catch(() => undefined);
     }, 250);
+  }, [cancelDeepSearch]);
+  const searchInputRef = useCallback((node: TextInput | null) => {
+    searchRef.current = node;
     return () => {
-      current = false;
-      clearTimeout(timer);
+      searchRef.current = null;
+      cancelDeepSearch();
     };
-  }, [needle]);
+  }, [cancelDeepSearch]);
   const deepIds = deep?.query === needle ? deep.ids : null;
 
   // ponytail: narrows the loaded pages on the client; a server-side filter when one mailbox's threads sit pages deep.
@@ -158,7 +183,7 @@ export function MailWorkspace({ wide, active = false }: {
     setLensState(nextLens);
   };
   const setLens = (next: MailLens) => {
-    setQuery("");
+    handleQueryChange("");
     narrowTo(mailbox, next);
   };
   const setMailbox = (next: string | null) => narrowTo(next, lens);
@@ -167,94 +192,98 @@ export function MailWorkspace({ wide, active = false }: {
   const regular = useMemo(() => regularSenders(results), [results]);
 
   // Keyboard (docs/keyboard-design.md), the way Contacts and Messages register theirs: ⌘E archives the open thread,
-  // H snoozes it, j/k walk the list, ⌘J asks the agent, Esc closes what is on top. Read through refs, so a key acts on
-  // current state.
+  // H snoozes it, j/k walk the list, ⌘J asks the agent, Esc closes what is on top. Handlers use useEffectEvent so the
+  // runtime stays installed while always reading current state.
   const { closeTopSurface, closeUtility, openHelp, openPalette } = useDesktopShellContext();
   const showSheet = useActionSheet();
   const agentOpen = useDesktopShellState((state) => state.utility?.kind === "agent" && state.utility.workspace === "mail");
   const agentEnabled = useAgentEnabled();
   const selectedChat = useConversation(selectedId);
-  const live = useRef({ chats, selectedId, selectedChat, agentOpen, agentEnabled, composeNew: () => setComposingNew(true), open, canCompose: mailboxes.length > 0 });
-  useEffect(() => {
-    live.current = { chats, selectedId, selectedChat, agentOpen, agentEnabled, composeNew: () => setComposingNew(true), open, canCompose: mailboxes.length > 0 };
-  });
   // Archiving or snoozing the open thread moves on to the next one, as Today, Needs you and Unread do in Messages; the
   // last one stays.
-  const advanceFrom = useCallback((conversationId: ConversationId) => {
-    const { chats: list, selectedId: current, open: show } = live.current;
-    if (conversationId !== current) return;
-    const at = list.findIndex((chat) => chat.conversationId === conversationId);
-    const next = at < 0 ? undefined : list[at + 1] ?? list[at - 1];
-    if (next) show(next.conversationId);
-  }, []);
-  useEffect(() => onTriageSettling(advanceFrom), [advanceFrom]);
+  const advanceFrom = useEffectEvent((conversationId: ConversationId) => {
+    if (conversationId !== selectedId) return;
+    const at = chats.findIndex((chat) => chat.conversationId === conversationId);
+    const next = at < 0 ? undefined : chats[at + 1] ?? chats[at - 1];
+    if (next) open(next.conversationId);
+  });
+  useEffect(() => onTriageSettling(advanceFrom), []);
+
+  const currentThread = useEffectEvent((): ChatSummary | null => {
+    if (!selectedChat) showToast("Select a thread first");
+    return selectedChat ?? null;
+  });
+  const closePanel = useEffectEvent((): boolean => {
+    if (closeTopSurface() || runEscapeClosers()) return true;
+    if (agentOpen) {
+      closeUtility();
+      return true;
+    }
+    if (!selectedId) return false;
+    open(null);
+    return true;
+  });
+  const openNewMessage = useEffectEvent(() => {
+    if (mailboxes.length > 0) setComposingNew(true);
+    else router.push({ pathname: "/new-chat", params: { workspace: "mail" } });
+  });
+  const moveSelection = useEffectEvent((delta: -1 | 1) => {
+    const at = chats.findIndex((chat) => chat.conversationId === selectedId);
+    const next = chats[at < 0 ? (delta > 0 ? 0 : chats.length - 1) : Math.min(chats.length - 1, Math.max(0, at + delta))];
+    if (next) open(next.conversationId);
+  });
+  const settleSelected = useEffectEvent(() => {
+    const chat = currentThread();
+    if (chat) void toggleSettleChat(chat);
+  });
+  const markUnreadSelected = useEffectEvent(() => {
+    const chat = currentThread();
+    if (chat) markChatUnread(chat, () => showToast("Marked unread — ⌘⇧Z to undo"));
+  });
+  const deferSelected = useEffectEvent((kind: "later" | "followUp" | "tomorrow") => {
+    const chat = currentThread();
+    if (!chat) return;
+    if (kind === "tomorrow") {
+      skipToday(chat);
+      advanceFrom(chat.conversationId);
+      return;
+    }
+    openDeferMenu(showSheet, chat, kind, { onPicked: kind === "later" ? () => advanceFrom(chat.conversationId) : undefined });
+  });
+  const openAgent = useEffectEvent(() => {
+    if (selectedId && agentEnabled) openAgentPane(selectedId);
+  });
+  const handleEscape = useEffectEvent(() => {
+    if (closeTopSurface() || runEscapeClosers()) return;
+    if (agentOpen) {
+      closeUtility();
+      return;
+    }
+    const focused = globalThis.document?.activeElement;
+    if (focused instanceof HTMLElement) focused.blur();
+  });
+
   useEffect(() => {
     if (Platform.OS !== "web" || !wide || !active) return;
-    const thread = (): ChatSummary | null => {
-      const chat = live.current.selectedChat;
-      if (!chat) showToast("Select a thread first");
-      return chat ?? null;
-    };
-    const closePanel = (): boolean => {
-      if (closeTopSurface() || runEscapeClosers()) return true;
-      if (live.current.agentOpen) {
-        closeUtility();
-        return true;
-      }
-      if (!live.current.selectedId) return false;
-      live.current.open(null);
-      return true;
-    };
     setKeyboardRuntime({
       openPalette,
-      openNewMessage: () => (live.current.canCompose ? live.current.composeNew() : router.push({ pathname: "/new-chat", params: { workspace: "mail" } })),
+      openNewMessage,
       openHelp,
-      moveSelection: (delta) => {
-        const { chats: list, selectedId: current, open: show } = live.current;
-        const at = list.findIndex((chat) => chat.conversationId === current);
-        const next = list[at < 0 ? (delta > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, at + delta))];
-        if (next) show(next.conversationId);
-      },
+      moveSelection,
       activateSelection: () => undefined,
       findInConversation: () => undefined,
-      settleSelected: () => {
-        const chat = thread();
-        if (chat) void toggleSettleChat(chat);
-      },
-      markUnreadSelected: () => {
-        const chat = thread();
-        if (chat) markChatUnread(chat, () => showToast("Marked unread — ⌘⇧Z to undo"));
-      },
-      deferSelected: (kind) => {
-        const chat = thread();
-        if (!chat) return;
-        if (kind === "tomorrow") {
-          skipToday(chat);
-          advanceFrom(chat.conversationId);
-          return;
-        }
-        openDeferMenu(showSheet, chat, kind, { onPicked: kind === "later" ? () => advanceFrom(chat.conversationId) : undefined });
-      },
+      settleSelected,
+      markUnreadSelected,
+      deferSelected,
       toggleDetails: () => undefined,
-      openAgent: () => {
-        const { selectedId: current, agentEnabled: enabled } = live.current;
-        if (current && enabled) openAgentPane(current);
-      },
+      openAgent,
       focusListSearch: () => searchRef.current?.focus(),
       undoLast: () => showToast(undoLastAction() ? "Undone" : "Nothing to undo"),
-      escape: () => {
-        if (closeTopSurface() || runEscapeClosers()) return;
-        if (live.current.agentOpen) {
-          closeUtility();
-          return;
-        }
-        const focused = globalThis.document?.activeElement;
-        if (focused instanceof HTMLElement) focused.blur();
-      },
+      escape: handleEscape,
       closePanel,
     });
     return () => setKeyboardRuntime(null);
-  }, [active, wide, advanceFrom, closeTopSurface, closeUtility, openHelp, openPalette, showSheet]);
+  }, [active, wide, openHelp, openPalette]);
 
   const mailboxControl = mailboxes.length > 1 ? (
     <Pressable
@@ -301,9 +330,9 @@ export function MailWorkspace({ wide, active = false }: {
       value={query}
       accessibilityLabel="Search mail"
       placeholder="Search mail"
-      inputRef={searchRef}
-      onChangeText={setQuery}
-      onClear={() => setQuery("")}
+      inputRef={searchInputRef}
+      onChangeText={handleQueryChange}
+      onClear={() => handleQueryChange("")}
       shortcut={shortcutFor("list.focusSearch")}
     />
   );
@@ -434,14 +463,13 @@ export function EmailReader({ conversationId, subject, regularSenders: listed, p
     setComposing({ mode, replyTo: source, ...extra, files: [...drafted, ...offered] });
   };
   // An agent's draft for this thread opens the composer with its text and files, once per draft.
-  useEffect(() => {
-    if (!draft?.text || composing || openedDraft === draft.updatedAt || !replyTarget) return;
+  if (draft?.text && !composing && openedDraft !== draft.updatedAt && replyTarget) {
     setOpenedDraft(draft.updatedAt);
     compose("reply", replyTarget, {
       text: draft.text, ...(draft.note ? { note: draft.note } : {}),
       ...(draft.attachments?.length ? { files: draft.attachments.map(({ storageId, filename, mimeType, size }) => ({ storageId, filename, mimeType, size })) } : {}),
     });
-  });
+  }
   const agentEnabled = useAgentEnabled();
   // Which messages open, fixed when the thread first loads, so reading it never folds a message away under the user.
   const [initial, setInitial] = useState<ReturnType<typeof openByDefault> | null>(null);
@@ -715,10 +743,8 @@ function useInlineImages(attachments: readonly Attachment[]): Readonly<Record<st
   const [urls, setUrls] = useState<Readonly<Record<string, string>>>({});
   const wanted = attachments.filter((attachment) => attachment.gmail?.inline && attachment.gmail.contentId && isImage(attachment) && attachment.originalUrl);
   const key = wanted.map((attachment) => attachment.guid).join(" ");
-  useEffect(() => {
-    if (!key || Platform.OS !== "web") return;
-    let live = true;
-    void Promise.all(wanted.map(async (attachment) => {
+  const loadInlineImages = useEffectEvent(async (signal: { live: boolean }) => {
+    const entries = await Promise.all(wanted.map(async (attachment) => {
       const blob = await (await fetch(attachment.originalUrl!)).blob();
       const url = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -727,13 +753,16 @@ function useInlineImages(attachments: readonly Attachment[]): Readonly<Record<st
         reader.readAsDataURL(blob.slice(0, blob.size, attachment.mimeType));
       });
       return [attachment.gmail!.contentId!, url] as const;
-    })).then((entries) => {
-      if (live) setUrls(Object.fromEntries(entries));
-    }).catch(() => undefined);
+    }));
+    if (signal.live) setUrls(Object.fromEntries(entries));
+  });
+  useEffect(() => {
+    if (!key || Platform.OS !== "web") return;
+    const signal = { live: true };
+    void loadInlineImages(signal).catch(() => undefined);
     return () => {
-      live = false;
+      signal.live = false;
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the attachments' guids, which fix their URLs.
   }, [key]);
   return urls;
 }

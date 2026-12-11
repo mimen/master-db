@@ -13,8 +13,6 @@ const source = (file: string) => readFileSync(`${root}/${file}`, "utf8");
 
 // Every suppression left in the repo, with why it stays. Removing one means deleting its line here.
 const allowedSuppressions: Record<string, number> = {
-  // Keyed on the attachments' guids: `wanted` is rebuilt every render, and refetching on each would reload every image.
-  "apps/imsg/client/src/components/mail-workspace.tsx": 1,
   // Compile-time assertions: these lines must fail to typecheck, so the directive is the test.
   "apps/imsg/client/src/components/ui/icon-button.test.ts": 1,
   "apps/imsg/client/src/lib/convex-api.test.ts": 2,

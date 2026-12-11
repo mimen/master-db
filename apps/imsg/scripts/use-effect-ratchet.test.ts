@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 
-export const CEILING_USE_EFFECT = 157;
+export const CEILING_USE_EFFECT = 153;
 export const CEILING_USE_LAYOUT_EFFECT = 7;
 
 /**
@@ -52,7 +52,7 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/later-picker.tsx": [1, 0],
   "components/lazy-surfaces.tsx": [1, 0],
   "components/link-preview-card.tsx": [1, 0],
-  "components/mail-workspace.tsx": [9, 0],
+  "components/mail-workspace.tsx": [5, 0],
   "components/messages-workspace.tsx": [7, 0],
   "components/motion/blur-swap.tsx": [1, 1],
   "components/motion/collapse.tsx": [1, 0],
