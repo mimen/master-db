@@ -13,8 +13,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 
-export const CEILING_USE_EFFECT = 173;
-export const CEILING_USE_LAYOUT_EFFECT = 8;
+export const CEILING_USE_EFFECT = 167;
+export const CEILING_USE_LAYOUT_EFFECT = 7;
 
 /**
  * Per-file ceiling table: `[useEffect, useLayoutEffect]`.
@@ -72,7 +72,7 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/state-strip.tsx": [1, 0],
   "components/suggestion-shelf.tsx": [5, 0],
   "components/tapback-tray.tsx": [3, 0],
-  "components/thread-view.tsx": [12, 1],
+  "components/thread-view.tsx": [8, 0],
   "components/today-header.tsx": [2, 0],
   "components/typing-indicator.tsx": [1, 0],
   "components/ui/dropdown.tsx": [4, 0],
@@ -83,7 +83,7 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "hooks/use-composer-draft.ts": [2, 0],
   "hooks/use-guest-lists.ts": [1, 0],
   "hooks/use-message-window.ts": [2, 0],
-  "hooks/use-messages.ts": [4, 0],
+  "hooks/use-messages.ts": [2, 0],
   "hooks/use-receive-sound.ts": [1, 0],
   "hooks/use-today.ts": [1, 0],
   "lib/app-badge.native.ts": [1, 0],

@@ -1,6 +1,6 @@
 import { runCommand } from "@/lib/convex-commands";
 import { messagingCommandError } from "@/lib/messaging-api";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Reanimated, { FadeInUp } from "react-native-reanimated";
 import {
   FlatList,
@@ -190,7 +190,8 @@ export function ThreadView({
   const [searchText, setSearchText] = useState("");
   const [matchIndex, setMatchIndex] = useState(0);
   const [dayChip, setDayChip] = useState<string | null>(null);
-  const [participants, setParticipants] = useState<Participant[]>(headerChat?.participants ?? []);
+  const [fetchedParticipants, setFetchedParticipants] = useState<Participant[]>([]);
+  const participants = headerChat ? headerChat.participants : fetchedParticipants;
   const dayChipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollingRef = useRef(false);
   const scrollingEndTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -237,34 +238,43 @@ export function ThreadView({
   }
   // Only a conversation that exists is read; a deep link to one that does not reads nothing.
   const exists = conversation !== undefined && conversation !== null;
-  useEffect(() => {
+  const [prevConversationId, setPrevConversationId] = useState(conversationId);
+  if (prevConversationId !== conversationId) {
+    setPrevConversationId(conversationId);
     setReplyTo(null);
     setEditing(null);
     setSearchOpen(false);
     setSearchText("");
-  }, [conversationId]);
+    setMatchIndex(0);
+    setHighlightGuid(null);
+  }
   // A read covers every message dated up to it, which is how Convex judges it too.
   const readUntil = useRef(-Infinity);
+  const openedReadId = useRef<ConversationId | null>(null);
   useEffect(() => {
     // Preview (glide-mode j/k) must not mark read; activation ("reply") does.
     if (!exists || previewOnly) return;
-    readUntil.current = Date.now();
-    readChat(conversationId).catch(() => undefined);
-  }, [conversationId, exists, previewOnly]);
+    if (openedReadId.current !== conversationId) {
+      openedReadId.current = conversationId;
+      readUntil.current = Date.now();
+      readChat(conversationId).catch(() => undefined);
+    }
+    if (readObserver.current.observe(conversationId, [...messages, ...newestMessages], true, readUntil.current)) {
+      readUntil.current = Date.now();
+      readChat(conversationId).catch(() => undefined);
+    }
+  }, [conversationId, exists, messages, newestMessages, previewOnly]);
 
   useEffect(() => {
-    if (headerChat) {
-      setParticipants(headerChat.participants);
-      return;
-    }
+    if (headerChat) return;
     let cancelled = false;
     api
       .chatInfo(conversationId)
       .then((info) => {
-        if (!cancelled) setParticipants(info.participants);
+        if (!cancelled) setFetchedParticipants(info.participants);
       })
       .catch(() => {
-        if (!cancelled) setParticipants([]);
+        if (!cancelled) setFetchedParticipants([]);
       });
     return () => {
       cancelled = true;
@@ -280,6 +290,7 @@ export function ThreadView({
       if (!isShown(paneRef.current)) return false;
       setSearchOpen(false);
       setSearchText("");
+      setMatchIndex(0);
       setHighlightGuid(null);
       requestFocus("composer");
       return true;
@@ -299,37 +310,32 @@ export function ThreadView({
     const next = Math.round(width);
     setPaneW((current) => (current === next ? current : next));
   }, []);
-  // Stable: an inline ref that setStates is React 19 #185 (nested updates
-  // during commit attach). Wheel binding waits for layout, when the node exists.
-  const assignListRef = useCallback((node: FlatList<Row> | null): void => {
+  // Stable ref cleanup callback: binds web inverted-list wheel handling directly when FlatList mounts.
+  const assignListRef = useCallback((node: FlatList<Row> | null) => {
     (listRef as React.MutableRefObject<FlatList<Row> | null>).current = node;
-  }, []);
-  useLayoutEffect(() => {
-    if (Platform.OS !== "web") return;
-    const node = (
-      listRef.current as unknown as { getScrollableNode?: () => HTMLElement } | null
-    )?.getScrollableNode?.();
-    if (!node || typeof node.addEventListener !== "function") return;
+    if (Platform.OS !== "web" || !node) return;
+    const scrollable = (
+      node as unknown as { getScrollableNode?: () => HTMLElement }
+    ).getScrollableNode?.();
+    if (!scrollable || typeof scrollable.addEventListener !== "function") return;
     // Reserve the scrollbar gutter HERE (not globally — see post-export.ts) so
     // short and long conversations align identically.
-    node.style.scrollbarGutter = "stable";
+    scrollable.style.scrollbarGutter = "stable";
     const onWheel = (event: WheelEvent) => {
       beginDayChipScroll();
       event.preventDefault();
       event.stopPropagation();
-      node.scrollTop -= event.deltaY;
+      scrollable.scrollTop -= event.deltaY;
       endDayChipScroll();
     };
-    node.addEventListener("wheel", onWheel, { passive: false, capture: true });
-    return () => node.removeEventListener("wheel", onWheel, { capture: true });
-  }, [beginDayChipScroll, conversationId, endDayChipScroll, messages.length]);
-
-  useEffect(() => {
-    if (readObserver.current.observe(conversationId, [...messages, ...newestMessages], exists && !previewOnly, readUntil.current)) {
-      readUntil.current = Date.now();
-      readChat(conversationId).catch(() => undefined);
-    }
-  }, [conversationId, exists, messages, newestMessages, previewOnly]);
+    scrollable.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    return () => {
+      scrollable.removeEventListener("wheel", onWheel, { capture: true });
+      if (listRef.current === node) {
+        (listRef as React.MutableRefObject<FlatList<Row> | null>).current = null;
+      }
+    };
+  }, [beginDayChipScroll, endDayChipScroll]);
 
   const openedHere = opened?.conversationId === conversationId ? opened : null;
   const firstUnreadAt = openedHere?.firstUnreadAt ?? null;
@@ -377,17 +383,17 @@ export function ThreadView({
     }, []);
   }, [rows, searchText]);
 
-  useEffect(() => setMatchIndex(0), [searchText]);
+  const searchMatchRowIndex = searchOpen && searchMatches.length > 0
+    ? searchMatches[Math.min(matchIndex, searchMatches.length - 1)]
+    : undefined;
+  const searchHighlightGuid = searchMatchRowIndex !== undefined ? rows[searchMatchRowIndex]?.message.guid ?? null : null;
+  const activeHighlightGuid = searchHighlightGuid ?? highlightGuid;
 
-  // Scroll to and highlight the current match as you step through them.
+  // Scroll to the current match as you step through them.
   useEffect(() => {
-    if (!searchOpen || searchMatches.length === 0) return;
-    const idx = searchMatches[Math.min(matchIndex, searchMatches.length - 1)];
-    if (idx === undefined) return;
-    const guid = rows[idx]?.message.guid ?? null;
-    listRef.current?.scrollToIndex({ index: idx, viewPosition: 0.5, animated: true });
-    setHighlightGuid(guid);
-  }, [searchOpen, searchMatches, matchIndex, rows]);
+    if (searchMatchRowIndex === undefined) return;
+    listRef.current?.scrollToIndex({ index: searchMatchRowIndex, viewPosition: 0.5, animated: true });
+  }, [searchMatchRowIndex, rows]);
 
   // Jump-to-message: once the around-window loads, scroll the target into view.
   const jumped = useRef<string | null>(null);
@@ -594,14 +600,14 @@ export function ThreadView({
       isLatestOutgoing={item.message.guid === latestOutgoingGuid}
       // Only an outgoing message with an error code reads it, so an arrival leaves every other row alone.
       latestInboundAt={item.message.isFromMe && hasSendError(item.message) ? latestInboundAt : null}
-      highlighted={item.message.guid === highlightGuid}
+      highlighted={item.message.guid === activeHighlightGuid}
       unreadCount={item.unreadBoundary ? unreadCount : 0}
       onLongPress={openMessageSheet}
       onRetry={retry}
       onCancel={cancelSend}
       onShowReactions={showReactions}
     />
-  ), [cancelSend, columnW, conversationId, desk, highlightGuid, isGroup, latestInboundAt, latestOutgoingGuid, openMessageSheet, retry, showReactions, unreadCount]);
+  ), [cancelSend, columnW, conversationId, desk, activeHighlightGuid, isGroup, latestInboundAt, latestOutgoingGuid, openMessageSheet, retry, showReactions, unreadCount]);
 
   // Keyboard height only. The safe-area strip belongs to the composer, whose
   // background fills it; lifting the whole thread by the inset left a dead gap under the bar.
@@ -689,7 +695,10 @@ export function ThreadView({
             <Ionicons name="search" size={16} color={theme.textSecondary} />
             <TextInput
               value={searchText}
-              onChangeText={setSearchText}
+              onChangeText={(next) => {
+                setSearchText(next);
+                setMatchIndex(0);
+              }}
               placeholder="Search this conversation"
               placeholderTextColor={theme.textSecondary}
               autoFocus
@@ -727,6 +736,7 @@ export function ThreadView({
             onPress={() => {
               setSearchOpen(false);
               setSearchText("");
+              setMatchIndex(0);
               setHighlightGuid(null);
             }}
             hitSlop={6}
@@ -1030,13 +1040,17 @@ function openThread(conversationId: ConversationId): void {
   if (!selectChat({ conversationId })) router.push(threadRoute(conversationId));
 }
 
-/** The breadcrumb name. After an auto-advance it mounts on the previous name, then blur-swaps to this one. */
+/** The breadcrumb name. After an auto-advance it blurs out the previous name while blurring in this one. */
 function ThreadTitle({ name, from, color }: { name: string; from: string | undefined; color: string }) {
-  const [shown, setShown] = useState(from ?? name);
-  useEffect(() => setShown(name), [name]);
   return (
-    <BlurSwap swapKey={shown} style={styles.titleSwap}>
-      <Text role="heading" aria-level={2} numberOfLines={1} style={[styles.threadTitle, { color }]}>{shown}</Text>
+    <BlurSwap
+      swapKey={name}
+      initialLeaving={from && from !== name ? (
+        <Text role="heading" aria-level={2} numberOfLines={1} style={[styles.threadTitle, { color }]}>{from}</Text>
+      ) : undefined}
+      style={styles.titleSwap}
+    >
+      <Text role="heading" aria-level={2} numberOfLines={1} style={[styles.threadTitle, { color }]}>{name}</Text>
     </BlurSwap>
   );
 }

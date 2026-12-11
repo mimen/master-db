@@ -96,6 +96,8 @@ export interface ThreadMessages extends UseMessagesResult {
   pend: (messageGuid: string, edit: PendingEdit) => () => void;
 }
 
+const EMPTY_EDITS: PendingEdits = new Map();
+
 export function useMessages(conversationId: ConversationId | null, target: JumpTarget | null): ThreadMessages {
   const conversation = useConversation(conversationId);
   const lastMessageAt = conversation?.lastMessage?.dateCreated ?? null;
@@ -107,19 +109,27 @@ export function useMessages(conversationId: ConversationId | null, target: JumpT
   const convex = useConvexMessages(!target ? conversationId : null, target ? [] : newest);
   const anchored = useMessageWindow(target ? conversationId : null, target);
   const selected = target ? anchored : convex;
-  const [edits, setEdits] = useState<PendingEdits>(new Map());
-  useEffect(() => setEdits(new Map()), [conversationId]);
-  useEffect(() => setEdits((current) => retirePendingEdits(current, selected.messages)), [selected.messages, edits]);
-  const shown = useMemo(() => applyPendingEdits(selected.messages, edits), [selected.messages, edits]);
+  const [edits, setEdits] = useState<{ conversationId: ConversationId | null; map: PendingEdits }>(() => ({
+    conversationId,
+    map: EMPTY_EDITS,
+  }));
+  const activeEdits = useMemo(
+    () => (edits.conversationId === conversationId ? retirePendingEdits(edits.map, selected.messages) : EMPTY_EDITS),
+    [edits, conversationId, selected.messages],
+  );
+  const shown = useMemo(() => applyPendingEdits(selected.messages, activeEdits), [selected.messages, activeEdits]);
   const pend = useCallback((messageGuid: string, edit: PendingEdit) => {
-    setEdits((current) => new Map(current).set(messageGuid, edit));
-    return () => setEdits((current) => {
-      if (current.get(messageGuid) !== edit) return current;
-      const next = new Map(current);
-      next.delete(messageGuid);
-      return next;
+    setEdits((current) => {
+      const base = current.conversationId === conversationId ? current.map : EMPTY_EDITS;
+      return { conversationId, map: new Map(base).set(messageGuid, edit) };
     });
-  }, []);
+    return () => setEdits((current) => {
+      if (current.conversationId !== conversationId || current.map.get(messageGuid) !== edit) return current;
+      const next = new Map(current.map);
+      next.delete(messageGuid);
+      return { conversationId, map: next };
+    });
+  }, [conversationId]);
   const result = {
     ...selected,
     messages: shown,

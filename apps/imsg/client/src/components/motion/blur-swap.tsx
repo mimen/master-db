@@ -8,6 +8,8 @@ export interface BlurSwapProps {
   /** Changing the key swaps the content; the same key re-renders it in place. */
   readonly swapKey: string | number;
   readonly children: ReactNode;
+  /** Optional content that blurs out on initial mount while `children` blurs in. */
+  readonly initialLeaving?: ReactNode;
   /** "rise" moves text ±6pt; "scale" grows an icon from 0.25. */
   readonly variant?: "rise" | "scale";
   readonly spring?: SpringPreset;
@@ -19,9 +21,11 @@ export interface BlurSwapProps {
  * from below. The leaving copy is positioned over the entering one (motion's popLayout), so the
  * two never stack in flow. Native skips the blur. Reduce Motion swaps instantly.
  */
-export function BlurSwap({ swapKey, children, variant = "rise", spring = "snappy", style }: BlurSwapProps): React.JSX.Element {
-  const [current, setCurrent] = useState({ key: swapKey, id: 0 });
-  const [leaving, setLeaving] = useState<{ id: number; node: ReactNode; box: Box | undefined }[]>([]);
+export function BlurSwap({ swapKey, children, initialLeaving, variant = "rise", spring = "snappy", style }: BlurSwapProps): React.JSX.Element {
+  const [current, setCurrent] = useState(() => ({ key: swapKey, id: initialLeaving ? 1 : 0 }));
+  const [leaving, setLeaving] = useState<{ id: number; node: ReactNode; box: Box | undefined }[]>(() =>
+    initialLeaving ? [{ id: 0, node: initialLeaving, box: undefined }] : [],
+  );
   const rendered = useRef(children);
   const box = useRef<Box | undefined>(undefined);
   useLayoutEffect(() => {
