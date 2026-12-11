@@ -25,7 +25,9 @@ export class RetryWork {
     if (this.stopped || !this.dirty) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.running = (async () => {
+    let done: (() => void) | undefined;
+    this.running = new Promise<void>((resolve) => { done = resolve; });
+    try {
       while (this.dirty && !this.stopped) {
         this.dirty = false;
         try {
@@ -38,10 +40,11 @@ export class RetryWork {
           break;
         }
       }
-    })();
-    await this.running;
-    this.running = null;
-    if (this.dirty) this.request(Math.min(60_000, 1000 * 2 ** Math.min(this.failures - 1, 6)));
+    } finally {
+      this.running = null;
+      if (this.dirty) this.request(Math.min(60_000, 1000 * 2 ** Math.min(this.failures - 1, 6)));
+      done?.();
+    }
   }
 
   stop(): void {
