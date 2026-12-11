@@ -156,8 +156,16 @@ export async function openView(page: Page, name: string): Promise<void> {
 /** Opens Today's folded groups and New since, for a test that reaches for a row anywhere in the day's queue. */
 export async function unfoldToday(page: Page): Promise<void> {
   await expect(page.getByTestId("today-progress")).toBeVisible();
+  await settledCount(page.getByTestId("today-fold"));
   const closed = page.locator('[data-testid="today-fold"][aria-expanded="false"]').filter({ hasNotText: /Below the line|Settled today/ });
-  while (await closed.count()) await closed.first().click();
+  while (await closed.count()) {
+    const fold = closed.first();
+    const label = await fold.getAttribute("aria-label");
+    await fold.click();
+    if (label) {
+      await expect(page.locator(`[data-testid="today-fold"][aria-label=${JSON.stringify(label)}]`)).toHaveAttribute("aria-expanded", "true");
+    }
+  }
 }
 
 /** The open view's count, read off its heading. */
