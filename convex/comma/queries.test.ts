@@ -10,6 +10,7 @@ import schema from "../schema";
 
 import { ensureAccount } from "./accounts";
 import { IMESSAGE_ACCOUNT } from "./conversationIdentity";
+import { expandFlags } from "./conversationView";
 import { listConversations, type searchMessages } from "./queries";
 import { messageKey } from "./reactions";
 import { commaModules } from "./testModules.vitest";
@@ -84,8 +85,8 @@ describe("Comma read queries", () => {
       await ctx.db.insert("comma_conversations", conversation("imessage", 10));
     });
     const result = await t.query(api.comma.queries.listConversations, { paginationOpts });
-    expect(result.page.map((row) => [row.displayName, row.primaryChatGuid, row.chatGuids, row.hasGroupPhoto])).toEqual([
-      ["chatless", undefined, undefined, undefined], ["imessage", "iMessage;-;imessage", ["iMessage;-;imessage"], false],
+    expect(result.page.map((row) => [row.displayName, row.primaryChatGuid])).toEqual([
+      ["chatless", undefined], ["imessage", "iMessage;-;imessage"],
     ]);
   });
   test("conversation queries reject unauthenticated callers", async () => {
@@ -279,9 +280,7 @@ describe("Comma read queries", () => {
       delete row.lastMessage;
       return ctx.db.insert("comma_conversations", row);
     });
-    expect((await t.query(api.comma.queries.getConversation, { conversationId: id }))?.flags).toEqual({
-      unresponded: false, waiting: false, unread: false, mutedUnresponded: false, pinned: false,
-    });
+    expect((await t.query(api.comma.queries.getConversation, { conversationId: id }))?.flags).toBeUndefined();
   });
 
   test("resolves an allowed user from the JWT subject", async () => {
@@ -325,9 +324,9 @@ describe("Comma read queries", () => {
     const first = await t.query(api.comma.queries.listConversations, { paginationOpts });
     expect(first.page.map((row) => row.displayName)).toEqual(["pinned", "dismissed"]);
     expect(first.isDone).toBe(false);
-    expect(first.page[0].flags).toEqual({ unresponded: false, waiting: false, unread: true, mutedUnresponded: true, pinned: true });
-    expect(first.page[1].flags).toEqual({ unresponded: false, waiting: false, unread: false, mutedUnresponded: false, pinned: false });
-    expect(first.page.map((row) => row.unreadCount)).toEqual([0, 0]);
+    expect(expandFlags(first.page[0].flags)).toEqual({ unresponded: false, waiting: false, unread: true, mutedUnresponded: true, pinned: true });
+    expect(first.page[1].flags).toBeUndefined();
+    expect(first.page.map((row) => row.unreadCount)).toEqual([undefined, undefined]);
     const second = await t.query(api.comma.queries.listConversations, {
       paginationOpts: { ...paginationOpts, cursor: first.continueCursor },
     });
@@ -344,7 +343,7 @@ describe("Comma read queries", () => {
       return [unread, read];
     });
     const { page } = await t.query(api.comma.queries.listConversations, { paginationOpts });
-    expect(page.map((row) => [row._id, row.unreadCount, row.flags.unread])).toEqual([[unread, 3, true], [read, 0, false]]);
+    expect(page.map((row) => [row._id, row.unreadCount ?? 0, expandFlags(row.flags).unread])).toEqual([[unread, 3, true], [read, 0, false]]);
   });
 
   test("waiting dismissal expires when the last message changes", async () => {
@@ -364,9 +363,9 @@ describe("Comma read queries", () => {
       });
       return id;
     });
-    expect((await t.query(api.comma.queries.getConversation, { conversationId: id }))?.flags.waiting).toBe(false);
+    expect(expandFlags((await t.query(api.comma.queries.getConversation, { conversationId: id }))?.flags).waiting).toBe(false);
     await t.run((ctx) => ctx.db.patch(id, { lastMessage: { guid: "new-outbound", text: "Again", dateCreated: 2, isFromMe: true, senderName: null, hasAttachments: false } }));
-    expect((await t.query(api.comma.queries.getConversation, { conversationId: id }))?.flags.waiting).toBe(true);
+    expect(expandFlags((await t.query(api.comma.queries.getConversation, { conversationId: id }))?.flags).waiting).toBe(true);
   });
 
   test("resolves a sibling chat GUID through its alias", async () => {
@@ -467,12 +466,12 @@ test("a sidebar page resolves each participant once and rereads identities on th
   });
   const before = await read();
   expect(before.result.page).toHaveLength(20);
-  expect(before.result.page.every((row) => row.displayName === "Before" && row.lastMessage?.senderName === "Before")).toBe(true);
+  expect(before.result.page.every((row) => row.displayName === "Before" && row.lastMessage?.senderName === undefined)).toBe(true);
   // One for the shared participant, one for the Unknown lens's Apple-contacts check.
   expect(before.identityQueries).toBe(2);
   await t.run((ctx) => ctx.db.patch(personId, { display_name: "After" }));
   const after = await read();
-  expect(after.result.page.every((row) => row.displayName === "After" && row.lastMessage?.senderName === "After")).toBe(true);
+  expect(after.result.page.every((row) => row.displayName === "After" && row.lastMessage?.senderName === undefined)).toBe(true);
   expect(after.identityQueries).toBe(2);
 });
 
@@ -496,8 +495,11 @@ test("conversation and message names react to identity changes without a bridge 
   });
   await t.run((ctx) => ctx.db.patch(personId, { display_name: "Name After", nickname: "Nick" }));
   const view = await t.query(api.comma.queries.getConversation, { conversationId });
-  expect(view).toMatchObject({ displayName: "Name After", participants: [{ name: "Name After" }], lastMessage: { senderName: "Name After" },
-    known: true, searchNames: ["name after", "nick"] });
+  expect(view).toMatchObject({ displayName: "Name After", participants: [{ address: "+16195551234" }],
+    searchNames: ["nick"] });
+  expect(view?.participants[0]?.name).toBeUndefined();
+  expect(view?.lastMessage?.senderName).toBeUndefined();
+  expect(view?.known).toBeUndefined();
   const messages = await t.query(api.comma.queries.listMessages, { conversationId, paginationOpts });
   expect(messages.page[0].sender?.name).toBe("Name After");
   expect(messages.page[0].reactions.map((r) => [r.key, r.senderName])).toEqual([["like", null], ["emoji:😍", "Name After"]]);
@@ -514,16 +516,20 @@ test("a handle with no named person is unknown and named by its address, whateve
     await ctx.db.insert("comma_messages", { ...message(id, "m", 1), sender: { address: "+16195550000", name: "Stored Name" } });
     return id;
   });
-  expect(await t.query(api.comma.queries.getConversation, { conversationId })).toMatchObject({
-    displayName: "(619) 555-0000", participants: [{ name: null }], lastMessage: { senderName: "(619) 555-0000" }, known: false, searchNames: [],
+  const unknown = await t.query(api.comma.queries.getConversation, { conversationId });
+  expect(unknown).toMatchObject({
+    displayName: "(619) 555-0000", participants: [{ address: "+16195550000" }], known: false,
   });
+  expect(unknown?.participants[0]?.name).toBeUndefined();
+  expect(unknown?.lastMessage?.senderName).toBeUndefined();
+  expect(unknown?.searchNames).toBeUndefined();
   expect((await t.query(api.comma.queries.listMessages, { conversationId, paginationOpts })).page[0].sender?.name).toBeNull();
 });
 
 test("the Unknown lens fails open until Apple contacts reach the identity graph", async () => {
   const t = authed();
   const conversationId = await t.run((ctx) => ctx.db.insert("comma_conversations", conversation("+16195550000", 1)));
-  const available = async () => (await t.query(api.comma.queries.getConversation, { conversationId }))?.contactsAvailable;
+  const available = async () => (await t.query(api.comma.queries.getConversation, { conversationId }))?.contactsAvailable ?? true;
   expect(await available()).toBe(false);
   await t.run((ctx) => ctx.db.insert("identities", { kind: "phone", source: "apple_contact", value: "+16195557777", normalized: "+16195557777",
     is_self: false, message_count: 0, chat_count: 0, created_at: "x", updated_at: "x" }));

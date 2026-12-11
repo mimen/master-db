@@ -7,6 +7,7 @@ import { ALLOWED_EMAIL } from "../_lib/authed";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
 
+import { expandFlags } from "./conversationView";
 import { resurfaceOnMessages } from "./later";
 
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
@@ -60,11 +61,14 @@ describe("Later", () => {
     const { t, as, c } = await setup();
     await ingest(t, c, "in-1", Date.now() - 1000, false);
     await t.run((ctx) => ctx.db.patch(c, { unread: { count: 1, firstAt: Date.now() - 1000 } }));
-    expect((await row(as, c)).flags.unread).toBe(true);
+    expect((await row(as, c)).flags?.unread).toBe(true);
     const until = Date.now() + HOUR;
     await as.mutation(api.comma.later.snooze, { conversationId: c, until });
 
-    expect(await row(as, c)).toMatchObject({ flags: { unresponded: false, waiting: false, unread: false }, unreadCount: 0, later: { snoozedUntil: until } });
+    const snoozed = await row(as, c);
+    expect(expandFlags(snoozed.flags)).toMatchObject({ unresponded: false, waiting: false, unread: false });
+    expect(snoozed.unreadCount).toBeUndefined();
+    expect(snoozed.later).toEqual({ snoozedUntil: until });
     expect((await as.query(api.comma.later.listSnoozed, {})).map((r) => r._id)).toEqual([c]);
 
     await after(t, HOUR - 1000);
@@ -87,7 +91,9 @@ describe("Later", () => {
     await after(t, HOUR);
     await ingest(t, c, "in-2", Date.now(), false);
     const returned = { reason: "message", until, at: Date.now() };
-    expect(await row(as, c)).toMatchObject({ flags: { unresponded: true, waiting: false }, later: { returned } });
+    const woke = await row(as, c);
+    expect(expandFlags(woke.flags)).toMatchObject({ unresponded: true, waiting: false });
+    expect(woke.later).toEqual({ returned });
 
     await after(t, DAY);
     expect((await row(as, c)).later).toEqual({ returned });
@@ -100,11 +106,11 @@ describe("Later", () => {
     for (const conversationId of [c, other]) await as.mutation(api.comma.later.snooze, { conversationId, until: Date.now() + HOUR });
     await after(t, HOUR);
     await ingest(t, c, "out-1", Date.now(), true);
-    expect(await row(as, c)).toMatchObject({ flags: { unresponded: false, waiting: true } });
+    expect(expandFlags((await row(as, c)).flags)).toMatchObject({ unresponded: false, waiting: true });
     expect((await row(as, c)).later).toBeUndefined();
 
     await as.mutation(api.comma.triage.settle, { conversationId: other });
-    expect(await row(as, other)).toMatchObject({ flags: { unresponded: false, waiting: false } });
+    expect(expandFlags((await row(as, other)).flags)).toMatchObject({ unresponded: false, waiting: false });
     expect((await row(as, other)).later).toBeUndefined();
   });
 
@@ -114,7 +120,7 @@ describe("Later", () => {
     await as.mutation(api.comma.later.snooze, { conversationId: c, until: Date.now() + HOUR });
     await as.mutation(api.comma.triage.settle, { conversationId: c, anchor: "in-1" });
     await after(t, HOUR);
-    expect(await row(as, c)).toMatchObject({ flags: { unresponded: false, waiting: false } });
+    expect(expandFlags((await row(as, c)).flags)).toMatchObject({ unresponded: false, waiting: false });
     expect((await row(as, c)).later).toBeUndefined();
   });
 
@@ -134,8 +140,11 @@ describe("Later", () => {
     await ingest(t, other, "in-a", Date.now() - 1000, false);
     await as.mutation(api.comma.later.snooze, { conversationId: c, until: Date.now() + HOUR });
     const { page } = await as.query(api.comma.queries.listConversations, { paginationOpts: { numItems: 10, cursor: null } });
-    expect(page.map((r) => [r._id, r.flags.unresponded])).toEqual([[other, true], [c, false]]);
-    expect(page.filter((r) => r.flags.unresponded || r.flags.waiting || r.flags.unread)).toHaveLength(1);
+    expect(page.map((r) => [r._id, expandFlags(r.flags).unresponded])).toEqual([[other, true], [c, false]]);
+    expect(page.filter((r) => {
+      const f = expandFlags(r.flags);
+      return f.unresponded || f.waiting || f.unread;
+    })).toHaveLength(1);
   });
 
   test("refuses a time already past", async () => {
@@ -166,14 +175,18 @@ describe("Follow up", () => {
     await ingest(t, c, "out-1", sentAt, true);
     const at = Date.now() + 2 * DAY;
     await as.mutation(api.comma.later.setFollowUp, { conversationId: c, at });
-    expect(await row(as, c)).toMatchObject({ flags: { waiting: true, unresponded: false }, later: { followUp: { at, since: sentAt, due: false } } });
+    const scheduled = await row(as, c);
+    expect(expandFlags(scheduled.flags)).toMatchObject({ waiting: true, unresponded: false });
+    expect(scheduled.later).toEqual({ followUp: { at, since: sentAt, due: false } });
 
     await after(t, 2 * DAY);
-    expect(await row(as, c)).toMatchObject({ flags: { waiting: false, unresponded: true }, later: { followUp: { at, since: sentAt, due: true } } });
+    const due = await row(as, c);
+    expect(expandFlags(due.flags)).toMatchObject({ waiting: false, unresponded: true });
+    expect(due.later).toEqual({ followUp: { at, since: sentAt, due: true } });
 
     // Settling it handles the reminder.
     await as.mutation(api.comma.triage.settle, { conversationId: c, anchor: "out-1" });
-    expect(await row(as, c)).toMatchObject({ flags: { waiting: false, unresponded: false } });
+    expect(expandFlags((await row(as, c)).flags)).toMatchObject({ waiting: false, unresponded: false });
     expect((await row(as, c)).later).toBeUndefined();
   });
 
@@ -196,7 +209,7 @@ describe("Follow up", () => {
     expect((await row(as, c)).later?.followUp?.due).toBe(false);
     await as.mutation(api.comma.later.clearFollowUp, { conversationId: c });
     await after(t, HOUR);
-    expect(await row(as, c)).toMatchObject({ flags: { waiting: false, unresponded: false } });
+    expect(expandFlags((await row(as, c)).flags)).toMatchObject({ waiting: false, unresponded: false });
     expect((await row(as, c)).later).toBeUndefined();
   });
 

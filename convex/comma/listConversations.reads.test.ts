@@ -164,12 +164,11 @@ test("listConversations reads per page on a 100-conversation inbox, with byte-id
       medianMs100: timings.sort((a, b) => a - b)[7] }, null, 2));
   }
 
-  // Recorded when names moved to read time: the unmemoized e357f707 output, plus known, contactsAvailable
-  // and searchNames, with unknown handles named by their address instead of a stored Mini name. Conversation kinds
-  // added `kind` to each row; without it the pages hash to b785ae64… and 905221a0…, as before.
+  // Recorded for the compact conversationView wire projection (omits unused fields and default/false values;
+  // pre-compaction pages hashed to 28716c1e… and b7ea9584…).
   expect([digest(first.result), digest(rest.result)]).toEqual([
-    "28716c1eafb0ac8dde72fe9abe9939e6c6149ee6f0cccff4d80e5ff888784d0c",
-    "b7ea9584c748eb08cb15384b750a423504d118230873e96011bed05380b28b5a",
+    "9d6e315b34c2fd41a290e48b7c37707166921106d7ad27a7da92bea04067330f",
+    "bd55ecedbe74851770b84784c356bc610bbb3df43d1bc2c8395d51bedbaf447c",
   ]);
   // e357f707 made 110 identity lookups, 85 people gets, 95 tag reads and 98 getUrl calls here.
   // The 101st identities lookup is the once-per-query Apple-contacts check.
@@ -232,7 +231,7 @@ test("an opted-in busy Slack channel's threads Milad doesn't follow cost the lis
   const directory = () => loadDirectory(t);
   const first = await directory();
   expect(first.rows).toHaveLength(102);
-  expect(first.rows.filter((row) => row.kind === "thread").map((row) => row.conversationKey)).toEqual(["th:C1:320"]);
+  expect(first.rows.filter((row) => row.kind === "thread").map((row) => row.slack?.threadTs)).toEqual(["320"]);
   // A thread Milad doesn't follow is off the list's index, so it fills no page: the list takes the inbox's two pages, where
   // it took five while it read those threads and dropped them. Each thread he follows reads its state to decide (21), and
   // the one shown reuses it with its row and reads its parent and root.

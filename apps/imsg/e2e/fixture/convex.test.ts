@@ -79,15 +79,15 @@ test("sends share BlueBubbles history, preserve the client key, clear drafts, an
 
 test("read, unread, settle, unsettle, pin, and mute enqueued by an older client apply to the triage state", async () => {
   await command({ kind: "markUnread" });
-  expect((await conversation()).flags.unread).toBe(true);
+  expect((await conversation()).flags?.unread).toBe(true);
   await command({ kind: "markRead" });
-  expect((await conversation()).flags.unread).toBe(false);
+  expect((await conversation()).flags?.unread).toBeUndefined();
   await command({ kind: "settle", messageGuid: "needs-2" });
-  expect((await conversation()).flags.unresponded).toBe(false);
+  expect((await conversation()).flags?.unresponded).toBeUndefined();
   await command({ kind: "unsettle" });
-  expect((await conversation()).flags.unresponded).toBe(true);
+  expect((await conversation()).flags?.unresponded).toBe(true);
   await command({ kind: "pin", value: false });
-  expect((await conversation()).flags.pinned).toBe(false);
+  expect((await conversation()).flags?.pinned).toBeUndefined();
   const mute = await command({ kind: "mute", value: true });
   expect(await call("comma/outbox:getCommand", { commandId: mute })).toMatchObject({ status: "sent", result: { kind: "mute", ok: true } });
 });
@@ -96,18 +96,18 @@ test("comma/triage settles against the shown last message, reads with a receipt,
   const triage = (name: string, args: Record<string, unknown> = {}) => call<unknown>(`comma/triage:${name}`, { conversationId: fixtureConversationId(CHAT_GUIDS.needs), ...args });
   await expect(triage("settle", { anchor: "needs-1" })).rejects.toThrow("latest message changed");
   await triage("settle", { anchor: "needs-2" });
-  expect((await conversation()).flags.unresponded).toBe(false);
+  expect((await conversation()).flags?.unresponded).toBeUndefined();
   await triage("unsettle");
-  expect((await conversation()).flags.unresponded).toBe(true);
+  expect((await conversation()).flags?.unresponded).toBe(true);
   await triage("markUnread");
   const receipt = await triage("markRead", { at: FIXTURE_NOW });
-  expect((await conversation()).flags.unread).toBe(false);
+  expect((await conversation()).flags?.unread).toBeUndefined();
   expect(await call("comma/outbox:getCommand", { commandId: receipt })).toMatchObject({ status: "sent", result: { kind: "markRead", ok: true } });
   await triage("markUnread");
   bb.setFault("markRead", "offline");
   const failed = await triage("markRead", { at: FIXTURE_NOW });
   bb.setFault(null);
-  expect((await conversation()).flags.unread).toBe(false);
+  expect((await conversation()).flags?.unread).toBeUndefined();
   expect(await call("comma/outbox:getCommand", { commandId: failed })).toMatchObject({ status: "failed" });
   await command({ kind: "send", text: "on it" });
   const today = await call<{ cleared: unknown[] }>("comma/today:get", { day: "2026-10-27" });
@@ -356,15 +356,22 @@ test("text attachments tolerate Bun's charset MIME parameter and remain visible 
 });
 
 test("a fixture identity rename renames the conversation, its senders and its search names on the next read", async () => {
-  const before = await query<{ displayName: string; known: boolean; searchNames: string[] }>("resolveChat", { chatGuid: CHAT_GUIDS.needs });
-  expect(before).toMatchObject({ displayName: "Alex Rivera", known: true, searchNames: ["alex rivera"] });
+  const before = await query<{ displayName: string; known?: false; searchNames?: string[] }>("resolveChat", { chatGuid: CHAT_GUIDS.needs });
+  expect(before.displayName).toBe("Alex Rivera");
+  expect(before.known).toBeUndefined();
+  expect(before.searchNames).toBeUndefined();
   await call("identity/mutations:renamePerson", { personId: "fixture-alex", display_name: "Lex Rivera", nickname: "Lex" });
-  expect(await query("resolveChat", { chatGuid: CHAT_GUIDS.needs })).toMatchObject({
-    displayName: "Lex Rivera", participants: [{ name: "Lex Rivera" }], lastMessage: { senderName: "Lex Rivera" }, known: true,
-    searchNames: ["lex rivera", "lex"],
+  const renamed = await query<{ displayName: string; known?: false; participants: Array<{ address: string; name?: string }>; lastMessage?: { senderName?: string }; searchNames?: string[] }>("resolveChat", { chatGuid: CHAT_GUIDS.needs });
+  expect(renamed).toMatchObject({
+    displayName: "Lex Rivera", searchNames: ["lex"],
   });
+  expect(renamed.participants[0]?.name).toBeUndefined();
+  expect(renamed.lastMessage?.senderName).toBeUndefined();
+  expect(renamed.known).toBeUndefined();
   expect((await messages()).page.find((m) => !m.isFromMe)?.sender?.name).toBe("Lex Rivera");
-  expect(await query("resolveChat", { chatGuid: CHAT_GUIDS.unknown })).toMatchObject({ known: false, participants: [{ name: null }] });
+  const unknown = await query<{ known?: false; participants: Array<{ name?: string }> }>("resolveChat", { chatGuid: CHAT_GUIDS.unknown });
+  expect(unknown.known).toBe(false);
+  expect(unknown.participants[0]?.name).toBeUndefined();
   reset();
   expect(await query("resolveChat", { chatGuid: CHAT_GUIDS.needs })).toMatchObject({ displayName: "Alex Rivera" });
 });

@@ -11,8 +11,8 @@ import { readTest, SCALE, seedIdentityGraph, seedInbox, seedSlackThreads, SLACK_
 // to the newest 25 rows, then 100 at a time; the metric is the first page plus the next one. Harness v2: 39 followed
 // Slack threads among those 125 rows, 4 of them shown, as in production.
 const CEILING = 499;
-// Both pages as the client sees them, ids and creation times aside, on the harness v2 baseline build (4779460f).
-const RESULT_SHA256 = "6e283dbbdb3820962d00b6cf60615f018a483d89172d7e3f7341f7614cd861b9";
+// Both pages as the client sees them, ids and creation times aside (compact conversationView wire projection).
+const RESULT_SHA256 = "d7a3f7ecfddb296c2a64e39769b9e5e168fef27e49e9df822762fb79201279cf";
 
 test("listConversations billed reads for the first two pages of a production-size inbox", async () => {
   const t = readTest().withIdentity({ email: ALLOWED_EMAIL });
@@ -32,7 +32,7 @@ test("listConversations billed reads for the first two pages of a production-siz
   expect(second.result.page).toHaveLength(73);
   expect([...first.result.page, ...second.result.page].filter((row) => row.kind === "thread")).toHaveLength(4);
   expect(first.errors + second.errors).toBe(0);
-  const rows = [...first.result.page, ...second.result.page].map(({ _id, _creationTime, accountId: _accountId, ...row }) => row);
+  const rows = [...first.result.page, ...second.result.page].map(({ _id, accountId: _accountId, ...row }) => row);
   expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe(RESULT_SHA256);
   expect(docs).toBeLessThanOrEqual(CEILING);
 }, 120_000);

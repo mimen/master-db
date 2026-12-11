@@ -10,6 +10,7 @@ import { todayCandidate, todayMode, todayQueue, todayRun, todayView, type TodayC
 
 import { sameSecret } from "./bridgeAuth";
 import { ruledOf } from "./conversationIdentity";
+import { expandFlags } from "./conversationView";
 import { listReader, stateOf, withConversationState } from "./queries";
 
 /**
@@ -173,11 +174,18 @@ export const todayCandidates = internalMutation({
       if (!mayBeCandidate(conversation, conversationState, now)) continue;
       const view = await withConversationState(ctx, conversation, read, conversationState);
       const platform = view.platform ?? "imessage";
-      const state = todayCandidateState({ ...view, platform, bulk: view.gmail?.bulk }, now);
+      const state = todayCandidateState({
+        platform,
+        flags: expandFlags(view.flags),
+        known: view.known ?? true,
+        isSpam: view.isSpam ?? false,
+        bulk: view.gmail?.bulk,
+        lastMessageAt: conversation.lastMessageAt,
+      }, now);
       if (!state) continue;
       page.push({
-        conversationId: view._id, title: view.displayName, isGroup: view.isGroup, kind: view.kind, platform, state,
-        lastMessageAt: view.lastMessageAt, unreadCount: view.unreadCount, ...(view.crm ? { crm: view.crm } : {}),
+        conversationId: view._id, title: view.displayName, isGroup: view.isGroup ?? false, kind: view.kind ?? "dm", platform, state,
+        lastMessageAt: conversation.lastMessageAt, unreadCount: view.unreadCount ?? 0, ...(view.crm ? { crm: view.crm } : {}),
       });
     }
     return { page, continueCursor: result.continueCursor, isDone: result.isDone };

@@ -17,13 +17,16 @@ test("isolated desk serves Convex chats, sends, receives, and updates live queri
   const conversation = chats.find((chat) => chat.primaryChatGuid === desk.chats.needs)!;
   expect(conversation).toMatchObject({
     displayName: "Alex Rivera",
-    flags: { pinned: true, unresponded: true, waiting: false },
+    flags: { pinned: true, unresponded: true },
   });
-  expect(chats.find((chat) => chat.primaryChatGuid === desk.chats.waiting)?.flags.waiting).toBe(true);
-  expect(chats.find((chat) => chat.primaryChatGuid === desk.chats.coldSms)?.flags.waiting).toBe(true);
-  expect(chats.find((chat) => chat.primaryChatGuid === desk.chats.unknown)).toMatchObject({
-    participants: [{ address: "+16195550999", name: null }],
+  expect(conversation.flags?.waiting).toBeUndefined();
+  expect(chats.find((chat) => chat.primaryChatGuid === desk.chats.waiting)?.flags?.waiting).toBe(true);
+  expect(chats.find((chat) => chat.primaryChatGuid === desk.chats.coldSms)?.flags?.waiting).toBe(true);
+  const unknownChat = chats.find((chat) => chat.primaryChatGuid === desk.chats.unknown);
+  expect(unknownChat).toMatchObject({
+    participants: [{ address: "+16195550999" }],
   });
+  expect(unknownChat?.participants[0]?.name).toBeUndefined();
 
   await desk.page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(desk.page.getByText("Alex Rivera", { exact: true }).first()).toBeVisible();

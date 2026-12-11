@@ -16,30 +16,20 @@ import {
 } from "./convex-adapters";
 import type { AgentChatSummary } from "./agent-api";
 
-const flags = { unresponded: true, waiting: false, unread: true, pinned: true, mutedUnresponded: false, archived: false };
+const flags = { unresponded: true, waiting: false, unread: true, pinned: true, mutedUnresponded: false };
 
 function conversation(overrides: Partial<ConvexConversation> = {}): ConvexConversation {
   return {
-    _id: "c1",
-    _creationTime: 1,
-    conversationKey: "dm:+15550001111",
+    _id: "c1" as ConvexConversation["_id"],
     primaryChatGuid: "iMessage;-;+15550001111",
-    chatGuids: ["iMessage;-;+15550001111", "SMS;-;+15550001111"],
     displayName: "Alex",
-    isGroup: false,
-    participants: [{ address: "+15550001111", name: "Alex" }],
-    lastMessage: { guid: "m1", text: "hi", dateCreated: 10, isFromMe: false, senderName: "Alex", hasAttachments: false },
-    lastMessageAt: 10,
-    isSpam: false,
-    hasGroupPhoto: false,
-    updatedAt: 10,
-    flags,
+    participants: [{ address: "+15550001111" }],
+    lastMessage: { guid: "m1", text: "hi", dateCreated: 10 },
+    flags: { unresponded: true, unread: true, pinned: true },
     unreadCount: 3,
-    known: true,
-    contactsAvailable: true,
-    searchNames: ["alex", "lex"],
+    searchNames: ["lex"],
     ...overrides,
-  } as ConvexConversation;
+  };
 }
 
 /** A row as Convex serves it: built flat, read the way comma/queries reads it. */

@@ -72,7 +72,8 @@ test("contact-rename: a contact rename shows in the list, Today, the thread and 
     (await request.post("/__fixture/convex", { data: { name, args } })).json() as Promise<Record<string, unknown>>;
   const alex = await read("comma/queries:resolveChat", { chatGuid: desk.chats.needs });
   const group = await read("comma/queries:resolveChat", { chatGuid: desk.chats.unreadGroup });
-  expect(alex).toMatchObject({ displayName: "Lex Rivera", known: true, participants: [{ name: "Lex Rivera" }] });
+  expect(alex).toMatchObject({ displayName: "Lex Rivera", participants: [{ address: "+16195550101" }] });
+  expect(alex.known).toBeUndefined();
   expect(group).toMatchObject({ lastMessage: { senderName: "Mae Patel" } });
   writeFileSync(join(evidence, "convex-readback.json"), JSON.stringify({ renames, alex, group }, null, 2));
 });

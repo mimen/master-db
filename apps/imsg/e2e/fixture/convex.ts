@@ -5,6 +5,7 @@ import type { Hono } from "hono";
 import type { GenericId, Infer } from "convex/values";
 import { isAiKind, type attachmentDoc, type conversationDoc, type draftView, type messageDoc, type scheduledDoc, type CommaOutboxLane, type CommaOutboxPayload, type CommaReaction, type CommaReactionState, type CommandResult } from "../../../../convex/schema/comma/validators";
 import { handleKey, imessage, routeFor } from "../../../../convex/comma/conversationIdentity";
+import { compactConversationView, type CompactConversationInput } from "../../../../convex/comma/conversationView";
 import { resolveConversationNames } from "../../../../convex/comma/names";
 import { formatAddress } from "../../shared/address";
 import { fixtureChatGuid, fixtureConversationId } from "../../shared/fixture-ids";
@@ -674,16 +675,31 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
         return [{ guid: a.guid, mimeType: a.mimeType ?? null, filename: a.filename ?? null, isImage, isVideo, dateCreated: message.dateCreated, thumbUrl: a.thumbUrl, originalUrl: a.originalUrl }];
       })).slice(0, cap);
     },
-    "comma/queries:listConversations": async (args) => paginate([...slackWorld.listed(), ...await conversations()], args.paginationOpts as Pagination),
-    "comma/queries:resolveChat": async (args) => (await conversations()).find((row) => row.primaryChatGuid === args.chatGuid) ?? null,
-    "comma/queries:getConversation": async (args) => slackWorld.owns(String(args.conversationId)) ? slackWorld.conversation(String(args.conversationId))
-      : mailWorld.owns(String(args.conversationId)) ? withLater(mailWorld.conversation(String(args.conversationId))!)
-      : (await conversations()).find((row) => row._id === args.conversationId) ?? null,
+    "comma/queries:listConversations": async (args) => {
+      const rows = [...slackWorld.listed(), ...await conversations()].map((row) =>
+        compactConversationView({ ...row, contactsAvailable: "contactsAvailable" in row ? row.contactsAvailable : true } as CompactConversationInput));
+      return paginate(rows, args.paginationOpts as Pagination);
+    },
+    "comma/queries:resolveChat": async (args) => {
+      const found = (await conversations()).find((row) => row.primaryChatGuid === args.chatGuid);
+      return found ? compactConversationView(found as CompactConversationInput) : null;
+    },
+    "comma/queries:getConversation": async (args) => {
+      const found = slackWorld.owns(String(args.conversationId)) ? slackWorld.conversation(String(args.conversationId))
+        : mailWorld.owns(String(args.conversationId)) ? withLater(mailWorld.conversation(String(args.conversationId))!)
+        : (await conversations()).find((row) => row._id === args.conversationId) ?? null;
+      return found ? compactConversationView({ ...found, contactsAvailable: "contactsAvailable" in found ? found.contactsAvailable : true } as CompactConversationInput) : null;
+    },
     "comma/queries:listMessages": async (args) => paginate(slackWorld.owns(String(args.conversationId)) ? slackWorld.messages(String(args.conversationId))
       : mailWorld.owns(String(args.conversationId)) ? mailWorld.messages(String(args.conversationId))
         : await messages(String(args.conversationId)), args.paginationOpts as Pagination),
-    "comma/later:listSnoozed": async () => (await conversations()).filter((row) => row.later?.snoozedUntil !== undefined),
-    "comma/queries:listEmailThreads": async (args) => paginate(mailWorld.threads().map(withLater), args.paginationOpts as Pagination),
+    "comma/later:listSnoozed": async () => (await conversations())
+      .filter((row) => row.later?.snoozedUntil !== undefined)
+      .map((row) => compactConversationView(row as CompactConversationInput)),
+    "comma/queries:listEmailThreads": async (args) => paginate(
+      mailWorld.threads().map((row) => compactConversationView(withLater(row) as CompactConversationInput)),
+      args.paginationOpts as Pagination,
+    ),
     "comma/queries:searchMessages": async (args) => {
       const text = String(args.query).trim();
       if (text.length < 2) return [];

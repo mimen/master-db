@@ -27,7 +27,8 @@ test("links group photo storage, projects URLs through all conversation reads an
   const storageId = await t.run((ctx) => ctx.storage.store(new Blob(["photo"], { type: "image/png" })));
   const photoUrl = await t.run((ctx) => ctx.storage.getUrl(storageId));
   expect(await t.mutation(internal.comma.groupPhotos.setGroupPhoto, { chatGuid: "SMS;+;group", guid: "photo-1", storageId })).toBe(true);
-  expect(await t.query(api.comma.queries.resolveChat, { chatGuid: "iMessage;+;group" })).toMatchObject({ groupPhotoGuid: "photo-1", groupPhotoUrl: photoUrl });
+  expect(await t.query(api.comma.queries.resolveChat, { chatGuid: "iMessage;+;group" })).toMatchObject({ groupPhotoUrl: photoUrl });
+  expect(await t.run((ctx) => ctx.db.get(id))).toMatchObject({ groupPhotoGuid: "photo-1" });
   expect(await t.query(api.comma.queries.getConversation, { conversationId: id })).toMatchObject({ groupPhotoUrl: photoUrl });
   const page = await t.query(api.comma.queries.listConversations, { paginationOpts: { numItems: 25, cursor: null } });
   expect(page.page[0].groupPhotoUrl).toBe(photoUrl);
@@ -36,8 +37,8 @@ test("links group photo storage, projects URLs through all conversation reads an
   expect((await t.query(api.comma.queries.getConversation, { conversationId: id }))?.groupPhotoUrl).not.toBe(photoUrl);
   expect(await t.mutation(internal.comma.groupPhotos.setGroupPhoto, { chatGuid: "iMessage;+;group", guid: null })).toBe(true);
   const cleared = await t.query(api.comma.queries.getConversation, { conversationId: id });
-  expect(cleared?.groupPhotoUrl).toBeNull();
-  expect(cleared?.hasGroupPhoto).toBe(false);
+  expect(cleared?.groupPhotoUrl).toBeUndefined();
+  expect(await t.run((ctx) => ctx.db.get(id))).toMatchObject({ hasGroupPhoto: false });
   expect(await t.run((ctx) => ctx.db.get(id))).not.toHaveProperty("groupPhotoGuid");
 });
 

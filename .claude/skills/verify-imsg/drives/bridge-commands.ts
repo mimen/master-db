@@ -89,8 +89,8 @@ test("mark read: the row menu clears the unread group and sends the receipt", as
   const sent = enqueued(page);
   const row = await markLaunchCrewRead(page);
   await expect(row).toHaveAttribute("aria-label", /^Launch Crew, (?!unread)/);
-  const conversation = () => convex<{ unreadCount: number; flags: { unread: boolean } }>(desk, "comma/queries:getConversation", { conversationId: fixtureConversationId(desk.chats.unreadGroup) });
-  await expect.poll(async () => (await conversation()).unreadCount).toBe(0);
+  const conversation = () => convex<{ unreadCount?: number; flags?: { unread?: true } }>(desk, "comma/queries:getConversation", { conversationId: fixtureConversationId(desk.chats.unreadGroup) });
+  await expect.poll(async () => (await conversation()).unreadCount ?? 0).toBe(0);
   await expect.poll(() => sent.map((payload) => payload.kind)).toEqual(["triage:markRead"]);
   // A failed receipt rolls the row back with a toast; give it time to show if it were coming.
   await page.waitForTimeout(500);
