@@ -67,24 +67,33 @@ jobs:
         id: tauri-apt-cache
         uses: actions/cache@v4
         with:
-          path: /tmp/tauri-debs
-          key: tauri-debs-v2-${{ runner.os }}-${{ steps.os-key.outputs.key }}
+          path: /tmp/tauri-apt
+          key: tauri-apt-v1-${{ runner.os }}-${{ steps.os-key.outputs.key }}
       - name: Install Linux Tauri system libraries
         run: |
           set -euo pipefail
-          mkdir -p /tmp/tauri-debs/partial
-          if [ "${{ steps.tauri-apt-cache.outputs.cache-hit }}" = "true" ] && ls /tmp/tauri-debs/*.deb >/dev/null 2>&1; then
-            sudo dpkg -i /tmp/tauri-debs/*.deb
-          else
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends \
-              -o APT::Keep-Downloaded-Packages=true \
-              -o Dir::Cache::archives=/tmp/tauri-debs \
+          mkdir -p /tmp/tauri-apt/archives/partial /tmp/tauri-apt/lists/partial
+          APT_OPTS=(
+            -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources
+            -o Dir::Etc::sourceparts=-
+            -o Dir::State::lists=/tmp/tauri-apt/lists
+            -o Dir::Cache::archives=/tmp/tauri-apt/archives
+          )
+          if [ "${{ steps.tauri-apt-cache.outputs.cache-hit }}" = "true" ] && ls /tmp/tauri-apt/archives/*.deb >/dev/null 2>&1; then
+            sudo apt-get install -y --no-download --no-install-recommends "${APT_OPTS[@]}" \
               libwebkit2gtk-4.1-dev \
               libgtk-3-dev \
               librsvg2-dev
-            rm -rf /tmp/tauri-debs/lock /tmp/tauri-debs/partial
-            sudo chown -R "$(id -u):$(id -g)" /tmp/tauri-debs
+          else
+            sudo apt-get update "${APT_OPTS[@]}"
+            sudo apt-get install -y --no-install-recommends "${APT_OPTS[@]}" \
+              -o APT::Keep-Downloaded-Packages=true \
+              libwebkit2gtk-4.1-dev \
+              libgtk-3-dev \
+              librsvg2-dev
+            sudo rm -rf /tmp/tauri-apt/archives/lock /tmp/tauri-apt/archives/partial \
+              /tmp/tauri-apt/lists/lock /tmp/tauri-apt/lists/partial
+            sudo chown -R "$(id -u):$(id -g)" /tmp/tauri-apt
           fi
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
