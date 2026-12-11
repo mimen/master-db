@@ -15,6 +15,10 @@ config.watchFolders = [path.resolve(__dirname, "..")];
 const webShims = {
   "react-native-reanimated": path.resolve(__dirname, "src/lib/reanimated.web.tsx"),
   "react-native-worklets": path.resolve(__dirname, "src/lib/worklets.web.ts"),
+  "expo-router/entry": path.resolve(__dirname, "src/lib/web-router/entry.web.tsx"),
+  "expo-router/entry-classic": path.resolve(__dirname, "src/lib/web-router/entry.web.tsx"),
+  "expo-router": path.resolve(__dirname, "src/lib/web-router/index.web.tsx"),
+  "expo-router/react-navigation": path.resolve(__dirname, "src/lib/web-router/react-navigation.web.tsx"),
 };
 
 const fixtures = process.env.IMSG_VISUAL_FIXTURE === "1"
