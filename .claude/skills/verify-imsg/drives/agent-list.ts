@@ -203,7 +203,7 @@ test("agent-list: badges in every lens, agent rows in Needs you, the Agents tab,
 
   const alex = fixtureConversationId(desk.chats.needs);
   const alexChats = () => convex<Summary[]>("comma/agent:chatsFor", { conversationId: alex });
-  const owesAlex = async () => (await convex<{ flags: { unresponded: boolean } }>("comma/queries:getConversation", { conversationId: alex })).flags.unresponded;
+  const owesAlex = async () => (await convex<{ flags?: { unresponded?: true } }>("comma/queries:getConversation", { conversationId: alex })).flags?.unresponded === true;
   await row("Alex Rivera").click();
   await page.keyboard.press("Meta+e");
   await expect.poll(owesAlex, "the bridge settled Alex").toBe(false);

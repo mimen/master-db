@@ -2,6 +2,7 @@ import { v, type GenericId, type Infer } from "convex/values";
 
 import {
   conversationCrmView,
+  conversationFields,
   gmailThreadFields,
   laterView,
   type CommaConversationKind,
@@ -51,12 +52,7 @@ export const conversationView = v.object({
   platform: v.optional(v.union(v.literal("slack"), v.literal("gmail"))),
   accountId: v.optional(v.id("comma_accounts")),
   primaryChatGuid: v.optional(v.string()),
-  slack: v.optional(v.object({
-    channel: v.string(),
-    threadTs: v.optional(v.string()),
-    following: v.optional(v.boolean()),
-    inChannel: v.optional(v.boolean()),
-  })),
+  slack: conversationFields.slack,
   gmail: v.optional(gmailThreadFields),
   displayName: v.string(),
   /** Omitted when "dm" (default). */
