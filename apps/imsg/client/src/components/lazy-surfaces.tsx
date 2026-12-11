@@ -61,12 +61,9 @@ export const RowPan = deferred(
   () => import("@/components/row-pan").then((m) => m.RowPan),
   ({ children }: ComponentProps<typeof RowPanComponent>) => <>{children}</>,
 );
-/**
- * Off the first-visit path: the tray shows only on a long-press or right-click and the release banners only
- * when a new build is out. The tray's chunk loads at boot, like the thread's, so it is in before the first press.
- */
+/** Off the first-visit path: loads on first long-press or right-click. */
 export const TapbackTray = deferred(() => import("@/components/tapback-tray").then((m) => m.TapbackTray), () => <></>);
-/** Mounted closed under every list; loads on first open instead of on cold boot. */
+/** Loads on first filter open instead of on cold boot, then stays mounted so close animations finish. */
 export const ConversationFiltersPanel = deferred(
   () => import("@/components/conversation-filters-panel").then((m) => m.ConversationFiltersPanel),
   () => <></>,

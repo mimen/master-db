@@ -20,9 +20,11 @@ export function useLightbox(): OpenLightbox {
 export function LightboxProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<LightboxMedia[]>([]);
   const [index, setIndex] = useState(0);
+  const [mounted, setMounted] = useState(false);
 
   const open = useCallback<OpenLightbox>((media, start) => {
     if (media.length === 0) return;
+    setMounted(true);
     setItems(media);
     setIndex(Math.max(0, start));
   }, []);
@@ -36,7 +38,7 @@ export function LightboxProvider({ children }: { children: React.ReactNode }) {
   return (
     <LightboxContext.Provider value={open}>
       {children}
-      {items.length > 0 && <LightboxModal items={items} index={index} onClose={close} onNavigate={go} />}
+      {mounted && <LightboxModal items={items} index={index} onClose={close} onNavigate={go} />}
     </LightboxContext.Provider>
   );
 }
