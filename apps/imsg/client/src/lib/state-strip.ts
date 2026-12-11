@@ -1,8 +1,7 @@
 import { settleActionFor } from "@shared/chat-state";
 import type { ChatSummary, Message } from "@shared/types";
-import { differenceInCalendarDays } from "date-fns/differenceInCalendarDays";
-import { format } from "date-fns/format";
 
+import { differenceInCalendarDays, formatMonthDay, formatWeekday } from "@/lib/date-format";
 import { compactAge } from "@/lib/turn-age";
 
 export type StripTone = "turn" | "waiting" | "settled";
@@ -36,8 +35,9 @@ export function relativeDay(at: number, now: number): string {
   const days = differenceInCalendarDays(now, at);
   if (days <= 0) return "today";
   if (days === 1) return "yesterday";
-  if (days < 7) return format(at, "EEEE");
-  return format(at, "MMM d");
+  const d = new Date(at);
+  if (days < 7) return formatWeekday(d);
+  return formatMonthDay(d);
 }
 
 /** What brings a settled conversation back, in its platform's own word. */

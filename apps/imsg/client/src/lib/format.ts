@@ -1,48 +1,55 @@
-import { format } from "date-fns/format";
-import { isSameDay } from "date-fns/isSameDay";
-import { isSameWeek } from "date-fns/isSameWeek";
-import { isToday } from "date-fns/isToday";
-import { isYesterday } from "date-fns/isYesterday";
-import { differenceInCalendarDays } from "date-fns/differenceInCalendarDays";
+import {
+  differenceInCalendarDays,
+  formatFullDay,
+  formatMonthDay,
+  formatShortNumericDate,
+  formatThreadDateTime,
+  formatTime12h,
+  formatWeekday,
+  isSameDay,
+  isSameWeek,
+  isToday,
+  isYesterday,
+} from "./date-format";
 
 export function formatListTimestamp(ms: number): string {
   const d = new Date(ms);
-  if (isToday(d)) return format(d, "h:mm a");
+  if (isToday(d)) return formatTime12h(d);
   if (isYesterday(d)) return "Yesterday";
-  if (isSameWeek(d, new Date())) return format(d, "EEEE");
-  return format(d, "M/d/yy");
+  if (isSameWeek(d, new Date())) return formatWeekday(d);
+  return formatShortNumericDate(d);
 }
 
 export function formatDayDivider(ms: number): string {
   const d = new Date(ms);
   if (isToday(d)) return "Today";
   if (isYesterday(d)) return "Yesterday";
-  return format(d, "EEEE, MMMM d");
+  return formatFullDay(d);
 }
 
 /** A thread's date separator: the day, then the time its first message arrived ("Friday 8:12 PM"). */
 export function formatThreadTime(ms: number, now = Date.now()): string {
   const d = new Date(ms);
-  const time = format(d, "h:mm a");
+  const time = formatTime12h(d);
   const days = differenceInCalendarDays(now, d);
   if (days === 0) return `Today ${time}`;
   if (days === 1) return `Yesterday ${time}`;
-  if (days < 7) return `${format(d, "EEEE")} ${time}`;
-  return format(d, "EEE, MMM d 'at' h:mm a");
+  if (days < 7) return `${formatWeekday(d)} ${time}`;
+  return formatThreadDateTime(d);
 }
 
 /** The read receipt's time: a clock time today, a weekday this week, else a date ("Read Friday"). */
 export function formatReceiptTime(ms: number, now = Date.now()): string {
   const d = new Date(ms);
   const days = differenceInCalendarDays(now, d);
-  if (days === 0) return format(d, "h:mm a");
+  if (days === 0) return formatTime12h(d);
   if (days === 1) return "Yesterday";
-  if (days < 7) return format(d, "EEEE");
-  return format(d, "MMM d");
+  if (days < 7) return formatWeekday(d);
+  return formatMonthDay(d);
 }
 
 export function formatBubbleTime(ms: number): string {
-  return format(new Date(ms), "h:mm a");
+  return formatTime12h(new Date(ms));
 }
 
 export function sameDay(a: number, b: number): boolean {
