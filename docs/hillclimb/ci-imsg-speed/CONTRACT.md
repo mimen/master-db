@@ -1,0 +1,28 @@
+# Hill: `Validate imsg` CI speed and zero flakes
+
+- **Outcome.** How long a Comma PR waits for `Validate imsg` on GitHub Actions from attempt start to green, with zero first-attempt flakes or runner-acquisition failures. Measured directly on real GitHub Actions runs via `python3 docs/hillclimb/ci-imsg-speed/measure.py`.
+- **Metric.** Single-attempt `Validate imsg` wall-clock seconds on GitHub Actions (`run_started_at` to latest job `completed_at`, including runner queueing), lower is better, in seconds (`s`). Tracked alongside queue wait (`queue_s`), job execution (`exec_s`), attempt failure count (`errors`), and end-to-end PR wait to green.
+- **Shape.** Climb. One hypothesis per vertical `[CI-IMSG]` PR, measured across at least 3 real GitHub Actions runs per PR, kept or reverted whole.
+- **Harness.** `python3 docs/hillclimb/ci-imsg-speed/measure.py`, version 1 at baseline `6a501586`. Queries GitHub Actions API `/actions/runs/{id}/attempts/{att}` and `/jobs`, prints per-attempt `wall_s`, `queue_s`, `exec_s`, job conclusions, `attempts`, `passed`, and `errors`, then prints the median `wall_s` on the last line. Work-done verification confirms every run executes all 246 discovered Playwright fixture tests across 52 spec files (226 passed, 20 skipped `COMPOSE_SHOTS` screenshot generators, 0 failed), `scripts/bundle-size.ratchet.ts`, and `cargo test --manifest-path apps/imsg/desktop/src-tauri/Cargo.toml`.
+- **Case.** Real PR and workflow runs of `.github/workflows/validate-imsg.yml` on `mimen/master-db` against the full `apps/imsg` fixture build, bundle-size ratchet, 52-file Playwright suite, and Tauri desktop guard tests.
+- **Baseline.** At `origin/main` `6a501586` (fixed 10 pre-climb non-cancelled runs `48344526699`..`48432630808`, 17 total attempts):
+  - Single-attempt wall-clock (8 passing attempts): **median 1,215.0s (20.3 min)**, range 877.0s–1,282.0s (`queue_s` median 311.0s, `exec_s` median 938.5s).
+  - End-to-end PR wait to green (8 eventually-green runs, including retries after flakes and queue timeouts): **median 1,829.5s (30.5 min)**, range 1,184s–5,978s (last 4 runs: 1,798s, 2,217s, 1,282s, 1,277s; 2 of 4 failed on attempt 1).
+  - Reliability: **9 of 17 attempts failed** (5 `macos-latest` runner-acquisition timeouts, 4 Playwright failures including `ratchet.playwright.ts:342` at 54.0 ms > 50 ms).
+  - Per-step medians on passing `macos-latest` runs (`n=11`): `Fixture browser suite` 678s (8s Chromium install + 670s serial tests at `workers: 1`), `Test desktop production guard` (`cargo test`) 115s, `Build fixture web export` 85s, `Install locked dependencies` 17s, `First-visit JS size ratchet` <1s, checkout/setup ~10s.
+  - Noise floor: `exec_s` range 675s–984s (±155s on `macos-latest`); `wall_s` range 877s–1,282s (±203s including macOS queue variance). On `ubuntu-latest` the noise floor is re-measured over >=3 identical runs after H1.
+  - Headroom: >915s from single-attempt median (1,215s) and >1,500s from end-to-end median (1,830s) to the <300s (5 min) target.
+  - Smallest win kept: >30s wall-clock reduction (or outside the runner's measured noise floor across >=3 real CI runs), or elimination of a proven failure mode / flake with zero wall-clock regression.
+- **Guardrails.**
+  - Zero dropped or skipped assertions across all 52 Playwright fixture spec files (226 active tests pass on every PR; only the 20 `COMPOSE_SHOTS` screenshot generators stay skipped as on `main`).
+  - Zero loosened timing or render ratchets (all 50 ms ratchets remain `<= 50` ms; `bundle-size.ratchet.ts` ceiling unchanged).
+  - `cargo test --manifest-path apps/imsg/desktop/src-tauri/Cargo.toml` runs all desktop guard tests on every PR.
+  - `.github/workflows/deploy-imsg.yml` behavior unchanged; no production writes and no Convex deploy.
+- **Regression gate.** Local `bun run typecheck:imsg && bun run lint:imsg && bun run test:imsg` (1,628/1,628 green at `6a501586`) plus `Validate imsg` green on >=3 real GitHub Actions runs per PR with 0 errors.
+- **Forbidden shortcuts.**
+  - Never weaken, raise, or skip any Playwright assertion, ratchet ceiling, or spec file.
+  - Never drop `bundle-size.ratchet.ts` or `cargo test` from `Validate imsg`.
+  - Never use `--no-verify`, `--admin`, or push to `main`.
+  - Never claim a timing win without >=3 real GitHub Actions runs confirming both speed and full work count.
+  - Never modify `deploy-imsg.yml` or touch production / Convex deployments.
+- **Stop.** `Validate imsg` median wall-clock **under 300s (5 min)** with **0 flakes across >=5 consecutive real CI runs**, zero dropped assertions, and at least 4 vertical `[CI-IMSG]` PR attempts logged in `decisions.tsv`.
