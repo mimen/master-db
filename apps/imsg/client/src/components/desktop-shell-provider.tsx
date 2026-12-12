@@ -1,12 +1,11 @@
 import { router, useGlobalSearchParams, usePathname } from "expo-router";
 import type { JSX, ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { StyleSheet, View } from "react-native";
 
 import {
   createDesktopShellStore,
   DesktopShellContext,
-  type MessagesRailState,
   type MessagesWorkspaceActions,
 } from "@/components/desktop-shell-context";
 import { DesktopUtilityPane } from "@/components/desktop-split";
@@ -28,6 +27,7 @@ import { MessagesWorkspace } from "@/components/messages-workspace";
 import { OverlayShell } from "@/components/overlay-shell";
 import { useAgentEnabled } from "@/hooks/use-agent";
 import { useAgentToasts } from "@/hooks/use-agent-toasts";
+import { useChatDirectory } from "@/hooks/use-chat-directory";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
 import { useTheme } from "@/hooks/use-theme";
 import { onOpenAgentPane } from "@/lib/agent-pane";
@@ -35,8 +35,7 @@ import { useMailSelection } from "@/lib/mail-selection";
 import { onOpenChatInfo } from "@/lib/chat-info";
 import { DEFAULT_INBOX_FILTERS } from "@/lib/inbox-model";
 import { lensFilters } from "@/lib/palette/saved-views";
-import { WANTS_YOU } from "@shared/agent-attention";
-import type { ConversationId } from "@shared/types";
+import type { ChatSummary, ConversationId, StateFilter, TypeFilter } from "@shared/types";
 import {
   createInitialDesktopShellState,
   INITIAL_DESKTOP_SHELL_STATE,
@@ -70,6 +69,33 @@ const SETTINGS_PANE_WIDTH = 640;
 /** A transcript with question cards reads poorly at the 312 minimum. */
 const AGENT_PANE_WIDTH = 420;
 
+/** Mounted only while the palette is open so directory updates do not re-render the desktop shell. */
+function PaletteOverlay({
+  onClose,
+  onOpenChat,
+  onApplyState,
+  onApplyType,
+  onShowHelp,
+}: {
+  readonly onClose: () => void;
+  readonly onOpenChat: (chat: ChatSummary) => void;
+  readonly onApplyState: (next: StateFilter) => void;
+  readonly onApplyType: (next: TypeFilter) => void;
+  readonly onShowHelp: () => void;
+}): JSX.Element {
+  const chats = useChatDirectory() ?? [];
+  return (
+    <CommandPalette
+      chats={chats}
+      onClose={onClose}
+      onOpenChat={onOpenChat}
+      onApplyState={onApplyState}
+      onApplyType={onApplyType}
+      onShowHelp={onShowHelp}
+    />
+  );
+}
+
 /** Its own component so each agent list update re-renders only this, not the shell. */
 function AgentToasts({ lookingAt }: { readonly lookingAt: string | null }): null {
   useAgentToasts(lookingAt);
@@ -94,8 +120,18 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
   const params = useGlobalSearchParams() as DesktopRouteParams;
   const { wide } = useLayoutMode();
   const theme = useTheme();
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [paletteOpen, setPaletteOpenState] = useState(false);
+  const [helpOpen, setHelpOpenState] = useState(false);
+  const paletteOpenRef = useRef(false);
+  const helpOpenRef = useRef(false);
+  const setPaletteOpen = useCallback((open: boolean): void => {
+    paletteOpenRef.current = open;
+    setPaletteOpenState(open);
+  }, []);
+  const setHelpOpen = useCallback((open: boolean): void => {
+    helpOpenRef.current = open;
+    setHelpOpenState(open);
+  }, []);
   const [store] = useState(() => {
     const initialProjection = desktopProjection(pathname, params);
     return createDesktopShellStore(initialProjection ? createInitialDesktopShellState(initialProjection) : INITIAL_DESKTOP_SHELL_STATE);
@@ -109,12 +145,7 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
     () => desktopProjection(pathname, routeParams, state.activeWorkspace),
     [pathname, routeParams, state.activeWorkspace],
   );
-  const [messagesRail, setMessagesRail] = useState<MessagesRailState>({
-    allChats: [],
-    counts: null,
-    state: "unresponded",
-    type: DEFAULT_INBOX_FILTERS.type,
-  });
+  const projectionKindRef = useRef(projection?.kind);
   const messagesActions = useRef<MessagesWorkspaceActions | null>(null);
   const activeWorkspace = projection?.workspace ?? state.activeWorkspace;
   // Contacts mounts on first visit, then stays mounted. Its people list is about 440 KB that
@@ -127,34 +158,14 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
   const shellOwnsRoute = wide && projection !== null;
   const agentEnabled = useAgentEnabled();
   const mailSelection = useMailSelection();
-  const agentOpen = useRef(false);
   // A pane hidden by a stale runner or the setting closes for real, so Esc and ⌘W are not spent on it.
   const agentHidden = state.utility?.kind === "agent" && !agentEnabled;
   useEffect(() => {
     if (agentHidden) dispatch({ type: "utility/closed" });
-  }, [agentHidden]);
-  // Opening a conversation whose agent wants the user opens its pane, as does any pick in the Agents
-  // lens. The pane then shows the most urgent chat, the one the row's badge names. Focus stays where
-  // the open put it, so j/k keeps walking the list. Any pane already open, Settings or chat info
-  // included, stays put.
-  const selectedId = state.messages.selection?.conversationId;
-  const autoOpen = useRef({ wide: false, agentEnabled, rail: messagesRail, utilityOpen: false });
-  // Synced in an effect, not during render: a render-phase ref write makes the React Compiler skip this
-  // provider, and then every shell render re-renders both workspaces. Declared first, so it runs first.
-  useEffect(() => {
-    agentOpen.current = state.utility?.kind === "agent";
-    autoOpen.current = { wide: wide && projection !== null, agentEnabled, rail: messagesRail, utilityOpen: state.utility !== null };
-  });
-  useEffect(() => {
-    const { wide: shellWide, agentEnabled: enabled, rail, utilityOpen } = autoOpen.current;
-    if (!shellWide || !enabled || !selectedId || utilityOpen) return;
-    const agent = rail.allChats.find((chat) => chat.conversationId === selectedId)?.agent;
-    if (agent && (rail.state === "agents" || WANTS_YOU.has(agent.attention))) {
-      dispatch({ type: "utility/toggled", utility: { kind: "agent", workspace: "messages" } });
-    }
-  }, [selectedId]);
+  }, [agentHidden, dispatch]);
 
   useEffect(() => {
+    projectionKindRef.current = projection?.kind;
     if (projection === null) {
       if (wide) {
         dispatch({ type: "utility/closed" });
@@ -162,7 +173,7 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
       return;
     }
     dispatch({ type: "route/committed", route: projection });
-  }, [projection, wide]);
+  }, [projection, wide, dispatch]);
 
   useEffect(() => {
     if (!wide) return;
@@ -175,40 +186,46 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
     };
   }, [wide]);
 
+  const handleOpenChatInfo = useEffectEvent((conversationId: ConversationId) => {
+    dispatch({
+      type: "utility/toggled",
+      utility: { kind: "chat-info", workspace: "messages", conversationId },
+    });
+  });
+  const handleOpenPerson = useEffectEvent((target: { readonly address: string; readonly name?: string; readonly backConversation?: ConversationId }) => {
+    dispatch({
+      type: "utility/toggled",
+      utility: utilityForPerson(
+        activeWorkspace,
+        { address: target.address, name: target.name },
+        activeWorkspace === "messages" ? target.backConversation : undefined,
+      ),
+    });
+  });
+  const handleOpenScheduled = useEffectEvent(() => {
+    dispatch({
+      type: "utility/toggled",
+      utility: { kind: "scheduled", workspace: activeWorkspace },
+    });
+  });
+  const handleOpenSettings = useEffectEvent(() => {
+    dispatch({
+      type: "utility/toggled",
+      utility: { kind: "settings", workspace: activeWorkspace },
+    });
+  });
+  const handleOpenAgent = useEffectEvent(() => {
+    if (store.getState().utility?.kind === "agent") return;
+    dispatch({ type: "utility/toggled", utility: { kind: "agent", workspace: activeWorkspace === "mail" ? "mail" : "messages" } });
+  });
+
   useEffect(() => {
     if (!shellOwnsRoute) return;
-    const stopChatInfo = onOpenChatInfo((conversationId) => {
-      dispatch({
-        type: "utility/toggled",
-        utility: { kind: "chat-info", workspace: "messages", conversationId },
-      });
-    });
-    const stopPerson = onOpenPersonPane((target) => {
-      dispatch({
-        type: "utility/toggled",
-        utility: utilityForPerson(
-          activeWorkspace,
-          { address: target.address, name: target.name },
-          activeWorkspace === "messages" ? target.backConversation : undefined,
-        ),
-      });
-    });
-    const stopScheduled = onOpenScheduledPane(() => {
-      dispatch({
-        type: "utility/toggled",
-        utility: { kind: "scheduled", workspace: activeWorkspace },
-      });
-    });
-    const stopSettings = onOpenSettingsPane(() => {
-      dispatch({
-        type: "utility/toggled",
-        utility: { kind: "settings", workspace: activeWorkspace },
-      });
-    });
-    const stopAgent = onOpenAgentPane(() => {
-      if (agentOpen.current) return;
-      dispatch({ type: "utility/toggled", utility: { kind: "agent", workspace: activeWorkspace === "mail" ? "mail" : "messages" } });
-    });
+    const stopChatInfo = onOpenChatInfo(handleOpenChatInfo);
+    const stopPerson = onOpenPersonPane(handleOpenPerson);
+    const stopScheduled = onOpenScheduledPane(handleOpenScheduled);
+    const stopSettings = onOpenSettingsPane(handleOpenSettings);
+    const stopAgent = onOpenAgentPane(handleOpenAgent);
     return () => {
       stopAgent();
       stopChatInfo();
@@ -216,31 +233,23 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
       stopScheduled();
       stopSettings();
     };
-  }, [activeWorkspace, shellOwnsRoute]);
+  }, [shellOwnsRoute]);
 
   const registerMessagesActions = useCallback((actions: MessagesWorkspaceActions | null): void => {
     messagesActions.current = actions;
   }, []);
-  const reportMessagesRail = useCallback((next: MessagesRailState): void => {
-    setMessagesRail(next);
-  }, []);
-  const openPalette = useCallback((): void => setPaletteOpen(true), []);
-  const openHelp = useCallback((): void => setHelpOpen(true), []);
-  // The callbacks below read this, so they stay stable and the context never changes.
-  const latest = useRef({ activeWorkspace, helpOpen, paletteOpen, projectionKind: projection?.kind });
-  useEffect(() => {
-    latest.current = { activeWorkspace, helpOpen, paletteOpen, projectionKind: projection?.kind };
-  });
+  const openPalette = useCallback((): void => setPaletteOpen(true), [setPaletteOpen]);
+  const openHelp = useCallback((): void => setHelpOpen(true), [setHelpOpen]);
   const closeProjectedRoute = useCallback((): void => {
     if (router.canGoBack()) router.back();
-    else router.replace(workspacePath(latest.current.activeWorkspace));
-  }, []);
+    else router.replace(workspacePath(store.getState().activeWorkspace));
+  }, [store]);
   const closeTopSurface = useCallback((): boolean => {
-    if (latest.current.helpOpen) {
+    if (helpOpenRef.current) {
       setHelpOpen(false);
       return true;
     }
-    if (latest.current.paletteOpen) {
+    if (paletteOpenRef.current) {
       setPaletteOpen(false);
       return true;
     }
@@ -249,21 +258,22 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
       return true;
     }
     return false;
-  }, [closeProjectedRoute, store]);
+  }, [closeProjectedRoute, setHelpOpen, setPaletteOpen, store]);
   const closeUtility = useCallback((): void => {
     dispatch({ type: "utility/closed" });
-    if (latest.current.projectionKind === "utility") closeProjectedRoute();
+    if (projectionKindRef.current === "utility") closeProjectedRoute();
   }, [closeProjectedRoute, dispatch]);
+
+  const closeContactsPanel = useEffectEvent((): boolean => {
+    if (closeTopSurface() || runEscapeClosers()) return true;
+    if (!store.getState().utility) return false;
+    dispatch({ type: "utility/closed" });
+    if (projection?.kind === "utility") router.replace(workspacePath(activeWorkspace));
+    return true;
+  });
 
   useEffect(() => {
     if (!shellOwnsRoute || activeWorkspace !== "contacts") return;
-    const closeContactsPanel = (): boolean => {
-      if (closeTopSurface() || runEscapeClosers()) return true;
-      if (!state.utility) return false;
-      dispatch({ type: "utility/closed" });
-      if (projection?.kind === "utility") router.replace(workspacePath(activeWorkspace));
-      return true;
-    };
     setKeyboardRuntime({
       openPalette,
       openNewMessage: () => router.push({ pathname: "/new-chat", params: { workspace: "contacts" } }),
@@ -282,7 +292,7 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
       closePanel: closeContactsPanel,
     });
     return () => setKeyboardRuntime(null);
-  }, [activeWorkspace, closeTopSurface, openHelp, openPalette, projection?.kind, shellOwnsRoute, state.utility]);
+  }, [activeWorkspace, openHelp, openPalette, shellOwnsRoute]);
 
   const context = useMemo(
     () => ({
@@ -293,9 +303,8 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
       openHelp,
       openPalette,
       registerMessagesActions,
-      reportMessagesRail,
     }),
-    [store, closeTopSurface, closeUtility, dispatch, openHelp, openPalette, registerMessagesActions, reportMessagesRail],
+    [store, closeTopSurface, closeUtility, dispatch, openHelp, openPalette, registerMessagesActions],
   );
   const utilityIsGlobal = state.utility?.kind === "scheduled" || state.utility?.kind === "settings";
   // In Mail the pane follows the open email thread, fed the same way a chat feeds it.
@@ -449,8 +458,7 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
               card={false}
               cardStyle={styles.paletteCard}
             >
-              <CommandPalette
-                chats={[...messagesRail.allChats]}
+              <PaletteOverlay
                 onClose={() => setPaletteOpen(false)}
                 onOpenChat={(chat) => messagesActions.current?.openChat(chat)}
                 onApplyState={(next) => {
@@ -465,7 +473,7 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
                   messagesActions.current?.applyType(next);
                   dispatch({
                     type: "messages/filters-changed",
-                    filters: { state: messagesRail.state, type: next },
+                    filters: { state: store.getState().messages.filters.state, type: next },
                   });
                   if (activeWorkspace !== "messages") router.replace("/");
                 }}

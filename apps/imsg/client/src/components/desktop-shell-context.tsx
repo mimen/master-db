@@ -1,15 +1,8 @@
-import type { ChatSummary, StateCounts, StateFilter, TypeFilter } from "@shared/types";
+import type { ChatSummary, StateFilter, TypeFilter } from "@shared/types";
 import { createContext, useContext, useSyncExternalStore } from "react";
 
 import { INITIAL_DESKTOP_SHELL_STATE, reduceDesktopShell } from "@/lib/desktop-coordinator/reducer";
 import type { DesktopShellAction, DesktopShellState } from "@/lib/desktop-coordinator/types";
-
-export interface MessagesRailState {
-  readonly allChats: readonly ChatSummary[];
-  readonly counts: StateCounts | null;
-  readonly state: StateFilter;
-  readonly type: TypeFilter;
-}
 
 export interface MessagesWorkspaceActions {
   readonly applyState: (state: StateFilter) => void;
@@ -53,7 +46,6 @@ export interface DesktopShellContextValue {
   readonly openHelp: () => void;
   readonly openPalette: () => void;
   readonly registerMessagesActions: (actions: MessagesWorkspaceActions | null) => void;
-  readonly reportMessagesRail: (state: MessagesRailState) => void;
 }
 
 export const DesktopShellContext = createContext<DesktopShellContextValue | null>(null);

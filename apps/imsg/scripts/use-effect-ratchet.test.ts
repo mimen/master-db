@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 
-export const CEILING_USE_EFFECT = 184;
+export const CEILING_USE_EFFECT = 173;
 export const CEILING_USE_LAYOUT_EFFECT = 8;
 
 /**
@@ -46,7 +46,7 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/conversations/use-conversation-list-keyboard.ts": [2, 0],
   "components/conversations/use-conversation-list-viewport.ts": [2, 0],
   "components/conversations/use-conversation-search.ts": [2, 0],
-  "components/desktop-shell-provider.tsx": [8, 0],
+  "components/desktop-shell-provider.tsx": [5, 0],
   "components/desktop-split.tsx": [1, 0],
   "components/empty-state.tsx": [1, 0],
   "components/forward-content.tsx": [1, 0],
@@ -54,7 +54,7 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/lazy-surfaces.tsx": [1, 0],
   "components/link-preview-card.tsx": [1, 0],
   "components/mail-workspace.tsx": [9, 0],
-  "components/messages-workspace.tsx": [15, 0],
+  "components/messages-workspace.tsx": [7, 0],
   "components/motion/blur-swap.tsx": [1, 1],
   "components/motion/collapse.tsx": [1, 0],
   "components/motion/liquid-tabs.tsx": [1, 0],
