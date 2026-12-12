@@ -91,8 +91,10 @@ export function MessagesWorkspace({
   // Opening a conversation whose agent wants the user opens its pane, as does any pick in the Agents
   // lens. Focus stays where the open put it, so j/k keeps walking the list. Any pane already open stays put.
   const maybeAutoOpenAgent = useCallback((agent: ChatSummary["agent"] | undefined): void => {
-    if (!wide || !active || !agentEnabled || store.getState().utility !== null) return;
-    const currentState = store.getState().messages.filters.state;
+    const shell = store.getState();
+    if (!wide || !agentEnabled || shell.utility !== null) return;
+    if (!active && shell.activeWorkspace !== "messages") return;
+    const currentState = shell.messages.filters.state;
     if (agent && (currentState === "agents" || WANTS_YOU.has(agent.attention))) {
       dispatch({ type: "utility/toggled", utility: { kind: "agent", workspace: "messages" } });
     }
@@ -132,12 +134,30 @@ export function MessagesWorkspace({
     router.replace(conversationRoute(selection.conversationId, selection.jumpTarget));
   });
 
+  const handleShellSelectionChange = useEffectEvent((conversationId: ConversationId) => {
+    const agent = allChats.find((chat) => chat.conversationId === conversationId)?.agent;
+    maybeAutoOpenAgent(agent);
+  });
+
   // Wide-mode overlays (and the Contacts tab's "message them" action)
-  // publish chats to open here instead of navigating.
+  // publish chats to open here instead of navigating. Also watch route-driven
+  // shell selection changes (e.g. Forward or browser back/forward) so an agent
+  // wanting attention auto-opens its pane.
   useEffect(() => {
     if (!wide) return;
-    return onSelectChat(handleSelectChatEvent);
-  }, [wide]);
+    let lastConversationId = store.getState().messages.selection?.conversationId ?? null;
+    const offSelectChat = onSelectChat(handleSelectChatEvent);
+    const offStore = store.subscribe(() => {
+      const nextId = store.getState().messages.selection?.conversationId ?? null;
+      if (nextId === lastConversationId) return;
+      lastConversationId = nextId;
+      if (nextId !== null) handleShellSelectionChange(nextId);
+    });
+    return () => {
+      offSelectChat();
+      offStore();
+    };
+  }, [wide, store]);
 
   const applyStateAction = useEffectEvent((next: StateFilter) => {
     const nextType = lensFilters(next, DEFAULT_INBOX_FILTERS.type).type;

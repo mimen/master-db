@@ -2,6 +2,8 @@ import { useSyncExternalStore, type ComponentProps, type ComponentType, type JSX
 import { StyleSheet, View } from "react-native";
 
 import type { RowPan as RowPanComponent } from "@/components/row-pan";
+import { clearPickRequest } from "@/lib/later";
+import { showToast } from "@/lib/toast";
 
 /**
  * Surfaces off the first-paint path load as their own web chunks. Until the chunk arrives the
@@ -12,6 +14,7 @@ import type { RowPan as RowPanComponent } from "@/components/row-pan";
 function deferred<P extends object>(
   load: () => Promise<ComponentType<P>>,
   Fallback: (props: P) => JSX.Element = () => <View style={styles.fill} />,
+  onLoadError?: () => void,
 ) {
   let loaded: ComponentType<P> | null = null;
   let pending: Promise<ComponentType<P>> | null = null;
@@ -30,7 +33,11 @@ function deferred<P extends object>(
     ));
   const subscribe = (listener: () => void): (() => void) => {
     listeners.add(listener);
-    if (!loaded) void preload().catch(() => undefined);
+    if (!loaded) {
+      void preload().catch(() => {
+        onLoadError?.();
+      });
+    }
     return () => {
       listeners.delete(listener);
     };
@@ -56,7 +63,14 @@ export const NewChatContent = deferred(() => import("@/components/new-chat-conte
 export const PersonContent = deferred(() => import("@/components/person-content").then((m) => m.PersonContent));
 export const ScheduledContent = deferred(() => import("@/components/scheduled-content").then((m) => m.ScheduledContent));
 /** Loaded on first "Pick date…" tap so LaterPicker and ScheduleEditor stay off the first-visit bundle. */
-export const LaterPicker = deferred(() => import("@/components/later-picker").then((m) => m.LaterPicker), () => <></>);
+export const LaterPicker = deferred(
+  () => import("@/components/later-picker").then((m) => m.LaterPicker),
+  () => <></>,
+  () => {
+    clearPickRequest();
+    showToast("Couldn't open date picker. Try again.");
+  },
+);
 export const SearchContent = deferred(() => import("@/components/search-content").then((m) => m.SearchContent));
 /** A conversation opens right after the list paints, so its chunk starts loading at boot. */
 export const ThreadView = deferred(() => import("@/components/thread-view").then((m) => m.ThreadView));

@@ -36,9 +36,7 @@ function subscribePreview(
     fetchLinkPreview({ url })
       .then((data) => {
         cache.set(url, data);
-      }, () => {
-        cache.set(url, null);
-      })
+      }, () => undefined)
       .finally(() => {
         inFlight.delete(url);
         notifyPreview(url);

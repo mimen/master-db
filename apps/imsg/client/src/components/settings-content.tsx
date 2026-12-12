@@ -187,17 +187,28 @@ function subscribeSlackChannels(
     listeners = new Set();
     slackChannelListeners.set(key, listeners);
   }
+  const first = listeners.size === 0;
   listeners.add(listener);
-  if (!slackChannelCache.has(key) && !slackChannelInFlight.has(key)) {
+  if (first && !slackChannelInFlight.has(key)) {
+    if (slackChannelCache.get(key) === "failed") {
+      slackChannelCache.delete(key);
+    }
     slackChannelInFlight.add(key);
     fetchList({ accountId })
-      .then((list) => setSlackChannelState(key, [...list].sort((a, b) => Number(b.following) - Number(a.following))),
-        () => setSlackChannelState(key, "failed"))
+      .then(
+        (list) => setSlackChannelState(key, [...list].sort((a, b) => Number(b.following) - Number(a.following))),
+        () => {
+          if (!Array.isArray(slackChannelCache.get(key))) setSlackChannelState(key, "failed");
+        },
+      )
       .finally(() => slackChannelInFlight.delete(key));
   }
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) slackChannelListeners.delete(key);
+    if (listeners.size === 0) {
+      slackChannelListeners.delete(key);
+      if (slackChannelCache.get(key) === "failed") slackChannelCache.delete(key);
+    }
   };
 }
 
