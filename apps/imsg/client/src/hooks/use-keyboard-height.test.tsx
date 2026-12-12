@@ -32,10 +32,15 @@ if (process.env.COMMA_KEYBOARD_HOOK_CHILD !== "1") {
       },
     },
   }));
-  const { useKeyboardHeight } = await import("./use-keyboard-height");
+  const { useKeyboardHeight, useKeyboardVisible } = await import("./use-keyboard-height");
   let height: number | undefined;
+  let visible: boolean | undefined;
   function Probe() {
     height = useKeyboardHeight();
+    return null;
+  }
+  function VisibleProbe() {
+    visible = useKeyboardVisible();
     return null;
   }
 
@@ -49,6 +54,21 @@ if (process.env.COMMA_KEYBOARD_HOOK_CHILD !== "1") {
 
     await act(async () => { listeners.get("keyboardWillHide")!({ endCoordinates: { height: 0 } }); });
     expect(height).toBe(0);
+
+    await act(async () => { root.unmount(); });
+    expect(listeners.size).toBe(0);
+  });
+
+  test("tracks native keyboard visibility and drops its listeners on unmount", async () => {
+    const root = createRoot(document.getElementById("root")!);
+    await act(async () => { root.render(createElement(VisibleProbe)); });
+    expect(visible).toBe(false);
+
+    await act(async () => { listeners.get("keyboardWillShow")!({ endCoordinates: { height: 336 } }); });
+    expect(visible).toBe(true);
+
+    await act(async () => { listeners.get("keyboardWillHide")!({ endCoordinates: { height: 0 } }); });
+    expect(visible).toBe(false);
 
     await act(async () => { root.unmount(); });
     expect(listeners.size).toBe(0);

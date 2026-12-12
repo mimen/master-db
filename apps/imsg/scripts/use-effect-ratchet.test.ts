@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 
-export const CEILING_USE_EFFECT = 196;
+export const CEILING_USE_EFFECT = 184;
 export const CEILING_USE_LAYOUT_EFFECT = 8;
 
 /**
@@ -36,7 +36,7 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/chat-row.tsx": [2, 0],
   "components/command-palette.tsx": [4, 0],
   "components/compose-sheet.tsx": [1, 0],
-  "components/composer.tsx": [17, 0],
+  "components/composer.tsx": [6, 0],
   "components/contacts-list-pane.tsx": [1, 0],
   "components/contacts-merge.tsx": [3, 0],
   "components/contacts-theme.tsx": [1, 0],
@@ -82,7 +82,6 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "hooks/use-chats.ts": [2, 0],
   "hooks/use-composer-draft.ts": [2, 0],
   "hooks/use-guest-lists.ts": [1, 0],
-  "hooks/use-keyboard-height.ts": [1, 0],
   "hooks/use-message-window.ts": [2, 0],
   "hooks/use-messages.ts": [4, 0],
   "hooks/use-receive-sound.ts": [1, 0],
