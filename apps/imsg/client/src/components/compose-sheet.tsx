@@ -258,7 +258,7 @@ export function SheetFooter({ onAttach, attaching, note, error, onLater, ready, 
       ) : null}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Send"
+        accessibilityLabel={sending ? "Sending" : "Send"}
         accessibilityState={{ disabled: !ready }}
         disabled={!ready}
         onPress={onSend}
