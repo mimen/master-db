@@ -19,13 +19,11 @@ export interface SavedView extends LensFilters {
 interface InboxFilterState {
   byLens: Partial<Record<StateFilter, LensFilters>>;
   views: SavedView[];
-  /** A view the palette asked for, applied by the conversation list then cleared. */
-  pending: SavedView | null;
 }
 
 const KEY = "imsg.inbox-filters.v1";
 
-let state: InboxFilterState = { byLens: {}, views: [], pending: null };
+let state: InboxFilterState = { byLens: {}, views: [] };
 let hydrated = false;
 const listeners = new Set<() => void>();
 
@@ -75,16 +73,4 @@ export function saveView(view: Omit<SavedView, "id">): void {
 
 export function deleteView(id: string): void {
   set({ ...state, views: state.views.filter((v) => v.id !== id) });
-}
-
-/** The palette's "Open <view>": the conversation list picks it up. */
-export function requestSavedView(id: string): void {
-  const view = state.views.find((v) => v.id === id);
-  if (view) set({ ...state, pending: view }, false);
-}
-
-export function takePendingView(): SavedView | null {
-  const view = state.pending;
-  if (view) set({ ...state, pending: null }, false);
-  return view;
 }

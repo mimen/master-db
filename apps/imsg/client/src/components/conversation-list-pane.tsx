@@ -1,8 +1,8 @@
 import type { ChatSummary, ConversationId, StateCounts } from "@shared/types";
 import { useConvexAuth, useQuery } from "convex/react";
 import { router } from "expo-router";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { FlatList, Platform, Pressable, StyleSheet, Text, type TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { FlashList } from "@shopify/flash-list";
 
@@ -38,6 +38,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { useToday } from "@/hooks/use-today";
 import { useAppBadge } from "@/lib/app-badge";
 import { useType } from "@/hooks/use-type";
+import { useMinuteClock } from "@/lib/clock";
 import { accountsApi, commaApi } from "@/lib/convex-api";
 import { usePendingScheduled } from "@/lib/pending-scheduled";
 import {
@@ -68,26 +69,15 @@ import {
   saveView,
   setLensFilters,
   subscribeInboxFilters,
-  takePendingView,
   type SavedView,
 } from "@/lib/palette/saved-views";
 import { SIDEBAR_TITLE_HEIGHT } from "@/lib/sidebar-metrics";
 import { advanceOrder, planToday, settleAllTargets, todayHeader, type TodaySectionKey } from "@/lib/today";
 import { InfoTip, TodayHeaderCard } from "./today-header";
-import { isListMode, requestFocus, subscribeListMode } from "@/lib/keyboard/controller";
+import { isListMode, registerFocusTarget, requestFocus, subscribeListMode } from "@/lib/keyboard/controller";
 import { keyboardDriven, subscribeKeyboardDriven } from "@/components/ui/interaction";
 import { shortcutFor } from "@/lib/keyboard/registry";
 import { nextLeaving, withLeaving, withoutLeaving, type LeavingRow } from "@/lib/leaving-rows";
-import { useSyncExternalStore } from "react";
-
-function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(id);
-  }, []);
-  return now;
-}
 
 // FlashList 2 RecyclerView commitLayout increments internal state until
 // measured item sizes settle. On RN-web they don't (fractional flex + chrome
@@ -161,25 +151,14 @@ export function ConversationListPane({
     search.applyFilters({ state: lens, type: remembered.type });
   }, [search]);
   // Once the remembered filters load, the lens on screen takes its own People filter, before anything can save over it.
-  const selectLensRef = useRef(selectLens);
-  const lensRef = useRef(filters.state);
-  useEffect(() => {
-    selectLensRef.current = selectLens;
-    lensRef.current = filters.state;
-  });
-  useEffect(() => { void hydrateInboxFilters().then(() => selectLensRef.current(lensRef.current)); }, []);
+  const syncHydratedLens = useEffectEvent(() => selectLens(filters.state));
+  useEffect(() => { void hydrateInboxFilters().then(() => syncHydratedLens()); }, []);
   const openView = useCallback((view: SavedView) => {
     setLensFilters(view.state, { type: view.type, refinements: view.refinements });
     search.applyFilters({ state: view.state, type: view.type });
   }, [search]);
-  // The palette's "Open <view>" lands here.
-  useEffect(() => {
-    if (store.pending) {
-      const view = takePendingView();
-      if (view) openView(view);
-    }
-  }, [store.pending, openView]);
   // ⌘1..⌘9 open the views in VIEWS order, while Messages is in front. Editable-safe: a chord never types.
+  const selectLensFromKey = useEffectEvent(selectLens);
   useEffect(() => {
     if (Platform.OS !== "web" || !wide || !active) return;
     const onKey = (event: KeyboardEvent) => {
@@ -187,11 +166,11 @@ export function ConversationListPane({
       const view = VIEWS[Number(event.key) - 1];
       if (!view) return;
       event.preventDefault();
-      selectLens(view.id);
+      selectLensFromKey(view.id);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [wide, active, selectLens]);
+  }, [wide, active]);
   // The "Has a scheduled message" refinement drops a cancelled or sent row on the tap, like the footer count.
   const scheduledRows = usePendingScheduled(useQuery(commaApi.listScheduled, {}));
   const scheduled = useMemo(() => new Set((scheduledRows ?? [])
@@ -256,13 +235,10 @@ export function ConversationListPane({
     if (!next.delete(key)) next.add(key);
     return next;
   }), []);
-  const planRef = useRef({ plan: shownPlan, view: today.view });
-  useEffect(() => { planRef.current = { plan: shownPlan, view: today.view }; });
   const settleSection = useCallback((key: TodaySectionKey) => {
-    const { plan: current, view } = planRef.current;
-    const section = current.sections.find((candidate) => candidate.key === key);
-    if (section) void settleAllChats(settleAllTargets(view, section.rows.map((row) => row.chat)));
-  }, []);
+    const section = shownPlan.sections.find((candidate) => candidate.key === key);
+    if (section) void settleAllChats(settleAllTargets(today.view, section.rows.map((row) => row.chat)));
+  }, [shownPlan, today.view]);
   const onToday = filters.state === "today";
   // Each view counts what it would show: its own remembered People filter, the one opening it restores.
   const lensCounts = useMemo(() => counts && viewCounts(allChats, counts, plan.toGo,
@@ -365,11 +341,6 @@ export function ConversationListPane({
   // re-renders every mounted row on every render of this pane.
   // One person's second number or email reads as a duplicate row without its handle.
   const handles = useMemo(() => disambiguators(allChats), [allChats]);
-  // The parent's onOpenChat is a fresh function every render. A stable handle keeps ChatRow's
-  // memo intact, so a click re-renders the two rows whose selection changed, not every row.
-  const openChatRef = useRef(onOpenChat);
-  useEffect(() => { openChatRef.current = onOpenChat; });
-  const openRow = useCallback((chat: ChatSummary) => openChatRef.current(chat), []);
   const renderRow = useCallback(
     ({ item: row }: { item: InboxRow }) => (
       <InboxCell
@@ -381,15 +352,15 @@ export function ConversationListPane({
         personal={row.kind === "chat" && row.chat.route.accountId !== null && personalMail.has(row.chat.route.accountId)}
         selected={row.kind === "chat" && wide && selectedId === row.chat.conversationId}
         keyboardFocused={row.kind === "chat" && wide && glide && keyboardNav && selectedId === row.chat.conversationId}
-        onOpen={openRow}
+        onOpen={onOpenChat}
         agentLens={filters.state === "agents"}
         talkLens={filters.state === "talk"}
         boldUnread={filters.state === "unresponded" || filters.state === "unread"}
         onToggleFold={toggleFold}
-        onSettleAll={settleSection}
+        onSettleAll={row.kind === "section" && row.key === SETTLE_SECTION_ROW_KEY ? settleSection : undefined}
       />
     ),
-    [theme.textTertiary, leaving, dropLeaving, handles, personalMail, wide, glide, keyboardNav, selectedId, openRow, filters.state, toggleFold, settleSection],
+    [theme.textTertiary, leaving, dropLeaving, handles, personalMail, wide, glide, keyboardNav, selectedId, onOpenChat, filters.state, toggleFold, settleSection],
   );
   // To review and Unread show what happened and the next step once they empty; other views say
   // their own line, and a search or a filter the plain one.
@@ -406,11 +377,21 @@ export function ConversationListPane({
     onPreviewChat,
   });
 
+  const { cancelDeepSearch } = search;
+  const searchInputRef = useCallback((node: TextInput | null) => {
+    if (!node) return;
+    const unregister = registerFocusTarget("list-search", () => node);
+    return () => {
+      unregister();
+      cancelDeepSearch();
+    };
+  }, [cancelDeepSearch]);
+
   const searchField = (
     <SidebarSearchField
       value={search.query}
       accessibilityLabel="Search conversations and messages"
-      inputRef={search.inputRef}
+      inputRef={searchInputRef}
       onChangeText={search.setQuery}
       onClear={() => search.clear()}
       shortcut={shortcutFor("list.focusSearch")}
@@ -614,7 +595,7 @@ const InboxCell = memo(function InboxCell({ row, gone, onCollapsed, labelColor, 
   readonly talkLens: boolean;
   readonly boldUnread: boolean;
   readonly onToggleFold: (key: TodaySectionKey) => void;
-  readonly onSettleAll: (key: TodaySectionKey) => void;
+  readonly onSettleAll?: (key: TodaySectionKey) => void;
 }) {
   return (
     // A leaving row ignores input, so a click mid-fold never reopens what was just settled.
@@ -636,12 +617,13 @@ const InboxCell = memo(function InboxCell({ row, gone, onCollapsed, labelColor, 
 });
 
 const SETTLE_SECTION: TodaySectionKey = `group:${TODAY_SETTLE_GROUP}`;
+const SETTLE_SECTION_ROW_KEY = `section-today-${SETTLE_SECTION}`;
 
 /** A Today section: a group title with its context line, or a fold (Below the line, Settled today). The settle group gets Settle all. */
 function TodaySectionHeader({ row, onToggleFold, onSettleAll }: {
   readonly row: Extract<InboxRow, { kind: "section" }>;
   readonly onToggleFold: (key: TodaySectionKey) => void;
-  readonly onSettleAll: (key: TodaySectionKey) => void;
+  readonly onSettleAll?: (key: TodaySectionKey) => void;
 }) {
   const theme = useTheme();
   const fold = row.fold;
@@ -683,7 +665,7 @@ function TodaySectionHeader({ row, onToggleFold, onSettleAll }: {
           {info}
         </View>
         <View style={styles.todayActions}>
-          {row.key === `section-today-${SETTLE_SECTION}` ? (
+          {onSettleAll && row.key === SETTLE_SECTION_ROW_KEY ? (
             <Pressable
               testID="today-settle-all"
               accessibilityRole="button"

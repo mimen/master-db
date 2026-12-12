@@ -1,7 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { mostUrgent } from "@shared/agent-attention";
 import type { ConversationId, Message } from "@shared/types";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
@@ -14,6 +14,7 @@ import { useToday } from "@/hooks/use-today";
 import { toggleSettleChat } from "@/hooks/use-triage-actions";
 import { openAgentPane } from "@/lib/agent-pane";
 import { agentStripState, type AgentStripState } from "@/lib/agent-strip";
+import { useMinuteClock } from "@/lib/clock";
 import { laterLines } from "@/lib/later-times";
 import { showToast } from "@/lib/toast";
 import { stripCopy, type StripTone } from "@/lib/state-strip";
@@ -21,18 +22,6 @@ import { classifyToday } from "@/lib/today";
 
 import { BlurSwap } from "./motion/blur-swap";
 import { useDomTitle } from "./today-header";
-
-const MINUTE = 60_000;
-
-/** Re-renders once a minute so "Your turn for 5h" keeps counting while the thread stays open. */
-function useMinuteClock(): number {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), MINUTE);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
 
 function ToneIcon({ tone, colors }: { readonly tone: StripTone; readonly colors: ReturnType<typeof useTheme> }) {
   if (tone === "settled") return <Ionicons name="checkmark-circle-outline" size={16} color={colors.icon} />;
