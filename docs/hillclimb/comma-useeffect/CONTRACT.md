@@ -1,0 +1,30 @@
+# Hill: Comma useEffect eradication
+
+- **Outcome.** Eliminate non-essential `useEffect` and `useLayoutEffect` calls across Comma (`apps/imsg/client/src`), replacing derived state, prop-to-state mirroring, reset-on-id effects, ref-mirroring effects, event-driven effect chains, and manual subscription wrappers with idiomatic React 19 primitives (render-time derivation, `key` resets, event handlers, `useSyncExternalStore`, `useEffectEvent`, ref callbacks with cleanup, or Convex query args). Only genuinely external-system effects survive, each justified.
+- **Metric.** Count of `useEffect` and `useLayoutEffect` call sites in non-test `.ts`/`.tsx` files under `apps/imsg/client/src`, measured deterministically via TypeScript AST by `apps/imsg/scripts/use-effect-ratchet.test.ts` (lower is better, exact integer counts).
+- **Shape.** Sweep. Instrument once with a per-file + total AST ratchet test, then land one tightly-coupled cluster per `[CUE]` PR, lowering both per-file and total ceilings on every PR and verifying behavior, bundle bytes, and `comma-speed` at checkpoints.
+- **Harness.** `cd apps/imsg && bun test ./scripts/use-effect-ratchet.test.ts`, version 1 at `cue/01-ratchet-and-scoreboard`. Walks every non-test `.ts`/`.tsx` file in `apps/imsg/client/src`, counts direct calls, namespace calls (`React.useEffect`), and aliased imports from `"react"`, and enforces both `CEILING_USE_EFFECT`, `CEILING_USE_LAYOUT_EFFECT`, and per-file `FILE_CEILINGS` (unlisted files default to `[0, 0]`). Also runs automatically in root `bun run test`.
+- **Case.** Full `apps/imsg/client/src` source tree (319 non-test `.ts`/`.tsx` files at baseline `e7958f75`). Runtime verification runs on the 318-conversation fixture (`FIXTURE_BACKLOG=300`) via `e2e:fixture` (Playwright), `bundle-size.ratchet.ts`, and `e2e/bench/speed.ts`.
+- **Baseline.** At `origin/main` `e7958f75`:
+  - `useEffect`: **196** across 80 files
+  - `useLayoutEffect`: **8** across 6 files
+  - Combined: **204** across **82** non-test files (237 files already at 0)
+  - Noise floor: exact zero (`±0`) on the AST ratchet.
+  - Guardrail baselines at `e7958f75`:
+    - `firstVisitJs.br`: **211,654 B** (ceiling 212,500 B); deferred `__common`: **30,146 B** (ceiling 32,000 B)
+    - `comma-speed` (`FIXTURE_BACKLOG=300`, 1440x900, 4x CPU, 60 ms / 40 Mbit): `total.ms` = **4,047 ms** (`cold` 1,059, `open` 348, `away` 283, `back` 190, `scroll` 1,881, `today` 134, `mail` 152), 186 React commits, 61,835 component renders, `scroll.shifts` = 2, 0 errors.
+- **Guardrails.**
+  - Behavior, keyboard/focus handling, subscriptions, animations, and native iOS/Android code paths stay identical or improve.
+  - `apps/imsg/scripts/bundle-size.ratchet.ts` stays under ceiling (`212,500` B first-visit JS, `32,000` B deferred `__common`).
+  - `comma-speed` does not regress past its v2 noise floor (`total.ms` ±200 ms, `scroll.shifts` <= 2).
+  - Zero `any` and zero lint/type suppressions (`scripts/type-escapes.test.ts`).
+- **Regression gate.** Root `bun run typecheck && bun run lint && bun run test`, `apps/imsg/scripts/bundle-size.ratchet.ts`, and the full fixture Playwright suite (`cd apps/imsg && bun run fixture:build && IMSG_FIXTURE_PREBUILT=1 bunx playwright test --config e2e/fixture.playwright.config.ts`) green on every PR head.
+- **Forbidden shortcuts.**
+  - Never wrap `useEffect` or `useLayoutEffect` behind a helper or alias to dodge the AST counter.
+  - Never perform impure side effects (network calls, DOM mutations, external store writes, timer starts) directly during render to avoid `useEffect`.
+  - Never drop a feature, keyboard shortcut, focus behavior, animation, or subscription to eliminate an effect.
+  - Never rename a stored or public Convex field, loosen a validator, or leave a dual-form reader.
+  - Never add a `package.json` script or env flag.
+  - Never touch `app/src` (being retired under REAP-22).
+  - Never write to production or deploy Convex.
+- **Stop.** Every non-essential `useEffect` and `useLayoutEffect` across all 82 baseline files is removed or proven genuinely external-system, locked by the lowest achievable ratchet ceiling, with every surviving call documented and justified in `scoreboard.md` and at least 8 vertical `[CUE]` PRs verified end-to-end.
