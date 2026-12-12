@@ -113,10 +113,14 @@ export function useMessages(conversationId: ConversationId | null, target: JumpT
     conversationId,
     map: EMPTY_EDITS,
   }));
+  const baseEdits = edits.conversationId === conversationId ? edits.map : EMPTY_EDITS;
   const activeEdits = useMemo(
-    () => (edits.conversationId === conversationId ? retirePendingEdits(edits.map, selected.messages) : EMPTY_EDITS),
-    [edits, conversationId, selected.messages],
+    () => retirePendingEdits(baseEdits, selected.messages),
+    [baseEdits, selected.messages],
   );
+  if (edits.conversationId !== conversationId || activeEdits !== edits.map) {
+    setEdits({ conversationId, map: activeEdits });
+  }
   const shown = useMemo(() => applyPendingEdits(selected.messages, activeEdits), [selected.messages, activeEdits]);
   const pend = useCallback((messageGuid: string, edit: PendingEdit) => {
     setEdits((current) => {

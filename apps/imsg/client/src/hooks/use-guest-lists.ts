@@ -3,24 +3,28 @@ import { useCallback, useSyncExternalStore } from "react";
 import { type GuestListEvent, useUpcomingGuestLists } from "@/lib/identity";
 
 let cachedEvents: GuestListEvent[] | null = null;
-let loadedOnce = false;
 let inFlight: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
 function emit(next: GuestListEvent[]): void {
   cachedEvents = next;
-  loadedOnce = true;
   for (const listener of listeners) listener();
 }
 
-/** Milad's upcoming guest lists, loaded once on first subscriber. Null while loading; a failed load reads as none, so the section stays hidden. */
+/** Milad's upcoming guest lists, refreshed whenever a subscriber opens while serving the last snapshot immediately. Null while loading; a failed first load reads as none, so the section stays hidden. */
 export function useGuestLists(): { events: GuestListEvent[] | null; update: (event: GuestListEvent) => void } {
   const load = useUpcomingGuestLists();
   const subscribe = useCallback((listener: () => void) => {
+    const first = listeners.size === 0;
     listeners.add(listener);
-    if (!loadedOnce && !inFlight) {
+    if (first && !inFlight) {
       inFlight = load()
-        .then((next) => emit(next), () => emit([]))
+        .then(
+          (next) => emit(next),
+          () => {
+            if (cachedEvents === null) emit([]);
+          },
+        )
         .finally(() => {
           inFlight = null;
         });
