@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { readFixtureRunnerConfig } from "../fixture-workers";
 import { CHAT_GUIDS } from "../fixture/world";
 
 const IMSG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -20,15 +22,34 @@ interface DeskFixture {
   };
 }
 
-async function waitForHealth(origin: string, hasExited: () => number | null, getStderr: () => string): Promise<void> {
+async function assertPortAvailable(origin: string, port: number): Promise<void> {
+  try {
+    await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(500) });
+  } catch {
+    return;
+  }
+  throw new Error(`Port ${port} is already in use by another server; stop it or set a different IMSG_FIXTURE_PORT.`);
+}
+
+async function waitForHealth(
+  origin: string,
+  nonce: string,
+  hasExited: () => number | null,
+  getStderr: () => string,
+): Promise<void> {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     const code = hasExited();
     if (code !== null) throw new Error(`fixture server exited early (${code}): ${getStderr().trim()}`);
     try {
-      const response = await fetch(`${origin}/api/health`);
-      if (response.ok) return;
-    } catch {
+      const response = await fetch(`${origin}/__fixture/identity`, { signal: AbortSignal.timeout(1_000) });
+      if (response.ok) {
+        const body = (await response.json()) as { nonce?: string | null };
+        if (body.nonce === nonce) return;
+        throw new Error(`Port ${origin} answered with unexpected fixture identity nonce`);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("unexpected fixture identity")) throw error;
       // Server still booting.
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -38,34 +59,41 @@ async function waitForHealth(origin: string, hasExited: () => number | null, get
 
 export const test = base.extend<DeskFixture, WorkerFixture>({
   fixtureOrigin: [async ({ browserName: _browserName }, provide, workerInfo): Promise<void> => {
-    const basePort = Number(process.env.IMSG_FIXTURE_PORT ?? 8399);
-    const reuse = process.env.IMSG_FIXTURE_REUSE === "1";
-    const workers = reuse ? 1 : Math.max(1, Number(process.env.IMSG_FIXTURE_WORKERS ?? 1));
+    const { basePort, workers } = readFixtureRunnerConfig();
     if (workers === 1) {
       await provide(`http://127.0.0.1:${basePort}`);
       return;
     }
-    const port = basePort + workerInfo.workerIndex;
+    const port = basePort + workerInfo.parallelIndex;
     const origin = `http://127.0.0.1:${port}`;
+    await assertPortAvailable(origin, port);
+    const nonce = randomUUID();
     const child = spawn("bun", ["--no-env-file", "e2e/fixture/start.ts"], {
       cwd: IMSG_ROOT,
-      env: { ...process.env, IMSG_FIXTURE_PORT: String(port) },
-      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, IMSG_FIXTURE_PORT: String(port), IMSG_FIXTURE_NONCE: nonce },
+      stdio: ["ignore", "ignore", "pipe"],
     });
     let stderr = "";
     let exitCode: number | null = null;
     child.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
     child.once("exit", (code) => { exitCode = code ?? -1; });
     try {
-      await waitForHealth(origin, () => exitCode, () => stderr);
+      await waitForHealth(origin, nonce, () => exitCode, () => stderr);
       await provide(origin);
     } finally {
       if (exitCode === null) {
         child.kill("SIGTERM");
-        await Promise.race([
-          new Promise<void>((resolve) => child.once("exit", () => resolve())),
-          new Promise<void>((resolve) => setTimeout(() => { child.kill("SIGKILL"); resolve(); }, 3_000)),
-        ]);
+        let killTimer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            new Promise<void>((resolve) => child.once("exit", () => resolve())),
+            new Promise<void>((resolve) => {
+              killTimer = setTimeout(() => { child.kill("SIGKILL"); resolve(); }, 3_000);
+            }),
+          ]);
+        } finally {
+          if (killTimer !== undefined) clearTimeout(killTimer);
+        }
       }
     }
   }, { scope: "worker" }],
@@ -160,10 +188,13 @@ export async function unfoldToday(page: Page): Promise<void> {
   const closed = page.locator('[data-testid="today-fold"][aria-expanded="false"]').filter({ hasNotText: /Below the line|Settled today/ });
   while (await closed.count()) {
     const fold = closed.first();
-    const label = await fold.getAttribute("aria-label");
+    const heading = (await fold.getByRole("heading").textContent())?.trim();
     await fold.click();
-    if (label) {
-      await expect(page.locator(`[data-testid="today-fold"][aria-label=${JSON.stringify(label)}]`)).toHaveAttribute("aria-expanded", "true");
+    if (heading) {
+      const opened = page.getByTestId("today-fold").filter({
+        has: page.getByRole("heading", { name: heading, exact: true }),
+      });
+      await expect(opened).toHaveAttribute("aria-expanded", "true");
     }
   }
 }

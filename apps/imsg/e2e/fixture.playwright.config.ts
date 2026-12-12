@@ -3,10 +3,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
 import { cachedChromium } from "./chromium";
+import { readFixtureRunnerConfig } from "./fixture-workers";
 
-const PORT = Number(process.env.IMSG_FIXTURE_PORT ?? 8399);
-const REUSE_SERVER = process.env.IMSG_FIXTURE_REUSE === "1";
-const WORKERS = REUSE_SERVER ? 1 : Math.max(1, Number(process.env.IMSG_FIXTURE_WORKERS ?? 1));
+const { basePort: PORT, reuseServer: REUSE_SERVER, prebuilt: PREBUILT, workers: WORKERS } = readFixtureRunnerConfig();
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 const configDirectory = dirname(fileURLToPath(import.meta.url));
 
@@ -21,8 +20,8 @@ export default defineConfig({
     {
       name: "ratchet",
       testMatch: "ratchet.playwright.ts",
-      // Sharded across separate single-worker runners in CI so ratchets never share CPU.
-      fullyParallel: true,
+      // Sharded across separate single-worker runners in CI; stay serial when a caller sets IMSG_FIXTURE_WORKERS > 1 locally.
+      fullyParallel: WORKERS === 1,
     },
     {
       name: "fixture",
@@ -35,7 +34,7 @@ export default defineConfig({
   ...(WORKERS === 1 ? {
     webServer: {
       // CI builds the bundle in its own step; IMSG_FIXTURE_PREBUILT=1 serves that build instead of building again.
-      command: process.env.IMSG_FIXTURE_PREBUILT === "1" ? "bun run fixture:serve" : "bun run fixture:start",
+      command: PREBUILT ? "bun run fixture:serve" : "bun run fixture:start",
       cwd: join(configDirectory, ".."),
       url: `${BASE_URL}/api/health`,
       // Another worktree's fixture server serves that worktree's build, so a busy port fails the run rather than testing it.

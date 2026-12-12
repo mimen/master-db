@@ -144,6 +144,10 @@ const { app, dispose } = await createApp({
     const resetConvex = registerConvexFixture(fixtureApp, { ...controls, ai }, bb, db, identity, {
       "comma/history:messageWindow": (args) => fixtureMessageWindow(bb, identity, args),
     });
+    fixtureApp.get("/__fixture/identity", (c) => c.json({
+      nonce: Bun.env.IMSG_FIXTURE_NONCE ?? null,
+      port,
+    }));
     fixtureApp.post("/__fixture/reset", (c) => {
       bb.reset(fixtureSeed());
       ai.modelDelayMs = null;
