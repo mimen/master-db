@@ -2,7 +2,7 @@ import type { AgentAttention } from "@shared/agent-attention";
 import type { ChatSummary } from "@shared/types";
 import { useQuery } from "convex/react";
 import { router } from "expo-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { Platform } from "react-native";
 
 import { agentApi } from "@/lib/agent-api";
@@ -28,9 +28,12 @@ export function useAgentToasts(lookingAt: string | null): void {
   // Convex shares this subscription with the directory's own.
   const summaries = useQuery(agentApi.listAgentChats, Platform.OS === "web" && agentPane ? {} : "skip");
   const directory = useChatDirectory();
-  const latest = useRef({ directory, lookingAt });
-  useEffect(() => {
-    latest.current = { directory, lookingAt };
+  const notifyArrivals = useEffectEvent((arrivals: ReturnType<typeof agentArrivals>["arrivals"]) => {
+    for (const { chat, attention } of arrivals) {
+      const row = directory?.find((c) => c.conversationId === chat.conversationId);
+      if (!row || (row.conversationId === lookingAt && chat._id === shownAgentChat())) continue;
+      showToast(`${row.displayName} · ${AGENT_ATTENTION[attention].spoken}`, { label: "Open", onPress: () => openAgentChat(row, chat._id) });
+    }
   });
   const before = useRef<ReadonlyMap<string, AgentAttention> | null>(null);
   useEffect(() => {
@@ -40,10 +43,6 @@ export function useAgentToasts(lookingAt: string | null): void {
     }
     const { arrivals, seen } = agentArrivals(before.current, summaries);
     before.current = seen;
-    for (const { chat, attention } of arrivals) {
-      const row = latest.current.directory?.find((c) => c.conversationId === chat.conversationId);
-      if (!row || (row.conversationId === latest.current.lookingAt && chat._id === shownAgentChat())) continue;
-      showToast(`${row.displayName} · ${AGENT_ATTENTION[attention].spoken}`, { label: "Open", onPress: () => openAgentChat(row, chat._id) });
-    }
+    notifyArrivals(arrivals);
   }, [summaries]);
 }

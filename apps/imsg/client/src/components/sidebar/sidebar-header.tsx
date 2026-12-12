@@ -1,11 +1,11 @@
 import SidebarLeftIcon from "@hugeicons/core-free-icons/SidebarLeftIcon";
 import { HugeiconsIcon } from "@hugeicons/react-native";
-import { useEffect, useState, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { IconButton } from "@/components/ui/icon-button";
 import { useTheme } from "@/hooks/use-theme";
-import { isDesktopShell, watchDesktopFullscreen } from "@/lib/desktop-shell";
+import { getDesktopFullscreen, isDesktopShell, subscribeDesktopFullscreen } from "@/lib/desktop-shell";
 import { headerFace } from "@/lib/header-font";
 
 const DRAG = { dataSet: { tauriDragRegion: "" } } as object;
@@ -15,11 +15,16 @@ const NO_DRAG = { dataSet: { tauriDragRegion: "false" } } as object;
 export const TRAFFIC_LIGHT_RESERVE = 68;
 export const SIDEBAR_BRAND_HEIGHT = 48;
 
+const noopSubscribe = (): (() => void) => () => {};
+
 /** Native lights show outside fullscreen only, so the reserve follows them. */
 function useTrafficLightReserve(): number {
   const shell = isDesktopShell();
-  const [fullscreen, setFullscreen] = useState(false);
-  useEffect(() => (shell ? watchDesktopFullscreen(setFullscreen) : undefined), [shell]);
+  const fullscreen = useSyncExternalStore(
+    shell ? subscribeDesktopFullscreen : noopSubscribe,
+    getDesktopFullscreen,
+    () => false,
+  );
   return shell && !fullscreen ? TRAFFIC_LIGHT_RESERVE : 0;
 }
 

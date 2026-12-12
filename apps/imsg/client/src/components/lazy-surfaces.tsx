@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps, type ComponentType, type JSX } from "react";
+import { useSyncExternalStore, type ComponentProps, type ComponentType, type JSX } from "react";
 import { StyleSheet, View } from "react-native";
 
 import type { RowPan as RowPanComponent } from "@/components/row-pan";
@@ -15,24 +15,29 @@ function deferred<P extends object>(
 ) {
   let loaded: ComponentType<P> | null = null;
   let pending: Promise<ComponentType<P>> | null = null;
+  const listeners = new Set<() => void>();
   const preload = (): Promise<ComponentType<P>> =>
     (pending ??= load().then(
-      (Component) => (loaded = Component),
+      (Component) => {
+        loaded = Component;
+        for (const listener of listeners) listener();
+        return Component;
+      },
       (error: unknown) => {
         pending = null;
         throw error;
       },
     ));
+  const subscribe = (listener: () => void): (() => void) => {
+    listeners.add(listener);
+    if (!loaded) void preload().catch(() => undefined);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+  const getSnapshot = (): ComponentType<P> | null => loaded;
   function Deferred(props: P): JSX.Element {
-    const [Component, setComponent] = useState(() => loaded);
-    useEffect(() => {
-      if (Component) return;
-      let live = true;
-      preload().then((next) => live && setComponent(() => next), () => undefined);
-      return () => {
-        live = false;
-      };
-    }, [Component]);
+    const Component = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
     return Component ? <Component {...props} /> : <Fallback {...props} />;
   }
   return Object.assign(Deferred, { preload });

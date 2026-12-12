@@ -142,6 +142,34 @@ export function watchDesktopFullscreen(
   };
 }
 
+let desktopFullscreen = false;
+const fullscreenListeners = new Set<() => void>();
+let stopFullscreenWatch: (() => void) | null = null;
+
+/** External-store subscription over AppKit fullscreen state, started on first reader and stopped on last. */
+export function subscribeDesktopFullscreen(listener: () => void): () => void {
+  fullscreenListeners.add(listener);
+  if (stopFullscreenWatch === null) {
+    stopFullscreenWatch = watchDesktopFullscreen((next) => {
+      if (desktopFullscreen === next) return;
+      desktopFullscreen = next;
+      for (const current of fullscreenListeners) current();
+    });
+  }
+  return () => {
+    fullscreenListeners.delete(listener);
+    if (fullscreenListeners.size === 0 && stopFullscreenWatch !== null) {
+      stopFullscreenWatch();
+      stopFullscreenWatch = null;
+      desktopFullscreen = false;
+    }
+  };
+}
+
+export function getDesktopFullscreen(): boolean {
+  return desktopFullscreen;
+}
+
 /** Client-only contract for shell staging and activation; Rust owns the mechanics. */
 export const SHELL_RELEASE_STATE_COMMAND = "get_shell_release_state";
 export const SHELL_ACTIVATE_COMMAND = "activate_staged_desktop_shell";

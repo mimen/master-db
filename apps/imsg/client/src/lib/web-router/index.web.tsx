@@ -33,24 +33,29 @@ import {
 function lazyScreen(load: () => Promise<{ default: ComponentType }>): ComponentType {
   let loaded: ComponentType | null = null;
   let pending: Promise<ComponentType> | null = null;
-  return function LazyScreen() {
-    const [Screen, setScreen] = useState<ComponentType | null>(() => loaded);
-    useEffect(() => {
-      if (Screen) return;
-      let live = true;
-      (pending ??= load().then(
-        (mod) => (loaded = mod.default),
+  const listeners = new Set<() => void>();
+  const subscribe = (listener: () => void): (() => void) => {
+    listeners.add(listener);
+    if (!loaded) {
+      void (pending ??= load().then(
+        (mod) => {
+          loaded = mod.default;
+          for (const current of listeners) current();
+          return loaded;
+        },
         (err: unknown) => {
           pending = null;
           throw err;
         },
-      )).then((next) => {
-        if (live) setScreen(() => next);
-      }, () => undefined);
-      return () => {
-        live = false;
-      };
-    }, [Screen]);
+      )).catch(() => undefined);
+    }
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+  const getSnapshot = (): ComponentType | null => loaded;
+  return function LazyScreen() {
+    const Screen = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
     return Screen ? <Screen /> : <View style={styles.fill} />;
   };
 }

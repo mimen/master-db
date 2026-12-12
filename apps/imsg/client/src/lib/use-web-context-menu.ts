@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useRef, type RefCallback } from "react";
 import { Platform } from "react-native";
 
 /**
@@ -11,15 +11,14 @@ export interface MenuAnchor {
   y: number;
 }
 
-export function useWebContextMenu<T>(handler: (anchor?: MenuAnchor) => void) {
-  const ref = useRef<T>(null);
+export function useWebContextMenu<T>(handler: (anchor?: MenuAnchor) => void): RefCallback<T> {
   const handlerRef = useRef(handler);
   handlerRef.current = handler;
 
-  useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const node = ref.current as unknown as HTMLElement | null;
-    if (!node || typeof node.addEventListener !== "function") return;
+  return useCallback((instance: T | null) => {
+    if (Platform.OS !== "web" || !instance) return;
+    const node = instance as unknown as HTMLElement;
+    if (typeof node.addEventListener !== "function") return;
     const onContextMenu = (event: Event) => {
       event.preventDefault();
       const mouse = event as MouseEvent;
@@ -42,8 +41,6 @@ export function useWebContextMenu<T>(handler: (anchor?: MenuAnchor) => void) {
       node.removeEventListener("keydown", onKeyDown);
     };
   }, []);
-
-  return ref;
 }
 
 function anchorOf(node: HTMLElement): MenuAnchor {

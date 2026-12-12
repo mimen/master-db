@@ -1,11 +1,10 @@
-import { useEffect, useState, type ReactElement } from "react";
-import { deferChat, onPickRequest, type PickRequest } from "@/lib/later";
+import { useSyncExternalStore, type ReactElement } from "react";
+import { clearPickRequest, deferChat, getPickRequest, subscribePickRequest } from "@/lib/later";
 import { ScheduleEditor } from "./schedule-editor";
 
 /** Later's and Follow up's Pick date card, opened from either menu wherever it was raised. */
 export function LaterPicker(): ReactElement | null {
-  const [request, setRequest] = useState<PickRequest | null>(null);
-  useEffect(() => onPickRequest(setRequest), []);
+  const request = useSyncExternalStore(subscribePickRequest, getPickRequest, getPickRequest);
   if (!request) return null;
   const later = request.kind === "later";
   return (
@@ -16,7 +15,7 @@ export function LaterPicker(): ReactElement | null {
       initialSendAt={Date.now() + 86_400_000}
       textEditable={false}
       failure={later ? "Couldn't snooze" : "Couldn't set the follow-up"}
-      onClose={() => setRequest(null)}
+      onClose={clearPickRequest}
       onSubmit={async (_text, at) => {
         deferChat(request.chat, request.kind, at);
         request.onPicked?.();

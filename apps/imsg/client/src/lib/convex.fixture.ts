@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { OptimisticLocalStore, OptimisticUpdate } from "convex/browser";
 import { getFunctionName, makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
 import type { Value } from "convex/values";
@@ -212,7 +212,6 @@ export function useConvexAuth() {
 }
 
 export function useConvexConnectionState() {
-  const [isWebSocketConnected, setConnected] = useState(online);
-  useEffect(() => subscribeToConnectionState(() => setConnected(online())), []);
+  const isWebSocketConnected = useSyncExternalStore(subscribeToConnectionState, online, online);
   return { isWebSocketConnected, hasEverConnected: true };
 }
