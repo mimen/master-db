@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 
@@ -173,7 +173,11 @@ function NotesBlock({ personId, notes, updatedAt }: { readonly personId: string;
   const colors = useTheme();
   const setNotes = useSetNotes();
   const [draft, setDraft] = useState(notes ?? "");
-  useEffect(() => setDraft(notes ?? ""), [notes]);
+  const [prevNotes, setPrevNotes] = useState(notes);
+  if (notes !== prevNotes) {
+    setPrevNotes(notes);
+    setDraft(notes ?? "");
+  }
   const save = () => {
     if (draft.trim() === (notes ?? "").trim()) return;
     void setNotes({ personId, notes: draft }).catch(() => showToast("Couldn't save the notes. Try again."));

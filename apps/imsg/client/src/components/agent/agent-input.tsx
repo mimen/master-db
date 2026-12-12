@@ -1,6 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, useColorScheme, View } from "react-native";
 
 import { Dropdown, type DropdownOption } from "@/components/ui/dropdown";
@@ -113,13 +113,23 @@ export function AgentInput({ running, history, choice, defaultChoice, onChoice, 
   const sendRef = useRef(send);
   sendRef.current = send;
 
-  useEffect(() => registerFocusTarget("agent-input", () => inputRef.current), []);
-
-  useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const node = inputRef.current as unknown as HTMLTextAreaElement | null;
-    const card = cardRef.current as unknown as HTMLElement | null;
-    if (!node || !card || typeof node.addEventListener !== "function") return;
+  const attachInput = useCallback((instance: TextInput | null) => {
+    inputRef.current = instance;
+    if (!instance) return;
+    const unregisterFocus = registerFocusTarget("agent-input", () => instance);
+    if (Platform.OS !== "web") {
+      return () => {
+        unregisterFocus();
+        inputRef.current = null;
+      };
+    }
+    const node = instance as unknown as HTMLTextAreaElement;
+    if (typeof node.addEventListener !== "function") {
+      return () => {
+        unregisterFocus();
+        inputRef.current = null;
+      };
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
         const caret = { start: node.selectionStart, end: node.selectionEnd };
@@ -149,6 +159,21 @@ export function AgentInput({ running, history, choice, defaultChoice, onChoice, 
       const name = nextPastedTextFileName(stagedRef.current.map((attachment) => attachment.name));
       stageRef.current([{ uri: "", blob, name, mime: "text/plain", isImage: false, cleanup: null }]);
     };
+    node.addEventListener("keydown", onKeyDown);
+    node.addEventListener("paste", onPaste);
+    return () => {
+      unregisterFocus();
+      node.removeEventListener("keydown", onKeyDown);
+      node.removeEventListener("paste", onPaste);
+      inputRef.current = null;
+    };
+  }, []);
+
+  const attachCard = useCallback((instance: View | null) => {
+    cardRef.current = instance;
+    if (Platform.OS !== "web" || !instance) return;
+    const card = instance as unknown as HTMLElement;
+    if (typeof card.addEventListener !== "function") return;
     const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") === true;
     const onDragOver = (event: DragEvent) => {
       if (!carriesFiles(event) || !event.dataTransfer) return;
@@ -165,17 +190,14 @@ export function AgentInput({ running, history, choice, defaultChoice, onChoice, 
       setDragging(false);
       void stageFiles(filesFromTransfer(event.dataTransfer)).then((assets) => stageRef.current(assets));
     };
-    node.addEventListener("keydown", onKeyDown);
-    node.addEventListener("paste", onPaste);
     card.addEventListener("dragover", onDragOver);
     card.addEventListener("dragleave", onDragLeave);
     card.addEventListener("drop", onDrop);
     return () => {
-      node.removeEventListener("keydown", onKeyDown);
-      node.removeEventListener("paste", onPaste);
       card.removeEventListener("dragover", onDragOver);
       card.removeEventListener("dragleave", onDragLeave);
       card.removeEventListener("drop", onDrop);
+      cardRef.current = null;
     };
   }, []);
 
@@ -203,7 +225,7 @@ export function AgentInput({ running, history, choice, defaultChoice, onChoice, 
   return (
     <View style={styles.bar}>
       <View
-        ref={cardRef}
+        ref={attachCard}
         testID="agent-input-card"
         style={[styles.card, { backgroundColor: theme.surface, borderColor: dragging ? theme.accent : theme.dividerStrong }]}
       >
@@ -213,7 +235,7 @@ export function AgentInput({ running, history, choice, defaultChoice, onChoice, 
           </View>
         ) : null}
         <TextInput
-          ref={inputRef}
+          ref={attachInput}
           value={text}
           onChangeText={setText}
           onFocus={() => setListMode(false)}

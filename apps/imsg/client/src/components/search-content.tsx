@@ -40,10 +40,11 @@ export function SearchContent({
   const theme = useTheme();
   const { wide } = useLayoutMode();
   const [query, setQuery] = useState(initialQuery ?? "");
-
-  useEffect(() => {
+  const [prevInitialQuery, setPrevInitialQuery] = useState(initialQuery);
+  if (initialQuery !== prevInitialQuery) {
+    setPrevInitialQuery(initialQuery);
     if (initialQuery !== undefined) setQuery(initialQuery);
-  }, [initialQuery]);
+  }
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [messages, setMessages] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
