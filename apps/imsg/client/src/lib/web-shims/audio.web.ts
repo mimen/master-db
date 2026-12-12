@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
 export type AudioSource = string | number | { readonly uri?: string | null } | null | undefined;
 
@@ -256,6 +256,15 @@ export class WebAudioRecorder {
   private elapsedMs = 0;
   private recording = false;
   private listeners = new Set<() => void>();
+  private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private tickIntervalMs = 100;
+  private snapshot: RecorderState = {
+    canRecord: false,
+    isRecording: false,
+    durationMillis: 0,
+    mediaServicesDidReset: false,
+    url: null,
+  };
 
   constructor(options: RecordingOptions) {
     this.options = options;
@@ -265,15 +274,37 @@ export class WebAudioRecorder {
     return this.mediaRecorder?.state === "recording";
   }
 
+  private refreshTick(): void {
+    const active = this.isRecording && this.listeners.size > 0;
+    if (active && this.tickTimer === null) {
+      this.tickTimer = setInterval(() => {
+        if (this.isRecording) this.emit();
+        else this.refreshTick();
+      }, this.tickIntervalMs);
+    } else if (!active && this.tickTimer !== null) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+  }
+
   private emit(): void {
+    this.snapshot = this.getStatus();
+    this.refreshTick();
     for (const listener of this.listeners) listener();
   }
 
-  _subscribe(listener: () => void): () => void {
+  _subscribe(listener: () => void, intervalMs = 100): () => void {
+    this.tickIntervalMs = intervalMs;
     this.listeners.add(listener);
+    this.refreshTick();
     return () => {
       this.listeners.delete(listener);
+      this.refreshTick();
     };
+  }
+
+  _getSnapshot(): RecorderState {
+    return this.snapshot;
   }
 
   private releaseStream(): void {
@@ -389,19 +420,10 @@ export function useAudioRecorder(options: RecordingOptions): WebAudioRecorder {
 }
 
 export function useAudioRecorderState(recorder: WebAudioRecorder, intervalMs = 100): RecorderState {
-  const [state, setState] = useState<RecorderState>(() => recorder.getStatus());
-
-  useEffect(() => {
-    const sync = () => setState(recorder.getStatus());
-    const unsub = recorder._subscribe(sync);
-    const timer = setInterval(() => {
-      if (recorder.isRecording) sync();
-    }, intervalMs);
-    return () => {
-      unsub();
-      clearInterval(timer);
-    };
-  }, [recorder, intervalMs]);
-
-  return state;
+  const subscribe = useCallback(
+    (listener: () => void) => recorder._subscribe(listener, intervalMs),
+    [recorder, intervalMs],
+  );
+  const getSnapshot = useCallback(() => recorder._getSnapshot(), [recorder]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

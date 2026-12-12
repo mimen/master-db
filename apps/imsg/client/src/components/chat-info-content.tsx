@@ -1,6 +1,6 @@
 import { runCommand } from "@/lib/convex-commands";
 import { messagingCommandError } from "@/lib/messaging-api";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -51,6 +51,50 @@ import { Toggle } from "@/components/ui/toggle";
 const GRID_GAP = 4;
 const GRID_MAX = 6;
 
+interface ChatInfoData {
+  displayName: string | null;
+  isGroup: boolean;
+  participants: Contact[];
+}
+
+const chatInfoCache = new Map<ConversationId, ChatInfoData>();
+const chatInfoListeners = new Map<ConversationId, Set<() => void>>();
+
+function notifyChatInfo(conversationId: ConversationId): void {
+  const listeners = chatInfoListeners.get(conversationId);
+  if (!listeners) return;
+  for (const listener of listeners) listener();
+}
+
+function updateChatInfo(conversationId: ConversationId, updater: (current: ChatInfoData) => ChatInfoData): void {
+  const current = chatInfoCache.get(conversationId);
+  if (!current) return;
+  chatInfoCache.set(conversationId, updater(current));
+  notifyChatInfo(conversationId);
+}
+
+function refreshChatInfo(conversationId: ConversationId): void {
+  api.chatInfo(conversationId).then((next) => {
+    chatInfoCache.set(conversationId, next);
+    notifyChatInfo(conversationId);
+  }).catch(() => undefined);
+}
+
+function subscribeChatInfo(conversationId: ConversationId, listener: () => void): () => void {
+  let listeners = chatInfoListeners.get(conversationId);
+  if (!listeners) {
+    listeners = new Set();
+    chatInfoListeners.set(conversationId, listeners);
+  }
+  const first = listeners.size === 0;
+  listeners.add(listener);
+  if (first) refreshChatInfo(conversationId);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) chatInfoListeners.delete(conversationId);
+  };
+}
+
 export interface ChatInfoContentProps {
   conversationId: ConversationId;
   /** Close the info surface (pane dismiss on desktop, router.back on native). */
@@ -77,11 +121,15 @@ export function ChatInfoContent({
   const chats = useChatDirectory();
   const summary = useConversation(conversationId) ?? null;
   const can = useRouteSupport(summary);
-  const [fetched, setInfo] = useState<{
-    displayName: string | null;
-    isGroup: boolean;
-    participants: Contact[];
-  } | null>(null);
+  const subscribeInfo = useCallback(
+    (listener: () => void) => subscribeChatInfo(conversationId, listener),
+    [conversationId],
+  );
+  const getInfoSnapshot = useCallback(
+    (): ChatInfoData | null => chatInfoCache.get(conversationId) ?? null,
+    [conversationId],
+  );
+  const fetched = useSyncExternalStore(subscribeInfo, getInfoSnapshot, getInfoSnapshot);
   // The directory already holds the name and people, so Details paints on open; chatInfo refines it.
   const info = fetched ?? (summary ? {
     displayName: summary.isGroup ? summary.displayName : null,
@@ -115,13 +163,8 @@ export function ChatInfoContent({
   };
 
   const load = useCallback(() => {
-    api.chatInfo(conversationId).then((i) => {
-      setInfo(i);
-      setName(i.displayName ?? "");
-    }).catch(() => undefined);
+    refreshChatInfo(conversationId);
   }, [conversationId]);
-
-  useEffect(load, [load]);
 
   const header = showHeader ? (
     <View style={[styles.paneHeader, { borderBottomColor: theme.divider }]}>
@@ -152,9 +195,9 @@ export function ChatInfoContent({
     const next = name.trim();
     if (!next || next === info.displayName) return;
     const previous = fetched?.displayName ?? null;
-    setInfo((current) => current && { ...current, displayName: next });
+    updateChatInfo(conversationId, (current) => ({ ...current, displayName: next }));
     renameChat(conversationId, next).catch((error: unknown) => {
-      setInfo((current) => current && { ...current, displayName: previous });
+      updateChatInfo(conversationId, (current) => ({ ...current, displayName: previous }));
       showToast(messagingCommandError(error, "Couldn't rename the conversation. Try again."));
     });
   };
@@ -266,7 +309,7 @@ export function ChatInfoContent({
             style={styles.titleRow}
             onPress={() => {
               if (rename && !rename.ok) return showToast(rename.reason);
-              if (!fetched) setName(info.displayName ?? "");
+              setName(info.displayName ?? "");
               setRenaming(true);
             }}
           >

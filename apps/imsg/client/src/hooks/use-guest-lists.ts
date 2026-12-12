@@ -1,20 +1,38 @@
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import { type GuestListEvent, useUpcomingGuestLists } from "@/lib/identity";
 
-/** Milad's upcoming guest lists, loaded once per mount. Null while loading; a failed load reads as none, so the section stays hidden. */
+let cachedEvents: GuestListEvent[] | null = null;
+let loadedOnce = false;
+let inFlight: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+
+function emit(next: GuestListEvent[]): void {
+  cachedEvents = next;
+  loadedOnce = true;
+  for (const listener of listeners) listener();
+}
+
+/** Milad's upcoming guest lists, loaded once on first subscriber. Null while loading; a failed load reads as none, so the section stays hidden. */
 export function useGuestLists(): { events: GuestListEvent[] | null; update: (event: GuestListEvent) => void } {
   const load = useUpcomingGuestLists();
-  const [events, setEvents] = useState<GuestListEvent[] | null>(null);
-  useEffect(() => {
-    let live = true;
-    load()
-      .then((next) => live && setEvents(next))
-      .catch(() => live && setEvents([]));
+  const subscribe = useCallback((listener: () => void) => {
+    listeners.add(listener);
+    if (!loadedOnce && !inFlight) {
+      inFlight = load()
+        .then((next) => emit(next), () => emit([]))
+        .finally(() => {
+          inFlight = null;
+        });
+    }
     return () => {
-      live = false;
+      listeners.delete(listener);
     };
   }, [load]);
-  const update = (next: GuestListEvent) => setEvents((current) => current?.map((e) => (e.eventId === next.eventId ? next : e)) ?? current);
+  const events = useSyncExternalStore(subscribe, () => cachedEvents, () => cachedEvents);
+  const update = useCallback((next: GuestListEvent) => {
+    if (!cachedEvents) return;
+    emit(cachedEvents.map((e) => (e.eventId === next.eventId ? next : e)));
+  }, []);
   return { events, update };
 }

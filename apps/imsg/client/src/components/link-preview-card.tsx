@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { openExternalUrl } from "@/lib/external-link";
 import { Image } from "expo-image";
@@ -11,6 +11,45 @@ import { useTheme } from "@/hooks/use-theme";
 const fetchLinkPreviewRef = makeFunctionReference<"action", { url: string }, LinkPreview | null>("comma/linkPreview:fetchLinkPreview");
 
 const cache = new Map<string, LinkPreview | null>();
+const inFlight = new Set<string>();
+const previewListeners = new Map<string, Set<() => void>>();
+
+function notifyPreview(url: string): void {
+  const listeners = previewListeners.get(url);
+  if (!listeners) return;
+  for (const listener of listeners) listener();
+}
+
+function subscribePreview(
+  url: string,
+  fetchLinkPreview: (args: { url: string }) => Promise<LinkPreview | null>,
+  listener: () => void,
+): () => void {
+  let listeners = previewListeners.get(url);
+  if (!listeners) {
+    listeners = new Set();
+    previewListeners.set(url, listeners);
+  }
+  listeners.add(listener);
+  if (!cache.has(url) && !inFlight.has(url)) {
+    inFlight.add(url);
+    fetchLinkPreview({ url })
+      .then((data) => {
+        cache.set(url, data);
+      }, () => {
+        cache.set(url, null);
+      })
+      .finally(() => {
+        inFlight.delete(url);
+        notifyPreview(url);
+      });
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) previewListeners.delete(url);
+  };
+}
+
 const URL_PATTERN = /https?:\/\/[^\s<>"')\]]+/;
 
 export function firstUrl(text: string): string | null {
@@ -20,30 +59,12 @@ export function firstUrl(text: string): string | null {
 export function LinkPreviewCard({ url, mine }: { url: string; mine: boolean }) {
   const theme = useTheme();
   const fetchLinkPreview = useAction(fetchLinkPreviewRef);
-  const [preview, setPreview] = useState<LinkPreview | null | undefined>(
-    cache.has(url) ? cache.get(url) : undefined,
+  const subscribe = useCallback(
+    (listener: () => void) => subscribePreview(url, fetchLinkPreview, listener),
+    [url, fetchLinkPreview],
   );
-
-  useEffect(() => {
-    if (cache.has(url)) {
-      setPreview(cache.get(url));
-      return;
-    }
-    setPreview(undefined);
-    let cancelled = false;
-    fetchLinkPreview({ url })
-      .then((data) => {
-        cache.set(url, data);
-        if (!cancelled) setPreview(data);
-      })
-      .catch(() => {
-        cache.set(url, null);
-        if (!cancelled) setPreview(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [url, fetchLinkPreview]);
+  const getSnapshot = useCallback(() => (cache.has(url) ? cache.get(url) : undefined), [url]);
+  const preview = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   if (!preview) return null;
 
