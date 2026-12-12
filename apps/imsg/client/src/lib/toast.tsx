@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Reanimated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
@@ -8,6 +8,7 @@ import { useIsFocused } from "expo-router/react-navigation";
 import { Springs } from "@/constants/springs";
 import { CardShadow } from "@/constants/theme";
 import { Space, TypeRamp, Weight } from "@/constants/tokens";
+import { useKeyboardHeight } from "@/hooks/use-keyboard-height";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
 import { useTheme } from "@/hooks/use-theme";
 
@@ -31,16 +32,46 @@ const ToastContext = createContext<{
   readonly registerAnchor: (anchor: symbol) => () => void;
 } | null>(null);
 
-type Listener = (toast: Toast) => void;
-let listener: Listener | null = null;
-
 // A toast with a button stays long enough to reach the button.
 const PLAIN_MS = 2200;
 const ACTION_MS = 5000;
 
+interface ToastState {
+  readonly toast: Toast | null;
+  readonly shown: boolean;
+}
+
+let toastState: ToastState = { toast: null, shown: false };
+let hideTimer: ReturnType<typeof setTimeout> | null = null;
+const toastListeners = new Set<() => void>();
+
+function emitToast(next: ToastState): void {
+  toastState = next;
+  for (const listener of toastListeners) listener();
+}
+
+function subscribeToast(listener: () => void): () => void {
+  toastListeners.add(listener);
+  return () => {
+    toastListeners.delete(listener);
+    if (toastListeners.size === 0 && hideTimer !== null) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+      toastState = { toast: null, shown: false };
+    }
+  };
+}
+
 /** Fire-and-forget feedback; safe to call from anywhere. */
 export function showToast(message: string, action?: ToastAction | readonly ToastAction[]): void {
-  listener?.({ message, actions: action === undefined ? [] : "label" in action ? [action] : action });
+  if (toastListeners.size === 0) return;
+  const next: Toast = { message, actions: action === undefined ? [] : "label" in action ? [action] : action };
+  if (hideTimer !== null) clearTimeout(hideTimer);
+  emitToast({ toast: next, shown: true });
+  hideTimer = setTimeout(() => {
+    hideTimer = null;
+    emitToast({ toast: toastState.toast, shown: false });
+  }, next.actions.length ? ACTION_MS : PLAIN_MS);
 }
 
 export function ToastAnchor({ children, active }: { readonly children: ReactNode; readonly active: boolean }) {
@@ -68,9 +99,8 @@ export function ToastAnchor({ children, active }: { readonly children: ReactNode
 }
 
 export function ToastHost({ children }: { readonly children: ReactNode }) {
-  const [toast, setToast] = useState<Toast | null>(null);
   // The toast stays mounted while it fades out; `shown` drives the fade.
-  const [shown, setShown] = useState(false);
+  const { toast, shown } = useSyncExternalStore(subscribeToast, () => toastState, () => toastState);
   const [anchors, setAnchors] = useState<ReadonlySet<symbol>>(() => new Set());
   const activeAnchor = Array.from(anchors).at(-1);
   const registerAnchor = useCallback((anchor: symbol) => {
@@ -81,50 +111,25 @@ export function ToastHost({ children }: { readonly children: ReactNode }) {
       return next;
     });
   }, []);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const c = useTheme();
   const reduceMotion = useReducedMotion();
   const progress = useSharedValue(0);
-  const clear = useCallback(() => setToast(null), []);
   const insets = useSafeAreaInsets();
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-
-  useEffect(() => {
-    if (Platform.OS === "web") return;
-    const change = Keyboard.addListener("keyboardWillChangeFrame", (e) => setKeyboardHeight(e.endCoordinates.height));
-    const hide = Keyboard.addListener("keyboardWillHide", () => setKeyboardHeight(0));
-    return () => {
-      change.remove();
-      hide.remove();
-    };
-  }, []);
-
-  useEffect(() => {
-    listener = (next) => {
-      setToast(next);
-      setShown(true);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setShown(false), next.actions.length ? ACTION_MS : PLAIN_MS);
-    };
-    return () => {
-      listener = null;
-      if (timer.current) clearTimeout(timer.current);
-    };
-  }, []);
+  const keyboardHeight = useKeyboardHeight();
 
   useEffect(() => {
     if (!toast) return;
     if (reduceMotion) {
       progress.value = shown ? 1 : 0;
-      if (!shown) clear();
+      if (!shown) emitToast({ toast: null, shown: false });
       return;
     }
     progress.value = shown
       ? withSpring(1, Springs.snappy)
       : withSpring(0, Springs.smooth, (finished) => {
-          if (finished) scheduleOnRN(clear);
+          if (finished) scheduleOnRN(emitToast, { toast: null, shown: false });
         });
-  }, [clear, progress, reduceMotion, shown, toast]);
+  }, [progress, reduceMotion, shown, toast]);
 
   // Enter rises and fades in; leave only fades, so the toast never drops back through the composer.
   const motion = useAnimatedStyle(() => ({
@@ -149,8 +154,11 @@ export function ToastHost({ children }: { readonly children: ReactNode }) {
           accessibilityRole="button"
           accessibilityLabel={action.label}
           onPress={() => {
-            if (timer.current) clearTimeout(timer.current);
-            setShown(false);
+            if (hideTimer !== null) {
+              clearTimeout(hideTimer);
+              hideTimer = null;
+            }
+            emitToast({ toast: toastState.toast, shown: false });
             action.onPress();
           }}
           style={({ hovered, pressed }) => [styles.action, (hovered || pressed) && { backgroundColor: c.toastActionHover }]}

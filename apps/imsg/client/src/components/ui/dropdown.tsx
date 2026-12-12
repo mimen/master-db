@@ -1,5 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { Fragment, useEffect, useId, useRef, useState, type JSX, type ReactNode } from "react";
+import { Fragment, useEffect, useEffectEvent, useId, useRef, useState, type JSX, type ReactNode } from "react";
 import {
   Modal,
   Platform,
@@ -102,21 +102,17 @@ export function Dropdown<T extends string | number>({ label, value, options, onC
 
   // Window capture runs before the app's document-level shortcut dispatcher, which
   // would otherwise take the arrows as "next conversation" and Enter as "focus the composer".
-  const openRef = useRef(open);
-  openRef.current = open;
-  const isOpen = useRef(false);
-  isOpen.current = anchor !== null;
+  const onTriggerKey = useEffectEvent((event: KeyboardEvent): void => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter" && event.key !== " ") return;
+    if (anchor !== null || event.target !== (fieldRef.current as unknown as EventTarget | null)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    open();
+  });
   useEffect(() => {
     if (!web) return;
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter" && event.key !== " ") return;
-      if (isOpen.current || event.target !== (fieldRef.current as unknown as EventTarget | null)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      openRef.current();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener("keydown", onTriggerKey, true);
+    return () => window.removeEventListener("keydown", onTriggerKey, true);
   }, []);
 
   return (
@@ -187,7 +183,16 @@ interface MenuProps<T extends string | number> {
   readonly renderOption?: (option: DropdownOption<T>, selected: boolean) => ReactNode;
 }
 
-function WebMenu<T extends string | number>({ label, anchor, options, value, active, menuWidth, align, onActive, onChoose, onClose, renderOption }: MenuProps<T>): JSX.Element {
+function WebMenu<T extends string | number>(props: MenuProps<T>): JSX.Element {
+  return (
+    <Modal visible={props.anchor !== null} transparent animationType="none" onRequestClose={props.onClose}>
+      <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={props.onClose} />
+      {props.anchor ? <WebMenuContent {...props} anchor={props.anchor} /> : null}
+    </Modal>
+  );
+}
+
+function WebMenuContent<T extends string | number>({ label, anchor, options, value, active, menuWidth, align, onActive, onChoose, onClose, renderOption }: Omit<MenuProps<T>, "anchor"> & { readonly anchor: Rect }): JSX.Element {
   const theme = useTheme();
   const type = useTypeRamp();
   const viewport = useWindowDimensions();
@@ -196,45 +201,27 @@ function WebMenu<T extends string | number>({ label, anchor, options, value, act
   const listRef = useRef<View>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const progress = useSharedValue(0);
-  const visible = anchor !== null;
   // A menu that opens under a resting pointer must not steal the keyboard highlight.
   const pointerMoved = useRef(false);
+  const entered = useRef(false);
 
   // Window capture runs before the app's document-level shortcut dispatcher, so J, K
   // and the arrows move the menu instead of the conversation list while it is open.
-  const keyState = useRef({ active, count: options.length, onActive, onChoose, onClose });
-  keyState.current = { active, count: options.length, onActive, onChoose, onClose };
+  const onMenuKey = useEffectEvent((event: KeyboardEvent): void => {
+    const result = menuKey(event.key, active, options.length);
+    event.stopPropagation();
+    if (!result) return;
+    event.preventDefault();
+    if (result.kind === "move") onActive(result.index);
+    else if (result.kind === "select") onChoose(result.index);
+    else onClose();
+  });
   useEffect(() => {
-    if (!visible) return;
-    const onKey = (event: KeyboardEvent): void => {
-      const s = keyState.current;
-      const result = menuKey(event.key, s.active, s.count);
-      event.stopPropagation();
-      if (!result) return;
-      event.preventDefault();
-      if (result.kind === "move") s.onActive(result.index);
-      else if (result.kind === "select") s.onChoose(result.index);
-      else s.onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [visible]);
+    window.addEventListener("keydown", onMenuKey, true);
+    return () => window.removeEventListener("keydown", onMenuKey, true);
+  }, []);
 
-  useEffect(() => {
-    if (!visible) {
-      setSize(null);
-      progress.value = 0;
-      pointerMoved.current = false;
-    }
-  }, [visible, progress]);
-
-  const place = anchor && size ? placeMenu(anchor, size, viewport, align) : null;
-  const placed = place !== null;
-  useEffect(() => {
-    if (!placed) return;
-    progress.value = reduceMotion ? 1 : withSpring(1, Springs.snappy);
-    listRef.current?.focus();
-  }, [placed, reduceMotion, progress]);
+  const place = size ? placeMenu(anchor, size, viewport, align) : null;
 
   const animated = useAnimatedStyle(() => ({
     opacity: progress.value,
@@ -244,82 +231,82 @@ function WebMenu<T extends string | number>({ label, anchor, options, value, act
   const onLayout = (event: LayoutChangeEvent): void => {
     const { width, height } = event.nativeEvent.layout;
     if (!size || size.width !== width || size.height !== height) setSize({ width, height });
+    if (!entered.current) {
+      entered.current = true;
+      progress.value = reduceMotion ? 1 : withSpring(1, Springs.snappy);
+      listRef.current?.focus();
+    }
   };
 
-  const width = Math.max(anchor?.width ?? 0, menuWidth ?? 0);
+  const width = Math.max(anchor.width, menuWidth ?? 0);
   const optionId = (index: number): string => `${listId}-${index}`;
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
-      <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onClose} />
-      {anchor && (
-        <Animated.View
-          onLayout={onLayout}
-          style={[
-            styles.menu,
-            { width, backgroundColor: theme.popBg, boxShadow: theme.popShadow, maxHeight: viewport.height - 16 },
-            place ? { left: place.left, top: place.top } : { left: anchor.x, top: anchor.y + anchor.height + 4 },
-            animated,
-            { transformOrigin: `${place && place.top < anchor.y ? "bottom" : "top"} ${align === "start" ? "left" : "right"}` } as ViewStyle,
-          ]}
+    <Animated.View
+      onLayout={onLayout}
+      style={[
+        styles.menu,
+        { width, backgroundColor: theme.popBg, boxShadow: theme.popShadow, maxHeight: viewport.height - 16 },
+        place ? { left: place.left, top: place.top } : { left: anchor.x, top: anchor.y + anchor.height + 4 },
+        animated,
+        { transformOrigin: `${place && place.top < anchor.y ? "bottom" : "top"} ${align === "start" ? "left" : "right"}` } as ViewStyle,
+      ]}
+    >
+      <ScrollView bounces={false}>
+        <View
+          ref={listRef}
+          aria-label={label}
+          tabIndex={-1}
+          onPointerMove={() => {
+            pointerMoved.current = true;
+          }}
+          {...({ role: "listbox", "aria-activedescendant": optionId(active) } as object)}
+          style={styles.list}
         >
-          <ScrollView bounces={false}>
-            <View
-              ref={listRef}
-              aria-label={label}
-              tabIndex={-1}
-              onPointerMove={() => {
-                pointerMoved.current = true;
-              }}
-              {...({ role: "listbox", "aria-activedescendant": optionId(active) } as object)}
-              style={styles.list}
-            >
-              {options.map((option, index) => {
-                const selected = option.value === value;
-                return (
-                  <Fragment key={String(option.value)}>
-                    <SectionStart options={options} index={index} />
-                    <Pressable
-                      id={optionId(index)}
-                      role="option"
-                      aria-selected={selected}
-                      tabIndex={-1}
-                      onHoverIn={() => {
-                        if (pointerMoved.current) onActive(index);
-                      }}
-                      onPointerMove={() => {
-                        if (index !== active) onActive(index);
-                      }}
-                      onPress={() => onChoose(index)}
-                      style={[renderOption ? styles.customOption : styles.option, index === active && { backgroundColor: theme.popSelected }]}
-                    >
-                      {renderOption ? renderOption(option, selected) : (<>
-                      <View style={styles.check}>
-                        {selected && <Ionicons name="checkmark" size={15} color={theme.text} />}
-                      </View>
-                      <View style={styles.optionBody}>
-                        <View style={styles.optionTitle}>
-                          {option.icon ?? (option.dot && <View style={[styles.dot, { backgroundColor: option.dot }]} />)}
-                          <Text numberOfLines={1} style={[styles.optionLabel, { color: theme.text, fontSize: type.body }]}>{option.label}</Text>
-                          {option.detail && !option.description && (
-                            <Text style={{ color: theme.textTertiary, fontSize: type.secondary }}>{option.detail}</Text>
-                          )}
-                          {option.trailing && <Text style={[styles.trailing, { color: theme.textTertiary, fontSize: type.secondary }]}>{option.trailing}</Text>}
-                        </View>
-                        {option.description && (
-                          <Text style={[styles.description, { color: theme.textTertiary, fontSize: type.secondary }]}>{option.description}</Text>
-                        )}
-                      </View>
-                      </>)}
-                    </Pressable>
-                  </Fragment>
-                );
-              })}
-            </View>
-          </ScrollView>
-        </Animated.View>
-      )}
-    </Modal>
+          {options.map((option, index) => {
+            const selected = option.value === value;
+            return (
+              <Fragment key={String(option.value)}>
+                <SectionStart options={options} index={index} />
+                <Pressable
+                  id={optionId(index)}
+                  role="option"
+                  aria-selected={selected}
+                  tabIndex={-1}
+                  onHoverIn={() => {
+                    if (pointerMoved.current) onActive(index);
+                  }}
+                  onPointerMove={() => {
+                    if (index !== active) onActive(index);
+                  }}
+                  onPress={() => onChoose(index)}
+                  style={[renderOption ? styles.customOption : styles.option, index === active && { backgroundColor: theme.popSelected }]}
+                >
+                  {renderOption ? renderOption(option, selected) : (<>
+                  <View style={styles.check}>
+                    {selected && <Ionicons name="checkmark" size={15} color={theme.text} />}
+                  </View>
+                  <View style={styles.optionBody}>
+                    <View style={styles.optionTitle}>
+                      {option.icon ?? (option.dot && <View style={[styles.dot, { backgroundColor: option.dot }]} />)}
+                      <Text numberOfLines={1} style={[styles.optionLabel, { color: theme.text, fontSize: type.body }]}>{option.label}</Text>
+                      {option.detail && !option.description && (
+                        <Text style={{ color: theme.textTertiary, fontSize: type.secondary }}>{option.detail}</Text>
+                      )}
+                      {option.trailing && <Text style={[styles.trailing, { color: theme.textTertiary, fontSize: type.secondary }]}>{option.trailing}</Text>}
+                    </View>
+                    {option.description && (
+                      <Text style={[styles.description, { color: theme.textTertiary, fontSize: type.secondary }]}>{option.description}</Text>
+                    )}
+                  </View>
+                  </>)}
+                </Pressable>
+              </Fragment>
+            );
+          })}
+        </View>
+      </ScrollView>
+    </Animated.View>
   );
 }
 

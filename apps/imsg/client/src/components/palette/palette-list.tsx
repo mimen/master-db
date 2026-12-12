@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { useTheme } from "@/hooks/use-theme";
@@ -36,32 +36,35 @@ export interface PaletteCursor {
  * yank the scroll. Reveal fires on cursor moves alone.
  */
 export function usePaletteCursor(keys: readonly string[]): PaletteCursor {
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [rawIndex, setRawIndex] = useState(0);
+  const selectedIndex = keys.length > 0 ? Math.min(rawIndex, keys.length - 1) : 0;
   const keysRef = useRef(keys);
   keysRef.current = keys;
   const indexRef = useRef(selectedIndex);
   indexRef.current = selectedIndex;
 
-  useEffect(() => {
-    if (keys.length > 0 && selectedIndex > keys.length - 1) {
-      setSelectedIndex(keys.length - 1);
-    }
-  }, [keys.length, selectedIndex]);
-
-  useEffect(() => {
-    const key = keysRef.current[selectedIndex];
-    if (key) revealPaletteRow(key);
-  }, [selectedIndex]);
-
-  // STABLE functions (ref-backed): consumers hang effects off `reset`, so a
-  // per-render identity would re-fire them every render and pin the cursor
-  // to row 0 (the bug that froze arrow navigation).
-  const move = useCallback((delta: -1 | 1) => {
-    setSelectedIndex(
-      Math.max(0, Math.min(keysRef.current.length - 1, indexRef.current + delta)),
-    );
+  const setSelectedIndex = useCallback((index: number) => {
+    const clamped = keysRef.current.length > 0 ? Math.max(0, Math.min(keysRef.current.length - 1, index)) : 0;
+    indexRef.current = clamped;
+    setRawIndex(clamped);
   }, []);
-  const reset = useCallback(() => setSelectedIndex(0), []);
+
+  // STABLE functions (ref-backed): consumers may pass them into stable callbacks.
+  const move = useCallback((delta: -1 | 1) => {
+    const len = keysRef.current.length;
+    if (len === 0) return;
+    const next = Math.max(0, Math.min(len - 1, indexRef.current + delta));
+    indexRef.current = next;
+    setRawIndex(next);
+    const key = keysRef.current[next];
+    if (key) revealPaletteRow(key);
+  }, []);
+  const reset = useCallback(() => {
+    indexRef.current = 0;
+    setRawIndex(0);
+    const key = keysRef.current[0];
+    if (key) revealPaletteRow(key);
+  }, []);
 
   return { selectedIndex, setSelectedIndex, move, reset, indexRef };
 }

@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 
-export const CEILING_USE_EFFECT = 153;
+export const CEILING_USE_EFFECT = 143;
 export const CEILING_USE_LAYOUT_EFFECT = 7;
 
 /**
@@ -34,7 +34,7 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/bubble.tsx": [2, 0],
   "components/chat-info-content.tsx": [1, 0],
   "components/chat-row.tsx": [2, 0],
-  "components/command-palette.tsx": [4, 0],
+  "components/command-palette.tsx": [2, 0],
   "components/compose-sheet.tsx": [1, 0],
   "components/composer.tsx": [6, 0],
   "components/contacts-list-pane.tsx": [1, 0],
@@ -61,19 +61,18 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/motion/rolling-number.tsx": [2, 0],
   "components/new-chat-content.tsx": [3, 0],
   "components/overlay-shell.tsx": [1, 0],
-  "components/palette/palette-list.tsx": [2, 0],
   "components/person-relationship.tsx": [1, 0],
   "components/release-update-banners.tsx": [1, 0],
   "components/schedule-editor.tsx": [1, 0],
   "components/search-content.tsx": [2, 0],
   "components/settings-content.tsx": [2, 0],
   "components/sidebar/sidebar-header.tsx": [1, 0],
-  "components/suggestion-shelf.tsx": [5, 0],
+  "components/suggestion-shelf.tsx": [3, 0],
   "components/tapback-tray.tsx": [3, 0],
   "components/thread-view.tsx": [8, 0],
   "components/today-header.tsx": [2, 0],
   "components/typing-indicator.tsx": [1, 0],
-  "components/ui/dropdown.tsx": [4, 0],
+  "components/ui/dropdown.tsx": [2, 0],
   "hooks/use-agent-toasts.ts": [2, 0],
   "hooks/use-ai.ts": [1, 0],
   "hooks/use-airtable-search.ts": [1, 0],
@@ -94,7 +93,7 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "lib/pending-sends.ts": [1, 0],
   "lib/presence-api.ts": [1, 0],
   "lib/reanimated.web.tsx": [3, 3],
-  "lib/toast.tsx": [4, 0],
+  "lib/toast.tsx": [2, 0],
   "lib/use-web-context-menu.ts": [1, 0],
   "lib/web-router/index.web.tsx": [3, 1],
   "lib/web-shims/audio.web.ts": [3, 0],
