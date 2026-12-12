@@ -50,7 +50,7 @@ jobs:
         with:
           name: imsg-fixture-dist
           path: apps/imsg/e2e/fixture/dist
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
   desktop:
@@ -145,7 +145,7 @@ jobs:
 
   validate:
     needs: [build, desktop, ratchet, fixture]
-    if: ${{ always() && !cancelled() && !contains(needs.*.result, 'cancelled') }}
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
