@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import {
   type AirtableHumanRow,
@@ -18,6 +18,10 @@ export interface UseAirtableSearchResult {
   add: (human: AirtableHumanRow) => Promise<void>;
   /** The record_id currently being added, for a per-row spinner. */
   addingId: string | null;
+  /** Drives the debounced remote Airtable search directly from query input handlers. */
+  search: (needle: string) => void;
+  /** Cancels any pending remote Airtable search (call on unmount). */
+  cancel: () => void;
 }
 
 /**
@@ -27,35 +31,47 @@ export interface UseAirtableSearchResult {
  * contacts first, unlinked Airtable matches below," and both need the same
  * add/dedupe/evict behavior when you tap a result.
  */
-export function useAirtableSearch(needle: string, onAdded: (personId: string, human: AirtableHumanRow) => void): UseAirtableSearchResult {
+export function useAirtableSearch(onAdded: (personId: string, human: AirtableHumanRow) => void): UseAirtableSearchResult {
   const people = useListPeople();
   // Raw Airtable matches, unfiltered — the already-linked exclusion is
-  // computed at render time (below), not here. Keeping `people` out of this
-  // effect's deps means an unrelated people-table change (e.g. a rename
-  // elsewhere) never re-fires the remote Airtable search.
+  // computed at render time (below), so an unrelated people-table change
+  // never re-fires the remote Airtable search.
   const [rawResults, setRawResults] = useState<AirtableHumanRow[]>([]);
   const [addingId, setAddingId] = useState<string | null>(null);
   const searchAirtable = useSearchAirtableHumans();
   const addFromAirtable = useAddPersonFromAirtable();
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seqRef = useRef(0);
+  const lastNeedleRef = useRef("");
 
-  useEffect(() => {
+  const cancel = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    seqRef.current += 1;
+  }, []);
+
+  const search = useCallback((needle: string) => {
+    if (needle === lastNeedleRef.current) return;
+    lastNeedleRef.current = needle;
+    cancel();
     if (needle.length < 2) {
       setRawResults([]);
       return;
     }
-    let cancelled = false;
-    const handle = setTimeout(() => {
+    const seq = seqRef.current;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
       searchAirtable({ query: needle })
         .then((found) => {
-          if (!cancelled) setRawResults(found);
+          if (seq === seqRef.current) setRawResults(found);
         })
-        .catch(() => !cancelled && setRawResults([]));
+        .catch(() => {
+          if (seq === seqRef.current) setRawResults([]);
+        });
     }, 250);
-    return () => {
-      cancelled = true;
-      clearTimeout(handle);
-    };
-  }, [needle, searchAirtable]);
+  }, [cancel, searchAirtable]);
 
   const results = useMemo(() => {
     const alreadyLinked = new Set((people ?? []).map((p) => p.airtable_human_id).filter(Boolean));
@@ -85,5 +101,5 @@ export function useAirtableSearch(needle: string, onAdded: (personId: string, hu
     }
   };
 
-  return { results, people, add, addingId };
+  return { results, people, add, addingId, search, cancel };
 }

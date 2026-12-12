@@ -3,8 +3,8 @@
 Measured across all non-test `.ts`/`.tsx` files in `apps/imsg/client/src` via the TypeScript AST ratchet (`apps/imsg/scripts/use-effect-ratchet.test.ts`).
 
 - **Baseline (`origin/main` `e7958f75`)**: **196 `useEffect` + 8 `useLayoutEffect` = 204** across **82 / 319** files.
-- **After PRs 1–9 (`cue/09-remaining-components-and-final-audit`)**: **125 `useEffect` + 5 `useLayoutEffect` = 130** across **69 / 321** files.
-- **Total eliminated**: **-71 `useEffect` (-36.2%)**, **-3 `useLayoutEffect` (-37.5%)**, **-74 total (-36.3%)**, **13 files driven to 0 effects**.
+- **After PRs 1–11 (`cue/11-deeper-effect-reductions`)**: **118 `useEffect` + 5 `useLayoutEffect` = 123** across **64 / 321** files.
+- **Total eliminated**: **-78 `useEffect` (-39.8%)**, **-3 `useLayoutEffect` (-37.5%)**, **-81 total (-39.7%)**, **18 files driven to 0 effects**.
 
 ## Summary by category (before vs after)
 
@@ -13,10 +13,10 @@ Measured across all non-test `.ts`/`.tsx` files in `apps/imsg/client/src` via th
 | `derived-state` | 27 | 3 | -24 | Remaining 3 are external store publications (`publishQueuePosition`, `publishRenderedOrder` x2) |
 | `prop-to-state` | 18 | 1 | -17 | Remaining 1 is `PhoneThread` route-to-workspace ref bridge |
 | `reset-on-id` | 13 | 1 | -12 | Remaining 1 is `useMessageWindow` generation/subscription teardown on conversation/anchor change |
-| `event-chain` | 26 | 8 | -18 | Remaining 8 are side-effect boundaries (`readChat`, `ActionSheetModal`/`TapbackTray` preload, `MorphSendButton` prop timer, `useSlowSend`, `QueuedReceipt` parent latch, `useSendWaiting` timer, `useAirtableSearch` debounce, `useLiveFollow`) |
-| `data-subscription` | 36 | 25 | -11 | Remaining 25 are genuine live event-bus subscriptions, imperative Convex/HTTP fetches (`useQuery`, `loadMore`, `fetch`, `onTriageSettling`, `onFillComposer`, `onSelectChat`, `onOpenThreadSearch`, `onOpenAgentPane`), or optimistic-store retirement hooks (`pending-renames`, `pending-scheduled`) |
-| `external-system` | 84 | 92 | +8 | Reclassified + genuine external syncs: Reanimated drivers (22), DOM/window listeners & keyboard runtimes (20), scroll/focus/DOM layout sync (14), timers & media/audio/video shims (14), native/storage/router/badge bridges (22) |
-| **Total** | **204** (196E / 8L) | **130** (125E / 5L) | **-74** (-71E / -3L) | **82 -> 69** files with effects (13 files reached 0) |
+| `event-chain` | 26 | 6 | -20 | Remaining 6 are side-effect boundaries (`readChat`, `ThreadView` preload, `MorphSendButton` prop timer, `useSlowSend`, `QueuedReceipt` parent latch, `useSendWaiting` timer, `useLiveFollow`) |
+| `data-subscription` | 36 | 21 | -15 | Remaining 21 are genuine live event-bus subscriptions, imperative Convex/HTTP fetches (`useQuery`, `loadMore`, `fetch`, `onTriageSettling`, `onFillComposer`, `onSelectChat`, `onOpenThreadSearch`, `onOpenAgentPane`), or optimistic-store retirement hooks (`pending-renames`, `pending-scheduled`) |
+| `external-system` | 84 | 91 | +7 | Reclassified + genuine external syncs: Reanimated drivers (22), DOM/window listeners & keyboard runtimes (20), scroll/focus/DOM layout sync (14), timers & media/audio/video shims (13), native/storage/router/badge bridges (22) |
+| **Total** | **204** (196E / 8L) | **123** (118E / 5L) | **-81** (-78E / -3L) | **82 -> 64** files with effects (18 files reached 0) |
 
 ## File scoreboard (before vs after)
 
@@ -39,27 +39,33 @@ Measured across all non-test `.ts`/`.tsx` files in `apps/imsg/client/src` via th
 | `components/contacts-merge.tsx` | 3 / 0 | 2 / 0 | -1 | PR 9 |
 | `components/new-chat-content.tsx` | 3 / 0 | 1 / 0 | -2 | PR 9 |
 | `components/tapback-tray.tsx` | 3 / 0 | 2 / 0 | -1 | PR 9 |
+| `lib/web-shims/audio.web.ts` | 3 / 0 | 2 / 0 | -1 | PR 11 |
 | `components/agent/agent-input.tsx` | 2 / 0 | **0 / 0** | -2 | PR 9 |
 | `components/chat-row.tsx` | 2 / 0 | 1 / 0 | -1 | PR 8 |
 | `components/conversations/use-conversation-list-keyboard.ts` | 2 / 0 | 1 / 0 | -1 | PR 5 |
 | `components/conversations/use-conversation-search.ts` | 2 / 0 | **0 / 0** | -2 | PR 5 |
 | `components/palette/palette-list.tsx` | 2 / 0 | **0 / 0** | -2 | PR 7 |
 | `components/search-content.tsx` | 2 / 0 | 1 / 0 | -1 | PR 9 |
+| `components/settings-content.tsx` | 2 / 0 | **0 / 0** | -2 | PR 11 |
 | `hooks/use-agent-toasts.ts` | 2 / 0 | 1 / 0 | -1 | PR 8 |
 | `lib/convex.fixture.ts` | 2 / 0 | 1 / 0 | -1 | PR 8 |
 | `components/agent/copy-button.tsx` | 1 / 0 | **0 / 0** | -1 | PR 9 |
+| `components/chat-info-content.tsx` | 1 / 0 | **0 / 0** | -1 | PR 11 |
 | `components/later-picker.tsx` | 1 / 0 | **0 / 0** | -1 | PR 8 |
 | `components/lazy-surfaces.tsx` | 1 / 0 | **0 / 0** | -1 | PR 8 |
+| `components/link-preview-card.tsx` | 1 / 0 | **0 / 0** | -1 | PR 11 |
 | `components/person-relationship.tsx` | 1 / 0 | **0 / 0** | -1 | PR 9 |
 | `components/schedule-editor.tsx` | 1 / 0 | **0 / 0** | -1 | PR 9 |
 | `components/sidebar/sidebar-header.tsx` | 1 / 0 | **0 / 0** | -1 | PR 8 |
 | `components/state-strip.tsx` | 1 / 0 | **0 / 0** | -1 | PR 5 |
+| `hooks/use-airtable-search.ts` | 1 / 0 | **0 / 0** | -1 | PR 11 |
+| `hooks/use-guest-lists.ts` | 1 / 0 | **0 / 0** | -1 | PR 11 |
 | `hooks/use-keyboard-height.ts` | 1 / 0 | **0 / 0** | -1 | PR 2 |
 | `lib/use-web-context-menu.ts` | 1 / 0 | **0 / 0** | -1 | PR 8 |
 | `lib/web-shims/image.web.tsx` | 0 / 1 | **0 / 0** | -1L | PR 8 |
-| *(47 unchanged files with only surviving effects)* | 66 / 2 | 66 / 2 | 0 | — |
+| *(41 unchanged files with only surviving effects)* | 57 / 2 | 57 / 2 | 0 | — |
 
-## Complete justification of all 130 surviving effects (125 `useEffect`, 5 `useLayoutEffect`)
+## Complete justification of all 123 surviving effects (118 `useEffect`, 5 `useLayoutEffect`)
 
 | File | Line | Hook | Justification |
 |---|---:|---|---|
@@ -74,7 +80,6 @@ Measured across all non-test `.ts`/`.tsx` files in `apps/imsg/client/src` via th
 | `components/agent/use-pane-chat.ts` | 70 | `useEffect` | Trigger `agentApi.markSeen` Convex mutation when window is focused/visible and turn ended |
 | `components/bubble.tsx` | 244 | `useEffect` | `SLOW_SEND_MS` (1500 ms) timer before showing `"Sending…"` on an active send |
 | `components/bubble.tsx` | 466 | `useEffect` | Latch `onWaiting(true)` from mounted-only-when-queued `QueuedReceipt` child up to `Bubble` without subscribing every bubble to `useRouteStatus` |
-| `components/chat-info-content.tsx` | 124 | `useEffect` | Imperative `api.chatInfo` fetch on mount / `conversationId` change to refine directory summary |
 | `components/chat-row.tsx` | 250 | `useEffect` | Reanimated `offset.value` reset on recycled cell or spring-home after swipe settles |
 | `components/command-palette.tsx` | 284 | `useEffect` | Document/window capture `keydown` listeners for roving arrows/Enter and `⌘E` settle (plus unmount debounce cleanup) |
 | `components/command-palette.tsx` | 377 | `useEffect` | Reanimated `PaletteFrame` entrance spring (`shown.value = withSpring(1)`) |
@@ -108,7 +113,6 @@ Measured across all non-test `.ts`/`.tsx` files in `apps/imsg/client/src` via th
 | `components/desktop-split.tsx` | 66 | `useEffect` | Reanimated `DesktopAuxPane` width slide timing + post-close unmount |
 | `components/empty-state.tsx` | 70 | `useEffect` | 400 ms mount delay timer before showing `CenteredSpinner` |
 | `components/forward-content.tsx` | 58 | `useEffect` | Close desktop forward overlay via `onClose()` if opened with no forward payload |
-| `components/link-preview-card.tsx` | 27 | `useEffect` | Fetch OpenGraph link metadata for URL card |
 | `components/mail-workspace.tsx` | 110 | `useEffect` | Publish active mail `selectedId` to external `setMailSelection` store (with unmount cleanup) |
 | `components/mail-workspace.tsx` | 210 | `useEffect` | Subscribe to `onTriageSettling` to auto-advance to next mail thread |
 | `components/mail-workspace.tsx` | 266 | `useEffect` | Install Mail workspace keyboard runtime while desktop Mail tab is active |
@@ -134,8 +138,6 @@ Measured across all non-test `.ts`/`.tsx` files in `apps/imsg/client/src` via th
 | `components/overlay-shell.tsx` | 80 | `useEffect` | Reanimated modal scrim/scale open & close spring + delayed unmount |
 | `components/release-update-banners.tsx` | 130 | `useEffect` | Reanimated update banner entrance spring |
 | `components/search-content.tsx` | 61 | `useEffect` | Debounced search fetch driven by `query`, `scopeConversation`, `platform`, and initial deep-link query |
-| `components/settings-content.tsx` | 173 | `useEffect` | Imperative Convex action `listSlackChannels` fetch for connected Slack account |
-| `components/settings-content.tsx` | 351 | `useEffect` | Preload `ActionSheetModal` chunk on Settings mount |
 | `components/suggestion-shelf.tsx` | 161 | `useEffect` | Auto-fetch or apply precomputed AI reply suggestions when conversation/anchor/mode is ready |
 | `components/suggestion-shelf.tsx` | 170 | `useEffect` | Cancel in-flight suggestion request and pending skeleton timer on unmount |
 | `components/suggestion-shelf.tsx` | 269 | `useEffect` | Web window capture `keydown` listener for `⌥1..⌥3` reply alternate shortcuts |
@@ -156,12 +158,10 @@ Measured across all non-test `.ts`/`.tsx` files in `apps/imsg/client/src` via th
 | `components/ui/dropdown.tsx` | 219 | `useEffect` | Web window capture `keydown` while `WebMenuContent` is open (J/K/Arrows/Enter/Esc) |
 | `hooks/use-agent-toasts.ts` | 39 | `useEffect` | Diff live `listAgentChats` transitions and emit `showToast` side effects for new attention arrivals |
 | `hooks/use-ai.ts` | 27 | `useEffect` | Fetch AI capability/status endpoint on mount |
-| `hooks/use-airtable-search.ts` | 41 | `useEffect` | Debounced Convex action `searchAirtableHumans` query on `needle` change |
 | `hooks/use-chats.ts` | 41 | `useEffect` | Auto-paginate `listConversations` (`loadMore`) until full directory is loaded |
 | `hooks/use-chats.ts` | 53 | `useEffect` | Persist exhausted chat list snapshot to `localStorage` for instant next cold boot |
 | `hooks/use-composer-draft.ts` | 28 | `useEffect` | Flush debounced composer draft writes to Convex mutation |
 | `hooks/use-composer-draft.ts` | 53 | `useEffect` | Hydrate composer draft text and remote attachments when switching conversations |
-| `hooks/use-guest-lists.ts` | 9 | `useEffect` | Fetch upcoming AUF guest-list events on mount |
 | `hooks/use-message-window.ts` | 29 | `useEffect` | Reset generation counter, mark open timing, and unsubscribe all historical `watchQuery` pages on conversation/anchor change or unmount |
 | `hooks/use-message-window.ts` | 48 | `useEffect` | Reconcile anchored `messageWindow` batch into paginated history window and record open timing |
 | `hooks/use-messages.ts` | 50 | `useEffect` | Mark open timing on conversation switch |
@@ -187,9 +187,8 @@ Measured across all non-test `.ts`/`.tsx` files in `apps/imsg/client/src` via th
 | `lib/web-router/index.web.tsx` | 67 | `useEffect` | Imperative `router.replace(href)` inside `<Redirect>` component |
 | `lib/web-router/index.web.tsx` | 193 | `useLayoutEffect` | Sync `<Stack.Screen options>` into `ScreenHeaderContext` external store before paint |
 | `lib/web-router/index.web.tsx` | 197 | `useEffect` | Clear `<Stack.Screen>` header override on unmount |
-| `lib/web-shims/audio.web.ts` | 178 | `useEffect` | Attach HTML5 `<audio>` playback event listeners (`timeupdate`, `ended`, etc.) |
+| `lib/web-shims/audio.web.ts` | 178 | `useEffect` | Sync HTML5 `<audio>` source replacement when `uri` changes |
 | `lib/web-shims/audio.web.ts` | 185 | `useEffect` | Pause and release HTML5 `Audio` element on unmount |
-| `lib/web-shims/audio.web.ts` | 394 | `useEffect` | Subscribe to `WebAudioRecorder` + 100 ms `MediaRecorder` elapsed-duration polling while recording |
 | `lib/web-shims/safe-area.web.tsx` | 95 | `useLayoutEffect` | Measure CSS `env(safe-area-inset-*)` values via probe DOM element + `resize`/`visualViewport` listeners |
 | `lib/web-shims/video.web.tsx` | 70 | `useEffect` | Sync HTML5 `<video>` `src` and playback state |
 | `lib/web-shims/video.web.tsx` | 78 | `useEffect` | Pause and clear HTML5 `<video>` element on unmount |

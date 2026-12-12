@@ -5,10 +5,12 @@ import type { api as convexApi } from "@convex-api";
 import type { AccountId } from "@shared/types";
 import { useAction, useConvexAuth, useQuery } from "convex/react";
 import { anyApi, type FunctionReturnType } from "convex/server";
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type JSX, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, useSyncExternalStore, type JSX, type ReactNode } from "react";
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { ActionSheetModal } from "./lazy-surfaces";
+// Settings is a deferred chunk, so preloading its action sheet on chunk load costs nothing on first visit.
+ActionSheetModal.preload().catch(() => undefined);
 import { Dropdown, type DropdownOption } from "./ui/dropdown";
 
 import { Fonts } from "@/constants/theme";
@@ -162,25 +164,63 @@ const slackAuthApi = anyApi.comma.slackAuth as unknown as typeof convexApi.comma
 const slackChannelsApi = anyApi.comma.slackChannels as unknown as typeof convexApi.comma.slackChannels;
 type SlackChannel = { id: string; name: string; isPrivate: boolean; following: boolean };
 
+type SlackChannelState = SlackChannel[] | "failed" | null;
+const slackChannelCache = new Map<string, SlackChannelState>();
+const slackChannelInFlight = new Set<string>();
+const slackChannelListeners = new Map<string, Set<() => void>>();
+
+function setSlackChannelState(accountId: string, next: SlackChannelState): void {
+  slackChannelCache.set(accountId, next);
+  const listeners = slackChannelListeners.get(accountId);
+  if (!listeners) return;
+  for (const listener of listeners) listener();
+}
+
+function subscribeSlackChannels(
+  accountId: AccountId,
+  fetchList: (args: { accountId: AccountId }) => Promise<SlackChannel[]>,
+  listener: () => void,
+): () => void {
+  const key = accountId as string;
+  let listeners = slackChannelListeners.get(key);
+  if (!listeners) {
+    listeners = new Set();
+    slackChannelListeners.set(key, listeners);
+  }
+  listeners.add(listener);
+  if (!slackChannelCache.has(key) && !slackChannelInFlight.has(key)) {
+    slackChannelInFlight.add(key);
+    fetchList({ accountId })
+      .then((list) => setSlackChannelState(key, [...list].sort((a, b) => Number(b.following) - Number(a.following))),
+        () => setSlackChannelState(key, "failed"))
+      .finally(() => slackChannelInFlight.delete(key));
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) slackChannelListeners.delete(key);
+  };
+}
+
 /**
  * The channels Milad is in, each with whether Comma follows it. Following one reads its last 90 days; a channel
  * wants Milad only when someone mentions him, and its threads only once he is in them.
  */
 function SlackChannels({ accountId }: { accountId: AccountId }): JSX.Element {
-  const theme = useTheme();
   const listSlackChannels = useAction(slackChannelsApi.listSlackChannels);
-  const [channels, setChannels] = useState<SlackChannel[] | "failed" | null>(null);
-  useEffect(() => {
-    let live = true;
-    listSlackChannels({ accountId }).then((list) => {
-      if (live) setChannels([...list].sort((a, b) => Number(b.following) - Number(a.following)));
-    }, () => live && setChannels("failed"));
-    return () => {
-      live = false;
-    };
-  }, [accountId, listSlackChannels]);
+  const key = accountId as string;
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeSlackChannels(accountId, listSlackChannels, listener),
+    [accountId, listSlackChannels],
+  );
+  const getSnapshot = useCallback((): SlackChannelState => slackChannelCache.get(key) ?? null, [key]);
+  const channels = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const follow = (channel: SlackChannel, following: boolean): void => {
-    const set = (value: boolean) => setChannels((list) => Array.isArray(list) ? list.map((row) => row.id === channel.id ? { ...row, following: value } : row) : list);
+    const set = (value: boolean) => {
+      const current = slackChannelCache.get(key);
+      if (Array.isArray(current)) {
+        setSlackChannelState(key, current.map((row) => (row.id === channel.id ? { ...row, following: value } : row)));
+      }
+    };
     set(following);
     convexClient.mutation(slackChannelsApi.setSlackChannel, { accountId, channel: channel.id, name: channel.name, following }).catch(() => {
       set(!following);
@@ -347,10 +387,6 @@ export function SettingsContent({ showHeader = false, onClose, onBack, backLabel
   const showSheet = useActionSheet();
   const keyboard = Platform.OS === "web" && wide;
   const [inline, setInline] = useState(false);
-
-  useEffect(() => {
-    ActionSheetModal.preload().catch(() => undefined);
-  }, []);
 
   const clearLearning = (): void => showSheet({
     title: "Clear suggestion learning?",

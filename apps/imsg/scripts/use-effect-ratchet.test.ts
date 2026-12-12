@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 
-export const CEILING_USE_EFFECT = 125;
+export const CEILING_USE_EFFECT = 118;
 export const CEILING_USE_LAYOUT_EFFECT = 5;
 
 /**
@@ -30,7 +30,6 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/agent/use-live-follow.ts": [1, 0],
   "components/agent/use-pane-chat.ts": [2, 0],
   "components/bubble.tsx": [2, 0],
-  "components/chat-info-content.tsx": [1, 0],
   "components/chat-row.tsx": [1, 0],
   "components/command-palette.tsx": [2, 0],
   "components/compose-sheet.tsx": [1, 0],
@@ -47,7 +46,6 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/desktop-split.tsx": [1, 0],
   "components/empty-state.tsx": [1, 0],
   "components/forward-content.tsx": [1, 0],
-  "components/link-preview-card.tsx": [1, 0],
   "components/mail-workspace.tsx": [5, 0],
   "components/messages-workspace.tsx": [7, 0],
   "components/motion/blur-swap.tsx": [1, 1],
@@ -59,7 +57,6 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/overlay-shell.tsx": [1, 0],
   "components/release-update-banners.tsx": [1, 0],
   "components/search-content.tsx": [1, 0],
-  "components/settings-content.tsx": [2, 0],
   "components/suggestion-shelf.tsx": [3, 0],
   "components/tapback-tray.tsx": [2, 0],
   "components/thread-view.tsx": [8, 0],
@@ -68,10 +65,8 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "components/ui/dropdown.tsx": [2, 0],
   "hooks/use-agent-toasts.ts": [1, 0],
   "hooks/use-ai.ts": [1, 0],
-  "hooks/use-airtable-search.ts": [1, 0],
   "hooks/use-chats.ts": [2, 0],
   "hooks/use-composer-draft.ts": [2, 0],
-  "hooks/use-guest-lists.ts": [1, 0],
   "hooks/use-message-window.ts": [2, 0],
   "hooks/use-messages.ts": [2, 0],
   "hooks/use-receive-sound.ts": [1, 0],
@@ -88,7 +83,7 @@ export const FILE_CEILINGS: Readonly<Record<string, readonly [useEffect: number,
   "lib/reanimated.web.tsx": [3, 2],
   "lib/toast.tsx": [2, 0],
   "lib/web-router/index.web.tsx": [2, 1],
-  "lib/web-shims/audio.web.ts": [3, 0],
+  "lib/web-shims/audio.web.ts": [2, 0],
   "lib/web-shims/safe-area.web.tsx": [0, 1],
   "lib/web-shims/video.web.tsx": [2, 0],
 };

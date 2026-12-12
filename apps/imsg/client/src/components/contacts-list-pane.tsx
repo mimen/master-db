@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, FlatList, Platform, Pressable, StyleSheet, Text, type TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
 import PencilEdit02Icon from "@hugeicons/core-free-icons/PencilEdit02Icon";
@@ -69,8 +69,7 @@ export function ContactsListPane({ wide, selectedId, hasSelection = false, onSel
   const topBarH = wide ? 0 : SIDEBAR_TITLE_HEIGHT;
   const needle = query.trim().toLowerCase();
 
-  const { results: airtableResults, people, add: addAirtableContact, addingId } = useAirtableSearch(
-    needle,
+  const { results: airtableResults, people, add: addAirtableContact, addingId, search: searchAirtable, cancel: cancelAirtable } = useAirtableSearch(
     (personId, human) =>
       onSelectPerson({
         _id: personId,
@@ -79,6 +78,16 @@ export function ContactsListPane({ wide, selectedId, hasSelection = false, onSel
         normalized_emails: human.email ? [human.email] : [],
       }),
   );
+
+  const handleQueryChange = useCallback((next: string) => {
+    setQuery(next);
+    searchAirtable(next.trim().toLowerCase());
+  }, [searchAirtable]);
+
+  const searchInputRef = useCallback((node: TextInput | null) => {
+    if (!node) return;
+    return () => cancelAirtable();
+  }, [cancelAirtable]);
 
   const serviceOf = useMemo(() => serviceIndex(chats ?? []), [chats]);
   const duplicates = useMemo(() => (people ? findDuplicates(people) : []), [people]);
@@ -170,8 +179,9 @@ export function ContactsListPane({ wide, selectedId, hasSelection = false, onSel
       value={query}
       accessibilityLabel="Search contacts"
       placeholder="Search people, numbers, orgs"
-      onChangeText={setQuery}
-      onClear={() => setQuery("")}
+      inputRef={searchInputRef}
+      onChangeText={handleQueryChange}
+      onClear={() => handleQueryChange("")}
     />
   );
 

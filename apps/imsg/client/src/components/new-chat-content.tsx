@@ -58,7 +58,7 @@ export function NewChatContent({ onClose, initialContact, presentation }: {
   const searching = needle.length >= 2 && results.needle !== needle;
 
   // Unlinked Airtable humans can be added, then land as a recipient, as on the Contacts surfaces.
-  const { results: airtableResults, add: addAirtableContact, addingId } = useAirtableSearch(needle, (_personId, human) => {
+  const { results: airtableResults, add: addAirtableContact, addingId, search: searchAirtable, cancel: cancelAirtable } = useAirtableSearch((_personId, human) => {
     const address = human.phone ?? human.email;
     if (address) addRecipient({ address, name: human.display_name });
   });
@@ -82,6 +82,7 @@ export function NewChatContent({ onClose, initialContact, presentation }: {
     if (nextNeedle === lastNeedleRef.current) return;
     lastNeedleRef.current = nextNeedle;
     cursor.reset();
+    searchAirtable(nextNeedle);
     if (searchTimerRef.current !== null) {
       clearTimeout(searchTimerRef.current);
       searchTimerRef.current = null;
@@ -172,8 +173,9 @@ export function NewChatContent({ onClose, initialContact, presentation }: {
         searchTimerRef.current = null;
       }
       searchSeqRef.current += 1;
+      cancelAirtable();
     };
-  }, []);
+  }, [cancelAirtable]);
 
   let flatIndex = -1;
   return (
