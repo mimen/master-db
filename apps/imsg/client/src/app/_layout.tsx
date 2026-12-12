@@ -3,7 +3,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { loadAsync } from "expo-font";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { GestureRoot } from "@/components/gesture-root";
 
@@ -13,8 +13,8 @@ import { DesktopShellProvider } from "@/components/desktop-shell-provider";
 import { AiStatusProvider } from "@/hooks/use-ai";
 import { ChatDirectoryProvider } from "@/hooks/use-chats";
 import { TodayProvider } from "@/hooks/use-today";
-import { ReleaseUpdateBanners } from "@/components/lazy-surfaces";
-import { LaterPicker } from "@/components/later-picker";
+import { LaterPicker, ReleaseUpdateBanners } from "@/components/lazy-surfaces";
+import { getPickRequest, subscribePickRequest } from "@/lib/later";
 import { ActionSheetProvider } from "@/lib/action-sheet";
 import { AppErrorBoundary } from "@/lib/app-error-boundary";
 import { guardWindowFileDrops } from "@/lib/attachments";
@@ -109,7 +109,7 @@ export default function RootLayout() {
                   </Stack>
                 </DesktopShellProvider>
                 <ReleaseUpdateBanners />
-                <LaterPicker />
+                <LaterPickerSlot />
                 <StatusBar style="auto" />
               </ToastHost>
             </LightboxProvider>
@@ -122,4 +122,10 @@ export default function RootLayout() {
     </GestureRoot>
     </AppErrorBoundary>
   );
+}
+
+/** Keeps LaterPicker (and ScheduleEditor) off the first-visit bundle until "Pick date…" is tapped. */
+function LaterPickerSlot() {
+  const request = useSyncExternalStore(subscribePickRequest, getPickRequest, getPickRequest);
+  return request ? <LaterPicker /> : null;
 }
