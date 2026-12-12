@@ -55,6 +55,8 @@ export const ForwardContent = deferred(() => import("@/components/forward-conten
 export const NewChatContent = deferred(() => import("@/components/new-chat-content").then((m) => m.NewChatContent));
 export const PersonContent = deferred(() => import("@/components/person-content").then((m) => m.PersonContent));
 export const ScheduledContent = deferred(() => import("@/components/scheduled-content").then((m) => m.ScheduledContent));
+/** Loaded on first "Pick date…" tap so LaterPicker and ScheduleEditor stay off the first-visit bundle. */
+export const LaterPicker = deferred(() => import("@/components/later-picker").then((m) => m.LaterPicker), () => <></>);
 export const SearchContent = deferred(() => import("@/components/search-content").then((m) => m.SearchContent));
 /** A conversation opens right after the list paints, so its chunk starts loading at boot. */
 export const ThreadView = deferred(() => import("@/components/thread-view").then((m) => m.ThreadView));
