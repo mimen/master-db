@@ -1,8 +1,5 @@
-import { internal } from "../_generated/api";
-import type { Id } from "../_generated/dataModel";
 import { internalAction } from "../_generated/server";
-
-import { deriveNormalized, kindForNetwork } from "./normalize";
+import { retiredByReap35 } from "../_lib/retired";
 
 /**
  * Build the identity graph from already-ingested Beeper data.
@@ -86,96 +83,5 @@ export function aggregateIdentityCandidates(
 
 export const resolveIdentities = internalAction({
   args: {},
-  handler: async (ctx) => {
-    // ---- Phase 1a: read every chat's participants into memory ----
-    let cursor: string | null = null;
-    let chatsSeen = 0;
-    const raw: RawIdentityCandidate[] = [];
-    for (;;) {
-      const page: {
-        isDone: boolean;
-        continueCursor: string;
-        chats: Array<{
-          network?: string;
-          last_activity?: string;
-          participants: Array<{
-            id: string;
-            phone_number?: string;
-            full_name?: string;
-            is_self?: boolean;
-            is_admin?: boolean;
-            img_url?: string;
-          }>;
-        }>;
-      } = await ctx.runQuery(internal.identity.internal.listChatsPage, {
-        cursor,
-        numItems: 200,
-      });
-      for (const chat of page.chats) {
-        chatsSeen++;
-        for (const p of chat.participants) {
-          if (!p.id) continue;
-          const { normalized } = deriveNormalized(p.id, p.phone_number);
-          raw.push({
-            network: chat.network,
-            value: p.id,
-            kind: kindForNetwork(chat.network),
-            normalized,
-            display_name: p.full_name,
-            phone_number: p.phone_number,
-            img_url: p.img_url,
-            is_self: p.is_self ?? false,
-            source: "participant",
-            last_seen_at: chat.last_activity,
-          });
-        }
-      }
-      if (page.isDone) break;
-      cursor = page.continueCursor;
-    }
-
-    // ---- Phase 1b: aggregate across the whole run, then upsert in sub-batches ----
-    const aggregated = aggregateIdentityCandidates(raw);
-    let candidates = 0;
-    for (let i = 0; i < aggregated.length; i += 100) {
-      const slice = aggregated.slice(i, i + 100);
-      candidates += slice.length;
-      await ctx.runMutation(internal.identity.internal.upsertIdentitiesBatch, {
-        items: slice,
-      });
-    }
-
-    // ---- Phase 2: cluster identities by normalized key ----
-    const groups = new Map<string, Array<Id<"identities">>>();
-    cursor = null;
-    for (;;) {
-      const page: {
-        isDone: boolean;
-        continueCursor: string;
-        identities: Array<{ _id: Id<"identities">; normalized: string }>;
-      } = await ctx.runQuery(internal.identity.internal.listIdentitiesPage, {
-        cursor,
-        numItems: 500,
-      });
-      for (const i of page.identities) {
-        if (!i.normalized) continue; // no join key → leave unclustered
-        const arr = groups.get(i.normalized) ?? [];
-        arr.push(i._id);
-        groups.set(i.normalized, arr);
-      }
-      if (page.isDone) break;
-      cursor = page.continueCursor;
-    }
-
-    let clusters = 0;
-    for (const [, identityIds] of groups) {
-      await ctx.runMutation(internal.identity.internal.assignCluster, {
-        identityIds,
-      });
-      clusters++;
-    }
-
-    const stats = await ctx.runQuery(internal.identity.internal.stats, {});
-    return { chatsSeen, candidates, clusters, ...stats };
-  },
+  handler: () => retiredByReap35("identity/resolve:resolveIdentities"),
 });

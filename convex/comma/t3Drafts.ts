@@ -8,7 +8,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { httpAction, internalMutation, type QueryCtx } from "../_generated/server";
 import { constantTimeEqual } from "../_lib/constantTimeEqual";
-import { jsonResponse } from "../beeper/sync/auth";
+import { jsonResponse } from "../_lib/http";
 import { emailAttachment, platform, type CommaOutboxPayload } from "../schema/comma/validators";
 
 import { settleDraftChat } from "./agent";

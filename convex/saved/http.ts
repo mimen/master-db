@@ -1,7 +1,7 @@
 import { internal } from "../_generated/api";
 import { httpAction, type ActionCtx } from "../_generated/server";
 import { constantTimeEqual } from "../_lib/constantTimeEqual";
-import { jsonResponse } from "../beeper/sync/auth";
+import { jsonResponse } from "../_lib/http";
 
 function checkSavedIngestAuth(request: Request): Response | null {
   const expected = process.env.SAVED_INGEST_SECRET;

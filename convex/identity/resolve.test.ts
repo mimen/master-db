@@ -1,6 +1,13 @@
+import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 
+import { internal } from "../_generated/api";
+import schema from "../schema";
+import { normalizeModules } from "../test-utils.vitest";
+
 import { aggregateIdentityCandidates, type RawIdentityCandidate } from "./resolve";
+
+const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
 
 function raw(overrides: Partial<RawIdentityCandidate> = {}): RawIdentityCandidate {
   return {
@@ -141,5 +148,14 @@ describe("resolveIdentities clustering", () => {
       groups.set(i.normalized, arr);
     }
     expect(groups.get("+16195551234")).toEqual(["id1"]);
+  });
+});
+
+describe("resolveIdentities (REAP-35 stage 1)", () => {
+  test("rejects with retiredByReap35", async () => {
+    const t = convexTest(schema, modules);
+    await expect(
+      t.action(internal.identity.resolve.resolveIdentities, {}),
+    ).rejects.toThrow("retiredByReap35: identity/resolve:resolveIdentities");
   });
 });

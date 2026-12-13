@@ -1,24 +1,22 @@
+import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 
-describe("upsertAccount transform", () => {
-  test("is_active defaults to true when omitted", () => {
-    const account = { is_active: undefined };
-    expect(account.is_active ?? true).toBe(true);
-  });
+import { internal } from "../../_generated/api";
+import schema from "../../schema";
+import { normalizeModules } from "../../test-utils.vitest";
 
-  test("mark_full_sync_started stamps current time", () => {
-    const before = Date.now();
-    const now = new Date().toISOString();
-    const markSync: boolean = true;
-    const stamped = markSync ? now : undefined;
-    expect(typeof stamped).toBe("string");
-    expect(new Date(stamped!).getTime()).toBeGreaterThanOrEqual(before);
-  });
+const modules = normalizeModules(import.meta.glob("../../**/*.*s"), import.meta.url);
 
-  test("when mark_full_sync_started is false, prior timestamp is preserved", () => {
-    const existing = { last_full_sync_at: "2025-01-01T00:00:00.000Z" };
-    const markSync: boolean = false;
-    const next = markSync ? new Date().toISOString() : existing.last_full_sync_at;
-    expect(next).toBe("2025-01-01T00:00:00.000Z");
+describe("upsertAccount (REAP-35 stage 1)", () => {
+  test("rejects with retiredByReap35 without writing to beeper_accounts", async () => {
+    const t = convexTest(schema, modules);
+    await expect(
+      t.mutation(internal.beeper.internalMutations.upsertAccount.upsertAccount, {
+        account: { account_id: "whatsapp", network: "WhatsApp" },
+        mark_full_sync_started: true,
+      }),
+    ).rejects.toThrow("retiredByReap35: beeper/internalMutations/upsertAccount:upsertAccount");
+
+    expect(await t.run((ctx) => ctx.db.query("beeper_accounts").collect())).toEqual([]);
   });
 });

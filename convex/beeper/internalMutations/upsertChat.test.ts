@@ -1,37 +1,27 @@
+import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 
-describe("upsertChat transform", () => {
-  test("derives epoch ms from last_activity ISO string", () => {
-    const iso = "2026-05-22T22:26:41.000Z";
-    expect(new Date(iso).getTime()).toBe(Date.UTC(2026, 4, 22, 22, 26, 41));
-  });
+import { internal } from "../../_generated/api";
+import schema from "../../schema";
+import { normalizeModules } from "../../test-utils.vitest";
 
-  test("participant_count is derived from participants length", () => {
-    const participants = [
-      { id: "@a:beeper.local" },
-      { id: "@b:beeper.local" },
-      { id: "@c:beeper.local" },
-    ];
-    expect(participants.length).toBe(3);
-  });
+const modules = normalizeModules(import.meta.glob("../../**/*.*s"), import.meta.url);
 
-  test("optional boolean flags default to false", () => {
-    const chat = { is_archived: undefined, is_muted: undefined };
-    expect(chat.is_archived ?? false).toBe(false);
-    expect(chat.is_muted ?? false).toBe(false);
-  });
+describe("upsertChat (REAP-35 stage 1)", () => {
+  test("rejects with retiredByReap35 without writing to beeper_chats", async () => {
+    const t = convexTest(schema, modules);
+    await expect(
+      t.mutation(internal.beeper.internalMutations.upsertChat.upsertChat, {
+        chat: {
+          account_id: "whatsapp",
+          network: "WhatsApp",
+          chat_id: "!room:beeper.local",
+          type: "single",
+          participants: [{ id: "@a:beeper.local" }],
+        },
+      }),
+    ).rejects.toThrow("retiredByReap35: beeper/internalMutations/upsertChat:upsertChat");
 
-  test("first_seen_at is preserved on update, last_synced_at always bumped", () => {
-    const existing = {
-      first_seen_at: "2025-01-01T00:00:00.000Z",
-      last_synced_at: "2025-06-01T00:00:00.000Z",
-    };
-    const now = "2026-05-22T00:00:00.000Z";
-    const merged = {
-      first_seen_at: existing.first_seen_at ?? now,
-      last_synced_at: now,
-    };
-    expect(merged.first_seen_at).toBe("2025-01-01T00:00:00.000Z");
-    expect(merged.last_synced_at).toBe(now);
+    expect(await t.run((ctx) => ctx.db.query("beeper_chats").collect())).toEqual([]);
   });
 });

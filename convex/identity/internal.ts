@@ -2,6 +2,7 @@ import { v } from "convex/values";
 
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, internalQuery, type MutationCtx } from "../_generated/server";
+import { retiredByReap35 } from "../_lib/retired";
 
 /**
  * Internal building blocks for the identity resolver. The orchestration lives in
@@ -40,23 +41,10 @@ export type IdentityCandidate = {
   chat_count: number;
 };
 
-/** Page through beeper_chats, returning just the fields the resolver needs. */
+/** Page through beeper_chats (retired by REAP-35 stage 1). */
 export const listChatsPage = internalQuery({
   args: { cursor: v.union(v.string(), v.null()), numItems: v.number() },
-  handler: async (ctx, { cursor, numItems }) => {
-    const page = await ctx.db
-      .query("beeper_chats")
-      .paginate({ cursor, numItems });
-    return {
-      isDone: page.isDone,
-      continueCursor: page.continueCursor,
-      chats: page.page.map((c) => ({
-        network: c.network,
-        participants: c.participants,
-        last_activity: c.last_activity,
-      })),
-    };
-  },
+  handler: () => retiredByReap35("identity/internal:listChatsPage"),
 });
 
 export type UpsertOutcome = "inserted" | "updated" | "unchanged";
