@@ -545,3 +545,12 @@ describe("assignCluster", () => {
     expect(formerAfter?.primary_handle).toBeUndefined();
   });
 });
+
+describe("listChatsPage (REAP-35 stage 1)", () => {
+  test("rejects with retiredByReap35", async () => {
+    const t = convexTest(schema, modules);
+    await expect(
+      t.query(internal.identity.internal.listChatsPage, { cursor: null, numItems: 10 }),
+    ).rejects.toThrow("retiredByReap35: identity/internal:listChatsPage");
+  });
+});

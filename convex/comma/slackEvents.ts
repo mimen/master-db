@@ -4,7 +4,7 @@ import { accountStatusKey } from "../../apps/imsg/shared/executors";
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { httpAction, internalMutation, type MutationCtx } from "../_generated/server";
-import { jsonResponse } from "../beeper/sync/auth";
+import { jsonResponse } from "../_lib/http";
 import { slackFile, slackMessage, slackUser } from "../schema/comma/validators";
 
 import { publishExecutorStatus } from "./bridgeState";

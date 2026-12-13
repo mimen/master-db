@@ -28,12 +28,4 @@ export function checkBeeperIngestAuth(req: Request): Response | null {
   return null;
 }
 
-export function jsonResponse(
-  body: unknown,
-  status = 200,
-): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
+export { jsonResponse } from "../../_lib/http";

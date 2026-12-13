@@ -1,5 +1,5 @@
 import { constantTimeEqual } from "../_lib/constantTimeEqual";
-import { jsonResponse } from "../beeper/sync/auth";
+import { jsonResponse } from "../_lib/http";
 
 export function checkBridgeAuth(request: Request): Response | null {
   const expected = process.env.COMMA_BRIDGE_SECRET;

@@ -1,6 +1,6 @@
 import { internal } from "../_generated/api";
 import { httpAction, internalMutation } from "../_generated/server";
-import { jsonResponse } from "../beeper/sync/auth";
+import { jsonResponse } from "../_lib/http";
 
 import { checkBridgeAuth } from "./bridgeAuth";
 

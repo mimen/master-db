@@ -2,12 +2,6 @@ import { httpRouter } from "convex/server";
 
 import { httpAction } from "./_generated/server";
 import { auth } from "./auth";
-import {
-  handleDiscover as handleBeeperAttachmentsDiscover,
-  handleRecord as handleBeeperAttachmentsRecord,
-  handleUploadUrl as handleBeeperAttachmentsUploadUrl,
-} from "./beeper/sync/handleAttachments";
-import { handleIngest as handleBeeperIngest } from "./beeper/sync/handleIngest";
 import { handleGmailPush } from "./comma/gmailPush";
 import { handleGoogleCallback } from "./comma/googleAuth";
 import { handleIngest as handleCommaIngest, handleUploadUrl as handleCommaUploadUrl } from "./comma/ingest";
@@ -49,47 +43,37 @@ http.route({
   }),
 });
 
+function retiredBeeperRoute(path: string) {
+  return httpAction(async () => {
+    const message = `retiredByReap35: ${path}`;
+    console.error(message);
+    return new Response(message, { status: 410 });
+  });
+}
+
 /**
- * Beeper ingest endpoint
- * POST /beeper/ingest
- *
- * Receives batched accounts/chats/messages from the local Beeper sync script.
- * Auth: Bearer token matching the BEEPER_INGEST_SECRET env var on this
- * deployment (same value as the local script's $BEEPER_INGEST_SECRET).
- *
- * See convex/beeper/README.md for the payload shape and the local script at
- * scripts/sync-beeper.ts in this repo.
+ * Beeper ingest and attachment endpoints (retired by REAP-35 stage 1).
+ * Return 410 Gone cleanly without invoking convex/beeper/sync/*.
  */
 http.route({
   path: "/beeper/ingest",
   method: "POST",
-  handler: handleBeeperIngest,
+  handler: retiredBeeperRoute("beeper/ingest"),
 });
-
-/**
- * Beeper attachments — Phase B upload pipeline.
- *
- * /beeper/attachments/discover — body { mxc_ids: string[] } → which are already uploaded
- * /beeper/attachments/uploadUrl — body {} → short-lived signed PUT URL
- * /beeper/attachments/record   — body { mxc_id, convex_storage_id, ... } → register
- *
- * All three use the same Bearer-secret auth as /beeper/ingest. See
- * scripts/upload-beeper-attachments.ts in this repo for the client side.
- */
 http.route({
   path: "/beeper/attachments/discover",
   method: "POST",
-  handler: handleBeeperAttachmentsDiscover,
+  handler: retiredBeeperRoute("beeper/attachments/discover"),
 });
 http.route({
   path: "/beeper/attachments/uploadUrl",
   method: "POST",
-  handler: handleBeeperAttachmentsUploadUrl,
+  handler: retiredBeeperRoute("beeper/attachments/uploadUrl"),
 });
 http.route({
   path: "/beeper/attachments/record",
   method: "POST",
-  handler: handleBeeperAttachmentsRecord,
+  handler: retiredBeeperRoute("beeper/attachments/record"),
 });
 
 /**
