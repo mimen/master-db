@@ -50,6 +50,8 @@ export function normalizePhone(raw: string): string {
   // Pull a phone out of a JID-ish handle like "+15551234567@s.whatsapp.net".
   const at = s.indexOf("@");
   if (at !== -1) s = s.slice(0, at);
+  // An extension or dial pause ("ext. 2", "x23", ";2", ",,5", "#12") is not part of the number.
+  s = s.replace(/\s*(?:[;,#]|\b(?:ext|extension)\b\.?|x(?=\s*\d))[\s\S]*$/i, "");
   const hadPlus = s.trimStart().startsWith("+");
   const digits = s.replace(/[^0-9]/g, "");
   if (digits.length < 7) return "";

@@ -9,6 +9,7 @@ import {
   handleMatchKey,
   matchesAnyAddress,
   normalizeHandle,
+  normalizePhone,
   parseHandle,
   stripServiceSuffix,
 } from "./address";
@@ -129,5 +130,17 @@ describe("disambiguators", () => {
   test("leaves groups alone, and ignores a name that repeats only across a group and a DM", () => {
     const group = { conversationId: "c-crew" as ConversationId, route: { platform: "imessage" as const, accountId: null, imessage: { chatGuid: "iMessage;+;crew" } }, displayName: "Alex Rivera", isGroup: true, participants: [] };
     expect(disambiguators([group, dm("iMessage;-;+16195550101", "Alex Rivera", "+16195550101")])).toEqual(new Map());
+  });
+});
+
+describe("normalizePhone extensions", () => {
+  test("an extension or dial pause is not part of the number", () => {
+    expect(normalizePhone("(858) 555-0100 ext. 2")).toBe("+18585550100");
+    expect(normalizePhone("858-555-0100 x23")).toBe("+18585550100");
+    expect(normalizePhone("+1 858 555 0100 extension 4")).toBe("+18585550100");
+    expect(normalizePhone("858-555-0100;2")).toBe("+18585550100");
+    expect(normalizePhone("858-555-0100,,5")).toBe("+18585550100");
+    expect(normalizePhone("858-555-0100 #12")).toBe("+18585550100");
+    expect(normalizePhone("1-800-XEROX")).toBe("");
   });
 });
