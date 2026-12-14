@@ -8,13 +8,9 @@ JOB=${1:?usage: saved-job.sh x|instagram|triage [args...]}; shift
 REPO="${0:A:h:h}"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 export OP_LOAD_DESKTOP_APP_SETTINGS=false  # op otherwise probes the 1Password app and can hang
-OP=/opt/homebrew/bin/op
+OP=$HOME/.local/bin/op
 BUN=/opt/homebrew/bin/bun
 
-if [ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]; then
-  TOKEN_LINE=$(/usr/bin/grep -E '^export OP_SERVICE_ACCOUNT_TOKEN=' "$HOME/.zshrc" | head -1)
-  [ -n "$TOKEN_LINE" ] && eval "$TOKEN_LINE"
-fi
 
 # Every failure past this point files a needs-you item before exiting.
 fail() {
