@@ -25,7 +25,7 @@ afterEach(() => {
   else process.env.COMMA_T3_SECRET = previous;
 });
 
-const ROUTES = ["upload-url", "prepare", "update", "send", "discard"] as const;
+const ROUTES = ["upload-url", "read", "prepare", "update", "send", "discard"] as const;
 
 async function setup() {
   const t = convexTest(schema, modules);
@@ -65,6 +65,31 @@ describe("auth", () => {
     expect(status).toBe(200);
     expect(typeof body.uploadUrl).toBe("string");
   });
+});
+
+test("read returns only the exact current agent draft without rewriting or sending", async () => {
+  const { call, drafts, outbox, conversationId, store, t } = await setup();
+  const storageId = await store("plan");
+  const { draftId, updatedAt } = (await call("prepare", {
+    to: conversationId, text: " Exact ", note: "private", attachments: [{ storageId, filename: "plan.txt", mimeType: "text/plain" }],
+  })).body as unknown as Prepared;
+  const before = await drafts();
+  const args = { conversationId, draftId, updatedAt, recipientAddress: "(415) 555-0142" };
+  expect(await call("read", args)).toEqual({ status: 200, body: {
+    conversationId, draftId, updatedAt, source: "agent", text: " Exact ", platform: "imessage",
+    recipient: { name: args.recipientAddress, address: args.recipientAddress }, path: `/c/${conversationId}`,
+    attachments: [{ filename: "plan.txt" }],
+  } });
+  const other = await t.run((ctx) => ctx.db.insert("comma_drafts", { conversationId, text: "other", source: "agent", updatedAt }));
+  await t.run((ctx) => ctx.db.delete(other));
+  for (const change of [{ draftId: other }, { updatedAt: updatedAt + 1 }, { recipientAddress: "another" }]) {
+    expect(await call("read", { ...args, ...change })).toEqual({ status: 412, body: { error: "draft_mismatch" } });
+  }
+  expect((await call("read", { ...args, force: true })).status).toBe(400);
+  expect(await drafts()).toEqual(before);
+  await t.run((ctx) => ctx.db.patch(draftId, { source: "user" }));
+  expect((await call("read", args)).status).toBe(412);
+  expect(await outbox()).toEqual([]);
 });
 
 describe("prepare", () => {

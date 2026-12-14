@@ -8380,6 +8380,29 @@ export declare const internal: {
             updatedAt: number;
           }
       >;
+      read: FunctionReference<
+        "query",
+        "internal",
+        {
+          conversationId: Id<"comma_conversations">;
+          draftId: Id<"comma_drafts">;
+          recipientAddress: string;
+          updatedAt: number;
+        },
+        | { error: "draft_mismatch" }
+        | {
+            attachments: Array<{ filename: string }>;
+            conversationId: Id<"comma_conversations">;
+            draftId: Id<"comma_drafts">;
+            path: string;
+            platform: "imessage" | "slack" | "gmail";
+            recipient: { address: string; name: string };
+            source: "agent";
+            subject?: string;
+            text: string;
+            updatedAt: number;
+          }
+      >;
       send: FunctionReference<
         "mutation",
         "internal",

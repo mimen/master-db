@@ -6,7 +6,7 @@ import { parseTarget } from "../../apps/imsg/shared/draft-target";
 import { mailboxSelf, mailboxText, replyRecipients, replySubject, replyTargetOf } from "../../apps/imsg/shared/email-reply";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { httpAction, internalMutation, type QueryCtx } from "../_generated/server";
+import { httpAction, internalMutation, internalQuery, type QueryCtx } from "../_generated/server";
 import { constantTimeEqual } from "../_lib/constantTimeEqual";
 import { jsonResponse } from "../_lib/http";
 import { emailAttachment, platform, type CommaOutboxPayload } from "../schema/comma/validators";
@@ -21,7 +21,7 @@ import { slackNames } from "./slackPeople";
 
 /**
  * T3 Code's window onto Comma drafts: an agent there places a draft, and the user edits, sends or discards it from a
- * card in T3. POST /comma/t3-drafts/<upload-url|prepare|update|send|discard>, Bearer COMMA_T3_SECRET. Each write is
+ * card in T3. POST /comma/t3-drafts/<upload-url|read|prepare|update|send|discard>, Bearer COMMA_T3_SECRET. Each write is
  * one internal mutation, and a send queues exactly what Comma's composer would.
  */
 
@@ -71,6 +71,41 @@ async function currentDraft(ctx: QueryCtx, conversationId: Id<"comma_conversatio
 
 const GONE = v.object({ status: v.literal("gone") });
 
+const cardFields = {
+  conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), updatedAt: v.number(), platform,
+  recipient: v.object({ name: v.string(), address: v.string() }), subject: v.optional(v.string()),
+  attachments: v.array(v.object({ filename: v.string() })), path: v.string(),
+};
+
+export const read = internalQuery({
+  args: {
+    conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), updatedAt: v.number(),
+    recipientAddress: v.string(),
+  },
+  returns: v.union(
+    v.object({ error: v.literal("draft_mismatch") }),
+    v.object({ ...cardFields, source: v.literal("agent"), text: v.string() }),
+  ),
+  handler: async (ctx, { conversationId, draftId, updatedAt, recipientAddress }) => {
+    const mismatch = { error: "draft_mismatch" } as const;
+    const draft = await ctx.db.query("comma_drafts").withIndex("by_conversationId", (q) => q.eq("conversationId", conversationId)).unique();
+    if (draft?._id !== draftId || draft.source !== "agent" || draft.updatedAt !== updatedAt) return mismatch;
+    const conversation = await ctx.db.get(conversationId);
+    if (!conversation || !recipientAddress.trim()) return mismatch;
+    const reply = conversation.platform === "gmail" ? await gmailReply(ctx, conversation) : null;
+    if (reply && (!reply.replyToGuid || reply.to.length !== 1 || reply.cc.length)) return mismatch;
+    const recipient = await recipientOf(ctx, conversation, reply?.to[0]?.address);
+    if (recipient.address !== recipientAddress) return mismatch;
+    return {
+      conversationId, draftId, updatedAt, source: "agent" as const, text: draft.text,
+      platform: conversation.platform ?? "imessage", recipient,
+      ...(reply ? { subject: reply.subject } : {}),
+      attachments: (draft.attachments ?? []).map(({ filename }) => ({ filename })),
+      path: `/c/${conversationId}`,
+    };
+  },
+});
+
 export const prepare = internalMutation({
   args: {
     to: v.string(), text: v.string(), note: v.optional(v.string()), force: v.optional(v.boolean()),
@@ -78,11 +113,7 @@ export const prepare = internalMutation({
   },
   returns: v.union(
     v.object({ error: v.union(v.literal("no_conversation"), v.literal("user_draft")) }),
-    v.object({
-      conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), updatedAt: v.number(), platform,
-      recipient: v.object({ name: v.string(), address: v.string() }), subject: v.optional(v.string()),
-      attachments: v.array(v.object({ filename: v.string() })), path: v.string(),
-    }),
+    v.object(cardFields),
   ),
   handler: async (ctx, { to, text, note, force, attachments: uploads = [] }) => {
     if (!text.trim() && uploads.length === 0) throw new Error("A draft needs text or an attachment");
@@ -204,14 +235,14 @@ const ROUTES = {
   discard: internal.comma.t3Drafts.discard,
 } as const;
 
-const ERROR_STATUS = { no_conversation: 404, user_draft: 409 } as const;
+const ERROR_STATUS = { draft_mismatch: 412, no_conversation: 404, user_draft: 409 } as const;
 
 export const handleT3Drafts = httpAction(async (ctx, request) => {
   const denied = checkT3Auth(request);
   if (denied) return denied;
   const route = new URL(request.url).pathname.replace(/^\/comma\/t3-drafts\//, "");
   if (route === "upload-url") return jsonResponse({ uploadUrl: await ctx.runMutation(internal.comma.drafts.generateUploadUrl, {}) });
-  if (!Object.prototype.hasOwnProperty.call(ROUTES, route)) return jsonResponse({ error: "not_found" }, 404);
+  if (route !== "read" && !Object.prototype.hasOwnProperty.call(ROUTES, route)) return jsonResponse({ error: "not_found" }, 404);
   let body: unknown;
   try {
     body = await request.json();
@@ -220,8 +251,8 @@ export const handleT3Drafts = httpAction(async (ctx, request) => {
   }
   let result: unknown;
   try {
-    // Each mutation's arg validator is the schema check for `body`.
-    result = await ctx.runMutation(ROUTES[route as keyof typeof ROUTES], body as never);
+    // Each function's arg validator is the schema check for `body`.
+    result = route === "read" ? await ctx.runQuery(internal.comma.t3Drafts.read, body as never) : await ctx.runMutation(ROUTES[route as keyof typeof ROUTES], body as never);
   } catch (error) {
     // A ConvexError is the platform refusing the send, as the composer would show it; anything else is a bad body.
     if (error instanceof ConvexError) return jsonResponse({ error: String(error.data) }, 422);
