@@ -257,9 +257,13 @@ function StackRoot({
   // so phone list scroll offsets, thread history, and Convex subscriptions survive back navigation.
   const isTabs = activeRoute === "(tabs)";
   const topIndex = stack.length - 1;
+  // matchStackRoute sends an unknown path to the tabs, but the wide shell cannot project it
+  // and draws nothing, so give it the URL of the screen it falls back to.
+  const unknownPath = isTabs && !Object.values(TAB_ROUTES).some((tab) => tab.path === current.pathname);
 
   return (
     <View style={styles.fill}>
+      {unknownPath ? <Redirect href="/" /> : null}
       <FocusContext.Provider value={isTabs}>
         <View style={[styles.fill, !isTabs && styles.hidden]}>
           <TabsLayout />

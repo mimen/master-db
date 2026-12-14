@@ -70,3 +70,13 @@ test("navigation: the shortcut list fits the window and scrolls to its last shor
   await page.mouse.wheel(0, 4000);
   await expect(last).toBeInViewport({ ratio: 1 });
 });
+
+test("navigation: an unknown path lands on Today at every width instead of a blank window", async ({ desk }) => {
+  const page = desk.page;
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/no-such-page");
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("conversation-row").filter({ hasText: "Alex Rivera" }).first()).toBeVisible();
+  }
+});
