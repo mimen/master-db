@@ -9,6 +9,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { httpAction, internalMutation, internalQuery, type QueryCtx } from "../_generated/server";
 import { constantTimeEqual } from "../_lib/constantTimeEqual";
 import { jsonResponse } from "../_lib/http";
+import { personName } from "../identity/names";
 import { emailAttachment, platform, type CommaOutboxPayload } from "../schema/comma/validators";
 
 import { settleDraftChat } from "./agent";
@@ -17,11 +18,12 @@ import { findConversation } from "./conversationLookup";
 import { recordedAttachments, recordUploadRow, writeAgentDraft } from "./drafts";
 import { enqueueCommand } from "./enqueue";
 import { resolveConversationNames } from "./names";
+import { listReader, messagePage } from "./queries";
 import { slackNames } from "./slackPeople";
 
 /**
  * T3 Code's window onto Comma drafts: an agent there places a draft, and the user edits, sends or discards it from a
- * card in T3. POST /comma/t3-drafts/<upload-url|read|prepare|update|send|discard>, Bearer COMMA_T3_SECRET. Each write is
+ * card in T3. POST /comma/t3-drafts/<upload-url|read|history|prepare|update|send|discard>, Bearer COMMA_T3_SECRET. Each write is
  * one internal mutation, and a send queues exactly what Comma's composer would.
  */
 
@@ -103,6 +105,48 @@ export const read = internalQuery({
       attachments: (draft.attachments ?? []).map(({ filename }) => ({ filename })),
       path: `/c/${conversationId}`,
     };
+  },
+});
+
+export const history = internalQuery({
+  args: {
+    conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), updatedAt: v.number(),
+    cursor: v.optional(v.string()),
+  },
+  returns: v.union(
+    v.object({ error: v.literal("draft_mismatch") }),
+    v.object({
+      messages: v.array(v.object({
+        id: v.id("comma_messages"), text: v.string(), sender: v.string(), isFromMe: v.boolean(),
+        sentAt: v.number(), attachments: v.array(v.string()),
+      })),
+      nextCursor: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx, { conversationId, draftId, updatedAt, cursor }) => {
+    // Editing in T3 changes the draft's source to user. Its exact version still belongs to the card.
+    const draft = await currentDraft(ctx, conversationId, draftId);
+    if (!draft || draft.updatedAt !== updatedAt) return { error: "draft_mismatch" } as const;
+    const { result, rows, conversation } = await messagePage(ctx, conversationId, {
+      cursor: cursor ?? null, numItems: 20, maximumBytesRead: 2_000_000,
+    });
+    if (!conversation) return { error: "draft_mismatch" } as const;
+    const read = listReader(ctx);
+    const messages = await Promise.all(rows.filter((row) => !row.sendState).reverse().map(async (row) => {
+      const from = row.gmail?.from ?? row.sender;
+      const sender = !row.isFromMe && from
+        ? personName(await read.person(from.address)) ?? from.name ?? displayAddress(from.address)
+        : "";
+      const files = row.attachmentGuids.length ? await ctx.db.query("comma_attachments")
+        .withIndex("by_messageGuid", (q) => q.eq("messageGuid", row.guid))
+        .filter((q) => q.and(q.eq(q.field("hideAttachment"), false), q.eq(q.field("conversationId"), row.conversationId)))
+        .take(30) : [];
+      return {
+        id: row._id, text: row.text, sender, isFromMe: row.isFromMe, sentAt: row.dateCreated,
+        attachments: files.map((file) => file.filename ?? file.mimeType ?? "Attachment"),
+      };
+    }));
+    return { messages, ...(!result.isDone ? { nextCursor: result.continueCursor } : {}) };
   },
 });
 
@@ -242,7 +286,7 @@ export const handleT3Drafts = httpAction(async (ctx, request) => {
   if (denied) return denied;
   const route = new URL(request.url).pathname.replace(/^\/comma\/t3-drafts\//, "");
   if (route === "upload-url") return jsonResponse({ uploadUrl: await ctx.runMutation(internal.comma.drafts.generateUploadUrl, {}) });
-  if (route !== "read" && !Object.prototype.hasOwnProperty.call(ROUTES, route)) return jsonResponse({ error: "not_found" }, 404);
+  if (route !== "read" && route !== "history" && !Object.prototype.hasOwnProperty.call(ROUTES, route)) return jsonResponse({ error: "not_found" }, 404);
   let body: unknown;
   try {
     body = await request.json();
@@ -252,7 +296,9 @@ export const handleT3Drafts = httpAction(async (ctx, request) => {
   let result: unknown;
   try {
     // Each function's arg validator is the schema check for `body`.
-    result = route === "read" ? await ctx.runQuery(internal.comma.t3Drafts.read, body as never) : await ctx.runMutation(ROUTES[route as keyof typeof ROUTES], body as never);
+    if (route === "history") result = await ctx.runQuery(internal.comma.t3Drafts.history, body as never);
+    else if (route === "read") result = await ctx.runQuery(internal.comma.t3Drafts.read, body as never);
+    else result = await ctx.runMutation(ROUTES[route as keyof typeof ROUTES], body as never);
   } catch (error) {
     // A ConvexError is the platform refusing the send, as the composer would show it; anything else is a bad body.
     if (error instanceof ConvexError) return jsonResponse({ error: String(error.data) }, 422);

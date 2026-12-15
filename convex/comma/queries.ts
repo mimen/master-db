@@ -279,6 +279,22 @@ export async function withMessageAttachments(ctx: QueryCtx, message: CommaMessag
   };
 }
 
+export async function messagePage(ctx: QueryCtx, conversationId: Id<"comma_conversations">, paginationOpts: Infer<typeof paginationOptsValidator>) {
+  const result = await ctx.db
+    .query("comma_messages")
+    .withIndex("by_conversation_date", (q) => q.eq("conversationId", conversationId))
+    .order("desc")
+    .filter(shownInThread)
+    .paginate(paginationOpts);
+  const conversation = await ctx.db.get(conversationId);
+  const thread = conversation?.slack?.threadTs ? conversation.slack : null;
+  const rootGuid = thread ? slack.messageGuid(thread.channel, thread.threadTs!) : null;
+  // A thread's root lives in its channel or DM; the thread shows it first, under its replies' last page.
+  const root = result.isDone && conversation && rootGuid && !result.page.some((message) => message.guid === rootGuid)
+    ? await findMessage(ctx, scopeOf(conversation), rootGuid) : null;
+  return { result, conversation, rootGuid, rows: root && !root.retracted ? [...result.page, root] : result.page };
+}
+
 export const listMessages = query({
   args: {
     conversationId: v.string(),
@@ -289,20 +305,9 @@ export const listMessages = query({
     await assertAllowed(ctx);
     const conversationId = ctx.db.normalizeId("comma_conversations", args.conversationId);
     if (!conversationId) return { page: [], isDone: true, continueCursor: "" };
-    const result = await ctx.db
-      .query("comma_messages")
-      .withIndex("by_conversation_date", (q) => q.eq("conversationId", conversationId))
-      .order("desc")
-      .filter(shownInThread)
-      .paginate(args.paginationOpts);
-    const conversation = await ctx.db.get(conversationId);
-    const thread = conversation?.slack?.threadTs ? conversation.slack : null;
-    const rootGuid = thread ? slack.messageGuid(thread.channel, thread.threadTs!) : null;
-    // A thread's root lives in its channel or DM; the thread shows it first, under its replies' last page.
-    const root = result.isDone && conversation && rootGuid && !result.page.some((message) => message.guid === rootGuid)
-      ? await findMessage(ctx, scopeOf(conversation), rootGuid) : null;
+    const { result, conversation, rootGuid, rows } = await messagePage(ctx, conversationId, args.paginationOpts);
     const read = listReader(ctx);
-    const page = await Promise.all([...result.page, ...(root && !root.retracted ? [root] : [])].map(async (message) => {
+    const page = await Promise.all(rows.map(async (message) => {
       const view = await withMessageAttachments(ctx, message, read);
       if (!message.replyCount || message.guid === rootGuid || !conversation) return view;
       const threadConversation = await findByKey(ctx, scopeOf(conversation),

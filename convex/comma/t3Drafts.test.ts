@@ -25,7 +25,7 @@ afterEach(() => {
   else process.env.COMMA_T3_SECRET = previous;
 });
 
-const ROUTES = ["upload-url", "read", "prepare", "update", "send", "discard"] as const;
+const ROUTES = ["upload-url", "read", "history", "prepare", "update", "send", "discard"] as const;
 
 async function setup() {
   const t = convexTest(schema, modules);
@@ -65,6 +65,36 @@ describe("auth", () => {
     expect(status).toBe(200);
     expect(typeof body.uploadUrl).toBe("string");
   });
+});
+
+test("history pages only the current card's visible conversation without changing its read state", async () => {
+  const { call, drafts, outbox, conversationId, t } = await setup();
+  const { draftId, updatedAt } = (await call("prepare", { to: conversationId, text: "reply" })).body as unknown as Prepared;
+  const args = { conversationId, draftId, updatedAt };
+  const before = await drafts();
+  const other = await t.run(async (ctx) => {
+    const other = await ctx.db.insert("comma_conversations", {
+      platform: "imessage", conversationKey: "other", displayName: "Other", isGroup: false, participants: [], lastMessageAt: 1, isSpam: false, updatedAt: 1,
+    });
+    for (let i = 1; i <= 24; i++) {
+      await ctx.db.insert("comma_messages", {
+        guid: String(i), conversationId: i === 24 ? other : conversationId, dateCreated: i, isFromMe: i % 2 === 0,
+        text: String(i), edited: false, retracted: i === 23, isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 0,
+      });
+    }
+    return other;
+  });
+  expect((await call("history", { ...args, conversationId: other })).status).toBe(412);
+  expect((await call("history", { ...args, updatedAt: updatedAt - 1 })).status).toBe(412);
+  const page = (await call("history", args)).body;
+  expect(page.messages).toHaveLength(20);
+  expect(page.messages).toMatchObject(Array.from({ length: 20 }, (_, i) => ({ text: String(i + 3), sentAt: i + 3, isFromMe: i % 2 === 1 })));
+  const older = await call("history", { ...args, cursor: page.nextCursor });
+  expect(older.body.messages).toMatchObject([{ text: "1" }, { text: "2" }]);
+  expect(older.body.nextCursor).toBeUndefined();
+  expect(await drafts()).toEqual(before);
+  expect(await outbox()).toEqual([]);
+  expect(await t.run((ctx) => ctx.db.query("comma_conversation_state").collect())).toEqual([]);
 });
 
 test("read returns only the exact current agent draft without rewriting or sending", async () => {

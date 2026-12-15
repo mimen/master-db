@@ -8358,6 +8358,28 @@ export declare const internal: {
         { conversationId: Id<"comma_conversations">; draftId: Id<"comma_drafts"> },
         { status: "gone" } | { status: "discarded" }
       >;
+      history: FunctionReference<
+        "query",
+        "internal",
+        {
+          conversationId: Id<"comma_conversations">;
+          cursor?: string;
+          draftId: Id<"comma_drafts">;
+          updatedAt: number;
+        },
+        | { error: "draft_mismatch" }
+        | {
+            messages: Array<{
+              attachments: Array<string>;
+              id: Id<"comma_messages">;
+              isFromMe: boolean;
+              sender: string;
+              sentAt: number;
+              text: string;
+            }>;
+            nextCursor?: string;
+          }
+      >;
       prepare: FunctionReference<
         "mutation",
         "internal",
