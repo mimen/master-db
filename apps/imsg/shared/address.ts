@@ -39,6 +39,9 @@ export function normalizeEmail(raw: string): string {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s) ? s : "";
 }
 
+/** A phone without its extension or dial pause ("ext. 2", "x23", ";2", ",,5", "#12"), which is not part of the number. */
+const withoutExtension = (phone: string) => phone.replace(/\s*(?:[;,#]|\b(?:ext|extension)\b\.?|x(?=\s*\d))[\s\S]*$/i, "");
+
 /**
  * Best-effort E.164. Strips everything but digits (and a leading +), then applies a US default for bare
  * 10-digit / 11-digit-leading-1 numbers, which is the overwhelming majority of Milad's contacts. Returns "" if
@@ -50,8 +53,7 @@ export function normalizePhone(raw: string): string {
   // Pull a phone out of a JID-ish handle like "+15551234567@s.whatsapp.net".
   const at = s.indexOf("@");
   if (at !== -1) s = s.slice(0, at);
-  // An extension or dial pause ("ext. 2", "x23", ";2", ",,5", "#12") is not part of the number.
-  s = s.replace(/\s*(?:[;,#]|\b(?:ext|extension)\b\.?|x(?=\s*\d))[\s\S]*$/i, "");
+  s = withoutExtension(s);
   const hadPlus = s.trimStart().startsWith("+");
   const digits = s.replace(/[^0-9]/g, "");
   if (digits.length < 7) return "";
@@ -80,7 +82,7 @@ export function formatPhone(raw: string): string {
 export const HANDLES: Readonly<Record<HandleKind, HandleRules>> = {
   phone: {
     matchKey(address) {
-      const digits = address.replace(/\D/g, "");
+      const digits = withoutExtension(address).replace(/\D/g, "");
       return digits.length >= 7 ? digits.slice(-10) : "";
     },
     // A short code or an alphanumeric sender id shows as it is.

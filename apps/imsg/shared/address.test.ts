@@ -144,3 +144,11 @@ describe("normalizePhone extensions", () => {
     expect(normalizePhone("1-800-XEROX")).toBe("");
   });
 });
+
+describe("phone match key extensions", () => {
+  test("a Contacts number with an extension matches its handle, not a different number", () => {
+    expect(handleMatchKey("(858) 555-0100 ext. 2")).toBe(handleMatchKey("+18585550100"));
+    expect(handleMatchKey("858-555-0100 x23")).toBe("8585550100");
+    expect(addressesMatch("(858) 555-0100 ext. 2", "(585) 550-1002")).toBe(false);
+  });
+});
