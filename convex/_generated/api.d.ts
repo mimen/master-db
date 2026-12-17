@@ -3434,7 +3434,7 @@ export declare const api: {
         clearAllPendingRoutineTasks: FunctionReference<
           "action",
           "public",
-          {},
+          any,
           any
         >;
       };
@@ -3449,21 +3449,13 @@ export declare const api: {
     };
     queries: {
       getPendingRoutineTasks: {
-        getPendingRoutineTasks: FunctionReference<"query", "public", {}, any>;
+        getPendingRoutineTasks: FunctionReference<"query", "public", any, any>;
       };
       getRoutineGenerationStatus: {
         getRoutineGenerationStatus: FunctionReference<
           "query",
           "public",
           { now?: number },
-          any
-        >;
-      };
-      getRoutines: {
-        getRoutines: FunctionReference<
-          "query",
-          "public",
-          { deferFilter?: "active" | "deferred" | "all" },
           any
         >;
       };
@@ -3496,23 +3488,6 @@ export declare const api: {
           "query",
           "public",
           { todoistTaskId: string },
-          any
-        >;
-      };
-      getRoutineTasks: {
-        getRoutineTasks: FunctionReference<
-          "query",
-          "public",
-          {
-            routineId: Id<"routines">;
-            statusFilter?:
-              | "pending"
-              | "completed"
-              | "missed"
-              | "skipped"
-              | "deferred"
-              | "all";
-          },
           any
         >;
       };
@@ -3607,50 +3582,11 @@ export declare const api: {
       clearAllData: {
         clearAllData: FunctionReference<"action", "public", {}, any>;
       };
-      completeMultipleTasks: {
-        completeMultipleTasks: FunctionReference<
-          "action",
-          "public",
-          { todoistIds: Array<string> },
-          any
-        >;
-      };
       completeTask: {
         completeTask: FunctionReference<
           "action",
           "public",
           { todoistId: string },
-          any
-        >;
-      };
-      createComment: {
-        createComment: FunctionReference<
-          "action",
-          "public",
-          {
-            attachment?: {
-              fileName?: string;
-              fileType?: string;
-              fileUrl: string;
-              resourceType?: string;
-            };
-            content: string;
-            projectId?: string;
-            taskId?: string;
-          },
-          any
-        >;
-      };
-      createLabel: {
-        createLabel: FunctionReference<
-          "action",
-          "public",
-          {
-            color?: string;
-            isFavorite?: boolean;
-            name: string;
-            order?: number;
-          },
           any
         >;
       };
@@ -3665,14 +3601,6 @@ export declare const api: {
             parentId?: string;
             viewStyle?: "list" | "board" | "calendar";
           },
-          any
-        >;
-      };
-      createSection: {
-        createSection: FunctionReference<
-          "action",
-          "public",
-          { name: string; order?: number; projectId: string },
           any
         >;
       };
@@ -3699,73 +3627,11 @@ export declare const api: {
           any
         >;
       };
-      deleteComment: {
-        deleteComment: FunctionReference<
-          "action",
-          "public",
-          { commentId: string },
-          any
-        >;
-      };
-      deleteLabel: {
-        deleteLabel: FunctionReference<
-          "action",
-          "public",
-          { labelId: string },
-          any
-        >;
-      };
-      deleteProject: {
-        deleteProject: FunctionReference<
-          "action",
-          "public",
-          { projectId: string },
-          any
-        >;
-      };
-      deleteSection: {
-        deleteSection: FunctionReference<
-          "action",
-          "public",
-          { sectionId: string },
-          any
-        >;
-      };
       deleteTask: {
         deleteTask: FunctionReference<
           "action",
           "public",
           { taskId: string },
-          any
-        >;
-      };
-      duplicateTask: {
-        duplicateTask: FunctionReference<
-          "action",
-          "public",
-          {
-            options?: {
-              newContent?: string;
-              parentId?: string;
-              projectId?: string;
-              sectionId?: string;
-            };
-            taskId: string;
-          },
-          any
-        >;
-      };
-      ensureProjectMetadata: {
-        ensureAllProjectsHaveMetadata: FunctionReference<
-          "action",
-          "public",
-          {},
-          any
-        >;
-        ensureProjectHasMetadata: FunctionReference<
-          "action",
-          "public",
-          { projectId: string },
           any
         >;
       };
@@ -3799,7 +3665,7 @@ export declare const api: {
         >;
       };
       performIncrementalSync: {
-        performIncrementalSync: FunctionReference<"action", "public", {}, any>;
+        performIncrementalSync: FunctionReference<"action", "public", any, any>;
       };
       refreshProjectMetadata: {
         refreshProjectMetadata: FunctionReference<
@@ -3809,57 +3675,11 @@ export declare const api: {
           any
         >;
       };
-      reopenTask: {
-        reopenTask: FunctionReference<
-          "action",
-          "public",
-          { todoistId: string },
-          any
-        >;
-      };
-      startQueueSession: {
-        startQueueSession: FunctionReference<
-          "action",
-          "public",
-          {
-            queueOptions?: {
-              context?: string;
-              context_type?: string;
-              max_tasks?: number;
-              timeframe?: string;
-            };
-            queueType: "priority" | "focused" | "context";
-          },
-          any
-        >;
-      };
       unarchiveProject: {
         unarchiveProject: FunctionReference<
           "action",
           "public",
           { projectId: string },
-          any
-        >;
-      };
-      updateComment: {
-        updateComment: FunctionReference<
-          "action",
-          "public",
-          { commentId: string; content: string },
-          any
-        >;
-      };
-      updateLabel: {
-        updateLabel: FunctionReference<
-          "action",
-          "public",
-          {
-            color?: string;
-            isFavorite?: boolean;
-            labelId: string;
-            name?: string;
-            order?: number;
-          },
           any
         >;
       };
@@ -3946,14 +3766,6 @@ export declare const api: {
           any
         >;
       };
-      updateSection: {
-        updateSection: FunctionReference<
-          "action",
-          "public",
-          { name: string; sectionId: string },
-          any
-        >;
-      };
       updateTask: {
         updateTask: FunctionReference<
           "action",
@@ -4000,27 +3812,19 @@ export declare const api: {
             any
           >;
         };
-        getScheduledProjects: {
-          getScheduledProjects: FunctionReference<
-            "query",
-            "public",
-            { from?: string; now?: number; to?: string },
-            any
-          >;
-        };
       };
     };
     debug: {
-      getCompletedItems: FunctionReference<"query", "public", {}, any>;
-      getDeletedItems: FunctionReference<"query", "public", {}, any>;
-      getDeletedLabels: FunctionReference<"query", "public", {}, any>;
+      getCompletedItems: FunctionReference<"query", "public", any, any>;
+      getDeletedItems: FunctionReference<"query", "public", any, any>;
+      getDeletedLabels: FunctionReference<"query", "public", any, any>;
       getItemByTodoistId: FunctionReference<
         "query",
         "public",
         { todoistId: string },
         any
       >;
-      getItemStats: FunctionReference<"query", "public", {}, any>;
+      getItemStats: FunctionReference<"query", "public", any, any>;
       getLabelByName: FunctionReference<
         "query",
         "public",
@@ -4033,8 +3837,8 @@ export declare const api: {
         { name: string },
         any
       >;
-      getRawSyncData: FunctionReference<"query", "public", {}, any>;
-      getRecentlyModifiedItems: FunctionReference<"query", "public", {}, any>;
+      getRawSyncData: FunctionReference<"query", "public", any, any>;
+      getRecentlyModifiedItems: FunctionReference<"query", "public", any, any>;
       getSectionByName: FunctionReference<
         "query",
         "public",
@@ -4085,44 +3889,6 @@ export declare const api: {
           any
         >;
       };
-      getContextBatch: {
-        getContextBatch: FunctionReference<
-          "query",
-          "public",
-          {
-            context_type:
-              | "calls"
-              | "emails"
-              | "errands"
-              | "admin"
-              | "creative"
-              | "development"
-              | "all";
-            include_low_priority?: boolean;
-            max_tasks?: number;
-            now?: number;
-          },
-          any
-        >;
-      };
-      getDueFutureItems: {
-        getDueFutureItems: FunctionReference<
-          "query",
-          "public",
-          {
-            assigneeFilter?:
-              | "all"
-              | "unassigned"
-              | "assigned-to-me"
-              | "assigned-to-others"
-              | "not-assigned-to-others";
-            limit?: number;
-            now?: number;
-            projectId?: string;
-          },
-          any
-        >;
-      };
       getDueNext7DaysItems: {
         getDueNext7DaysItems: FunctionReference<
           "query",
@@ -4157,38 +3923,6 @@ export declare const api: {
             now?: number;
             projectId?: string;
             timezoneOffsetMinutes?: number;
-          },
-          any
-        >;
-      };
-      getDueTomorrowItems: {
-        getDueTomorrowItems: FunctionReference<
-          "query",
-          "public",
-          {
-            assigneeFilter?:
-              | "all"
-              | "unassigned"
-              | "assigned-to-me"
-              | "assigned-to-others"
-              | "not-assigned-to-others";
-            limit?: number;
-            now?: number;
-            projectId?: string;
-          },
-          any
-        >;
-      };
-      getFocusedTasks: {
-        getFocusedTasks: FunctionReference<
-          "query",
-          "public",
-          {
-            context?: "work" | "personal" | "errands" | "all";
-            include_assigned_to_others?: boolean;
-            limit?: number;
-            now?: number;
-            timeframe?: "today" | "week" | "overdue" | "all";
           },
           any
         >;
@@ -4290,7 +4024,7 @@ export declare const api: {
         getLabelFilterCounts: FunctionReference<"query", "public", {}, any>;
       };
       getLabels: {
-        getLabels: FunctionReference<"query", "public", {}, any>;
+        getLabels: FunctionReference<"query", "public", any, any>;
       };
       getNoDueDateItems: {
         getNoDueDateItems: FunctionReference<
@@ -4331,19 +4065,6 @@ export declare const api: {
       getPriorityFilterCounts: {
         getPriorityFilterCounts: FunctionReference<"query", "public", {}, any>;
       };
-      getPriorityQueue: {
-        getPriorityQueue: FunctionReference<
-          "query",
-          "public",
-          {
-            include_assigned_to_others?: boolean;
-            max_tasks?: number;
-            now?: number;
-            target_hours?: number;
-          },
-          any
-        >;
-      };
       getProject: {
         getProject: FunctionReference<
           "query",
@@ -4367,7 +4088,7 @@ export declare const api: {
           { todoistId: string },
           any
         >;
-        getProjects: FunctionReference<"query", "public", {}, any>;
+        getProjects: FunctionReference<"query", "public", any, any>;
       };
       getProjectsByPriority: {
         getProjectsByPriority: FunctionReference<
@@ -4377,27 +4098,8 @@ export declare const api: {
           any
         >;
       };
-      getProjectTaskCounts: {
-        getProjectTaskCounts: FunctionReference<"query", "public", {}, any>;
-      };
-      getProjectWithItemCount: {
-        getProjectWithItemCount: FunctionReference<
-          "query",
-          "public",
-          { projectId: string },
-          any
-        >;
-      };
-      getQueueState: {
-        getQueueState: FunctionReference<
-          "query",
-          "public",
-          { queueId: string },
-          any
-        >;
-      };
       getSyncStatus: {
-        getSyncStatus: FunctionReference<"query", "public", {}, any>;
+        getSyncStatus: FunctionReference<"query", "public", any, any>;
       };
       getTimeFilterCounts: {
         getTimeFilterCounts: FunctionReference<
@@ -4441,6 +4143,7 @@ export declare const internal: {
           | { type: "signOut" }
           | { refreshToken: string; type: "refreshSession" }
           | {
+              accountId?: Id<"authAccounts">;
               allowExtraProviders: boolean;
               generateTokens: boolean;
               params: any;
@@ -8355,7 +8058,10 @@ export declare const internal: {
       discard: FunctionReference<
         "mutation",
         "internal",
-        { conversationId: Id<"comma_conversations">; draftId: Id<"comma_drafts"> },
+        {
+          conversationId: Id<"comma_conversations">;
+          draftId: Id<"comma_drafts">;
+        },
         { status: "gone" } | { status: "discarded" }
       >;
       history: FunctionReference<
@@ -8384,7 +8090,11 @@ export declare const internal: {
         "mutation",
         "internal",
         {
-          attachments?: Array<{ filename: string; mimeType: string; storageId: Id<"_storage"> }>;
+          attachments?: Array<{
+            filename: string;
+            mimeType: string;
+            storageId: Id<"_storage">;
+          }>;
           force?: boolean;
           note?: string;
           text: string;
@@ -8443,7 +8153,11 @@ export declare const internal: {
       update: FunctionReference<
         "mutation",
         "internal",
-        { conversationId: Id<"comma_conversations">; draftId: Id<"comma_drafts">; text: string },
+        {
+          conversationId: Id<"comma_conversations">;
+          draftId: Id<"comma_drafts">;
+          text: string;
+        },
         { status: "gone" } | { status: "saved"; updatedAt: number }
       >;
     };
@@ -9203,18 +8917,6 @@ export declare const internal: {
           any
         >;
       };
-      createQueueState: {
-        createQueueState: FunctionReference<
-          "mutation",
-          "internal",
-          {
-            currentIndex?: number;
-            queueId: string;
-            taskSnapshot: Array<string>;
-          },
-          any
-        >;
-      };
       initializeSyncState: {
         initializeSyncState: FunctionReference<
           "mutation",
@@ -9299,19 +9001,6 @@ export declare const internal: {
               scheduled_date?: string | null;
               sync_version: number;
             };
-          },
-          any
-        >;
-      };
-      updateQueueProgress: {
-        updateQueueProgress: FunctionReference<
-          "mutation",
-          "internal",
-          {
-            action: "next" | "previous" | "skip" | "complete" | "jump";
-            newIndex?: number;
-            queueStateId: Id<"todoist_queue_states">;
-            taskId?: string;
           },
           any
         >;
@@ -9530,26 +9219,8 @@ export declare const internal: {
           any
         >;
       };
-      getRawActiveItems: {
-        getRawActiveItems: FunctionReference<
-          "query",
-          "internal",
-          { limit?: number; projectId?: string },
-          any
-        >;
-      };
       getSyncState: {
         getSyncState: FunctionReference<"query", "internal", any, any>;
-      };
-    };
-    mutations: {
-      reorderProjectSiblings: {
-        reorderProjectSiblings: FunctionReference<
-          "mutation",
-          "internal",
-          { parentId: string | null },
-          any
-        >;
       };
     };
     queries: {

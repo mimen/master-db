@@ -114,7 +114,6 @@ erDiagram
     routines ||--o{ routineTasks : "routineId"
     routineTasks }o--|| todoist_items : "todoistTaskId"
 
-    todoist_queue_configs ||--o{ todoist_queue_states : "queueId"
     todoist_webhook_events }o..o{ todoist_items : "audit log"
 
     sync_state {
@@ -122,15 +121,13 @@ erDiagram
     }
 ```
 
-**15 tables, three domains:**
+**11 tables, three domains:**
 
 | Domain | Tables | Purpose |
 |---|---|---|
-| `todoist_*` | items, projects, sections, labels, notes, reminders, collaborators, project_metadata, queue_configs, queue_states, multi_lists, webhook_events | Mirror of Todoist + UI state (queues, lists) |
+| `todoist_*` | items, projects, sections, labels, notes, reminders, project_metadata, webhook_events | Mirror of Todoist |
 | `routines, routineTasks` | 2 | Recurring habit tracking with auto-generated Todoist tasks |
 | `sync_state` | 1 | Last Todoist sync_token |
-
-**Heavy validators** live in `todoist_queue_configs` (filter unions with 7+ variants). These are what required the static-codegen escape hatch.
 
 ## How routines work
 
