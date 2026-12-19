@@ -50,7 +50,8 @@ async function connect(t: T, as: Awaited<ReturnType<typeof setup>>["as"], { scop
 const gmailAccount = (t: T) => t.run((ctx) => ctx.db.query("comma_accounts").withIndex("by_platform_externalId", (q) => q.eq("platform", "gmail")).unique());
 /** gmailToken with the test backend as its action context. */
 const tokenFor = (t: T, accountId: Id<"comma_accounts">) => gmailToken({
-  runQuery: (ref, args) => t.query(ref, args), runMutation: (ref, args) => t.mutation(ref, args),
+  runQuery: (ref, args) => t.query(ref as unknown as Parameters<T["query"]>[0], args),
+  runMutation: (ref, args) => t.mutation(ref as unknown as Parameters<T["mutation"]>[0], args),
 } as Parameters<typeof gmailToken>[0], accountId);
 
 describe("connecting Gmail", () => {
