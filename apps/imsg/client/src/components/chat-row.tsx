@@ -27,7 +27,7 @@ import { TriageGeometry } from "@/constants/triage-theme";
 import { markChatRead, markChatUnread } from "@/lib/chat-actions";
 import { pressAnchor } from "@/lib/action-sheet";
 import { formatListTimestamp } from "@/lib/format";
-import { AGENT_ATTENTION, agentStatusLine, draftPreview, talkDue, talkLine, talkWhen } from "@/lib/inbox-model";
+import { AGENT_ATTENTION, agentStatusLine, rowPreview, talkDue, talkLine, talkWhen } from "@/lib/inbox-model";
 import { compactAge } from "@/lib/turn-age";
 import { rowChip, type RowChip } from "@/lib/row-chip";
 import { RowAge } from "./conversations/row-age";
@@ -173,14 +173,7 @@ function ChatRowInner({
   const settleAction = settleActionFor(chat);
   const settleOffered = settleAction !== "none";
   const settleLabel = settleAction === "unsettle" ? "Un-settle" : "Settle";
-  const draft = chat.draft ? draftPreview(chat.draft) : null;
-  const replies = chat.thread ? `Thread, ${chat.thread.replyCount} ${chat.thread.replyCount === 1 ? "reply" : "replies"} · ` : "";
-  const snippet = draft ? `${draft.label}: ${draft.body}` : last
-    ? `${replies}${last.isFromMe ? "You: " : chat.isGroup && last.senderName && last.senderName !== chat.displayName ? `${last.senderName.split(" ")[0]}: ` : ""}${
-        // An email's line breaks would spend its one preview line on "Hi Sam,".
-        (chat.subject ? last.text.replace(/\s+/g, " ").trim() : last.text) || (last.hasAttachments ? "Attachment" : "")
-      }`
-    : "";
+  const { userDraft, agentDraft, snippet } = rowPreview(chat);
 
   const talk = talkLens ? chat.talk : undefined;
   const talkLate = talk?.due !== undefined && talkWhen(talk.due, Date.now()) === "Overdue";
@@ -190,6 +183,7 @@ function ChatRowInner({
   const spoken = agent && status ? [`${agent.title}${chats}`, status.word ? `${status.word}, ${status.text}` : status.text]
     : talk ? [talkLine(talk), talk.due ? `${talkLate ? "overdue since" : "due"} ${talkDue(talk.due)}` : null]
     : [snippet, last ? formatListTimestamp(last.dateCreated) : null];
+  if (agentDraft) spoken.unshift("agent draft");
   if (today?.rank != null) spoken.unshift(`number ${today.rank} today`);
   if (today?.reason) spoken.push(today.reason);
   const source = platformBadge(conversationRoute(chat));
@@ -295,8 +289,18 @@ function ChatRowInner({
             {handle ? <HandleIcon tiebreak={handle} size={compact ? 12 : 14} decorative /> : null}
             {/* Private CRM layer (favorite/priority). Mirrors the star on favorited contacts. */}
             {chat.crm?.is_favorite && (
-              <Ionicons name="star" size={12} color={theme.textTertiary} accessibilityLabel="Favorite" style={styles.favoriteStar} />
+              <Ionicons name="star" size={12} color={theme.textTertiary} accessibilityLabel="Favorite" style={styles.headerIcon} />
             )}
+            {agentDraft ? (
+              <Ionicons
+                testID="row-agent-draft"
+                name="create-outline"
+                size={compact ? 12 : 14}
+                color={theme.turn}
+                accessibilityLabel="Agent draft"
+                style={styles.headerIcon}
+              />
+            ) : null}
           </View>
           {/* Trailing slot: the time, or the hover actions on desktop. */}
           <View style={compact ? styles.timeSlot : null}>
@@ -356,13 +360,10 @@ function ChatRowInner({
                 {status.word ? <Text style={[styles.statusWord, { color: theme[STATUS_COLOR[agent.attention]] }]}>{status.word}</Text> : null}
                 {status.word && status.text ? ` · ${status.text}` : status.text}
               </>
-            ) : talk ? talkLine(talk) : draft ? (
+            ) : talk ? talkLine(talk) : userDraft ? (
               <>
-                <Text style={{ color: theme.turn, fontWeight: "600" }}>
-                  {chat.draft?.source === "agent" ? <Ionicons name="sparkles" size={compact ? 11 : 13} color={theme.turn} /> : null}
-                  {chat.draft?.source === "agent" ? " " : ""}{draft.label}
-                </Text>
-                {draft.body ? ` ${draft.body}` : ""}
+                <Text style={{ color: theme.turn, fontWeight: "600" }}>{userDraft.label}</Text>
+                {userDraft.body ? ` ${userDraft.body}` : ""}
               </>
             ) : snippet}
           </Text>
@@ -489,7 +490,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     fontVariant: ["tabular-nums"],
   },
-  favoriteStar: {
+  headerIcon: {
     flexShrink: 0,
   },
   agentTitle: {

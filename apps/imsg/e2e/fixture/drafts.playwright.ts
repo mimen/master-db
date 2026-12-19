@@ -1,11 +1,18 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, openView, test } from "../fixtures/desk";
+import { FIXTURE_NOW } from "./world";
 
-const SCREENSHOT = fileURLToPath(new URL("../../artifacts/drafts-tab.png", import.meta.url));
+const DRAFTS_SCREENSHOT = fileURLToPath(new URL("../../artifacts/drafts-tab.png", import.meta.url));
+const TODAY_SCREENSHOT = fileURLToPath(new URL("../../artifacts/today-agent-draft-icon.png", import.meta.url));
 
-test("an agent draft lists under Drafts, opens into the composer with its attachment and note, and sends through the normal path", async ({ desk }) => {
+test("an agent draft lists under Drafts, keeps the message preview with a draft icon, opens into the composer with its attachment and note, and sends through the normal path", async ({ desk }) => {
   const { page, request } = desk;
+  await page.addInitScript((fixtureNow) => {
+    const realNow = Date.now.bind(Date);
+    const offset = fixtureNow - realNow();
+    Date.now = () => realNow() + offset;
+  }, FIXTURE_NOW);
   const convex = async (name: string, args: Record<string, unknown>) => {
     const response = await request.post("/__fixture/convex", { data: { name, args } });
     expect(response.ok(), await response.text()).toBe(true);
@@ -33,8 +40,11 @@ test("an agent draft lists under Drafts, opens into the composer with its attach
   const rows = page.getByTestId("conversation-row");
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText("Alex Rivera");
-  await expect(rows.first()).toContainText("Agent draft");
-  await expect(rows.first()).toContainText("Alex asked for the final arrival time.");
+  await expect(rows.first()).toContainText("Can you send the final arrival time?");
+  await expect(rows.first()).not.toContainText("Agent draft");
+  await expect(rows.first()).not.toContainText("Alex asked for the final arrival time.");
+  await expect(rows.first().getByTestId("row-agent-draft")).toBeVisible();
+  await expect(rows.first()).toHaveAttribute("aria-label", /agent draft.*Can you send the final arrival time\?/);
   await rows.first().click();
 
   await expect(page.getByPlaceholder("Add a comment or Send")).toHaveValue("Doors at 7, we're on at 9:30. Run of show attached.");
@@ -42,11 +52,47 @@ test("an agent draft lists under Drafts, opens into the composer with its attach
   await expect(page.getByTestId("draft-note")).toContainText("Pulled from the event doc.");
   // The lens underline is a Reanimated spring, which animations: "disabled" does not stop.
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: SCREENSHOT, animations: "disabled" });
+  await page.screenshot({ path: DRAFTS_SCREENSHOT, animations: "disabled" });
 
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect.poll(() => sent.filter((p) => p.kind === "sendAttachment")).toEqual([
     expect.objectContaining({ storageId, caption: "Doors at 7, we're on at 9:30. Run of show attached." }),
   ]);
-  await expect(rows.filter({ hasText: "Agent draft" })).toHaveCount(0);
+  await expect(page.getByTestId("row-agent-draft")).toHaveCount(0);
+});
+
+test("in Today view, an agent draft with a bot code note keeps the last-message preview and shows the draft icon", async ({ desk }) => {
+  const { page, request } = desk;
+  await page.addInitScript((fixtureNow) => {
+    const realNow = Date.now.bind(Date);
+    const offset = fixtureNow - realNow();
+    Date.now = () => realNow() + offset;
+  }, FIXTURE_NOW);
+  const response = await request.post("/__fixture/convex", {
+    data: {
+      name: "comma/drafts:prepareDraft",
+      args: {
+        chatGuid: desk.chats.needs,
+        text: "Doors at 7, we're on at 9:30.",
+        note: "Whoville WV-105\nPulled from the event doc.",
+      },
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("today-fold").filter({ hasText: "Below the line" })).toBeAttached();
+
+  const rows = page.getByTestId("conversation-row");
+  const alex = rows.filter({ hasText: "Alex Rivera" });
+  await expect(alex).toBeVisible();
+  await expect(alex).toContainText("Can you send the final arrival time?");
+  await expect(alex).not.toContainText("Whoville WV-105");
+  await expect(alex).not.toContainText("Agent draft");
+  await expect(alex.getByTestId("row-agent-draft")).toBeVisible();
+  await expect(alex).toHaveAttribute("aria-label", /agent draft.*Can you send the final arrival time\?/);
+  await expect(rows.filter({ hasText: "Priya Shah" }).getByTestId("row-agent-draft")).toHaveCount(0);
+
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: TODAY_SCREENSHOT, animations: "disabled" });
 });
