@@ -32,6 +32,19 @@ test("the desk tears down while a route still holds a request and another handle
   await page.waitForTimeout(20);
 });
 
+/** React Compiler once cached the freshness check on the heartbeat alone, so a dead runner stayed available. */
+test("an agent runner that stops beating closes the pane and takes its button away", async ({ desk }) => {
+  const page = desk.page;
+  await page.clock.install();
+  await page.goto(`/chat/${encodeURIComponent(desk.chats.needs)}`, { waitUntil: "domcontentloaded" });
+  await page.getByPlaceholder("iMessage").click();
+  await page.keyboard.press("Meta+j");
+  await expect(page.getByTestId("agent-pane")).toBeVisible();
+  await page.clock.fastForward(130_000);
+  await expect(page.getByTestId("agent-pane")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Ask the agent (⌘J)" })).toHaveCount(0);
+});
+
 test("Contacts and its people list wait for the first visit, then stay mounted", async ({ desk }) => {
   const page = desk.page;
   await page.setViewportSize({ width: 1300, height: 820 });
