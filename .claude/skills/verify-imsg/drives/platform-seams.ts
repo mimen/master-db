@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, test } from "../fixtures/desk";
+import { expect, openView, test } from "../fixtures/desk";
 
 const evidence = process.env.VERIFY_IMSG_EVIDENCE!;
 const shot = (page: Page, name: string) => page.screenshot({ path: join(evidence, `${name}.png`), animations: "disabled" });
@@ -28,7 +28,7 @@ for (const scheme of ["light", "dark"] as const) {
     await shot(page, `gallery-${scheme}`);
 
     await page.goto("/");
-    await page.getByRole("tab", { name: /^All/ }).click();
+    await openView(page, "All");
     await openThread(page, "Alex Rivera");
     await expect(page.getByPlaceholder("iMessage")).toBeVisible();
     await expect(page.getByTestId("composer-service")).toHaveAccessibleName("Service: iMessage");

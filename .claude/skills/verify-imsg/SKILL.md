@@ -64,6 +64,8 @@ test("<feature-id>: <behavior>", async ({ desk }) => { /* desk.page, desk.reques
 
 `drive.sh` stages the file into `apps/imsg/e2e/fixture/` for the run, runs it with the repo's fixture config (headless Chromium, 1440x900), and deletes the staged copy afterwards.
 
+After a change to shared UI (views, rows, the strip, the agent pane), run every drive: `.claude/skills/verify-imsg/scripts/drive-all.sh`. It takes about a minute and names the drives the change left behind; fix them in the same change. CI does not run `drives/`.
+
 The `desk` fixture gives every drive four things:
 - **A reset world.** It resets the fixture world before the drive (`POST /__fixture/reset`).
 - **A Tauri stand-in.** The page runs as the desktop shell, through a fake Tauri global.
@@ -84,7 +86,7 @@ The `desk` fixture gives every drive four things:
 | `getByRole("button", { name: "Schedule message" })` | Schedule |
 | `getByRole("button", { name: "Record voice message" })` | Voice |
 | `getByRole("button", { name: "Remove attachment" })` | A staged attachment |
-| `getByRole("heading", { name: "Needs you" })` | The queue headings |
+| `getByRole("heading", { name: "To review" })` | The queue headings |
 
 **Fixture chats** (`desk.chats`):
 

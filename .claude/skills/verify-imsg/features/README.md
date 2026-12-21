@@ -32,7 +32,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Send a message](./send-text.md) covers typed sends, the Enter and Send entry points, delivery state, a burst of sends, and moving out of Needs you. Its drives are `apps/imsg/e2e/fixture/golden-send-text.playwright.ts` and `apps/imsg/e2e/fixture/golden-send-burst.playwright.ts`.
+- [Send a message](./send-text.md) covers typed sends, the Enter and Send entry points, delivery state, a burst of sends, and moving out of To review. Its drives are `apps/imsg/e2e/fixture/golden-send-text.playwright.ts` and `apps/imsg/e2e/fixture/golden-send-burst.playwright.ts`.
 - [Receive a message](./receive.md) covers live inbound messages, the sidebar preview, the open thread, peer typing, and mark-read.
 - [Settle a conversation](./settle.md) covers settling from the row, the header and the keyboard, and Undo.
 - [Send attachments](./attachments.md) covers file drops with a caption, voice memos, and an unknown outcome.
@@ -41,7 +41,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Slack sending](./slack-send.md) covers the Slack composer, send, many reactions, edit, Delete, and a lost answer the unknown-send check lands. Its drive is `apps/imsg/e2e/fixture/slack-send.playwright.ts`.
 - [Mail](./mail.md) covers the Mail workspace's People and All inbox lenses, the email reader's cards, the cleaned HTML in a no-scripts iframe, Load images, and the phone tab. Its drive is `apps/imsg/e2e/fixture/mail.playwright.ts`.
 - [Agent pane](./agent-pane.md) covers ⌘J, asking, the work log, question cards, composer and pane drafts, New chat, and the state strip. Its drive is `drives/agent-pane.ts`.
-- [Agent chats in the conversation list](./agent-list.md) covers the avatar badges, Needs you, the Agents tab, settle, the pane opening itself, toasts and the ⌘K group. Its drive is `drives/agent-list.ts`.
+- [Agent chats in the conversation list](./agent-list.md) covers the avatar badges, To review, the Agents view, settle, the pane opening itself, toasts and the ⌘K group. Its drive is `drives/agent-list.ts`.
 - [Conversation identity](./conversation-identity.md) covers `/c/<id>` URLs, conversation ids in commands and queries, the `/chat/` redirect, and a group's CRM by id. Its drive is `apps/imsg/e2e/fixture/golden-conversation-identity.playwright.ts`.
 - [Reactions](./reactions.md) covers react, change and remove through the tray, and a peer's reactions coming and going. Its drive is `apps/imsg/e2e/fixture/golden-reactions.playwright.ts`.
 - [Emoji reactions](./reactions.md#emoji-reactions) covers sending an emoji from the picker, changing it by typing one, removing it from the tray, a peer's emoji reaction, the greyed picker when the Mac can't send emoji, and the phone's touch tray. Its drive is `apps/imsg/e2e/fixture/golden-emoji-reactions.playwright.ts`.

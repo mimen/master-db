@@ -39,6 +39,18 @@ async function openPane(page: Page, guid: string) {
   return { pane, switcher: pane.getByRole("button", { name: /^Agent chat, / }), input: page.getByRole("textbox", { name: "Ask the agent" }) };
 }
 
+/** New chat lives in the switcher's menu. */
+async function startNewChat(page: Page, pane: Locator) {
+  await pane.getByRole("button", { name: /^Agent chat, / }).click();
+  await page.getByRole("option", { name: /New chat$/ }).click();
+}
+
+/** The pickers stay hidden on the default pair until the + menu asks for them. */
+async function showPickers(page: Page, pane: Locator) {
+  await pane.getByRole("button", { name: "Attach files" }).click();
+  await page.getByText("Model and effort", { exact: true }).click();
+}
+
 /** A paste the way the browser delivers one: a ClipboardEvent carrying a DataTransfer. */
 async function paste(input: Locator, content: { image?: { width: number; height: number; name: string }; text?: string }) {
   await input.evaluate(async (node, { image, text }) => {
@@ -95,7 +107,7 @@ test("agent-pane: ⌘J asks, a question card answers, drafts land in the compose
   await expect(input).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(composer).toBeFocused();
-  await expect(pane).toBeVisible();
+  await expect(pane, "Esc closes the pane and hands focus back").toHaveCount(0);
   await page.keyboard.press("Meta+j");
   await expect(input).toBeFocused();
 
@@ -163,7 +175,7 @@ test("agent-pane: ⌘J asks, a question card answers, drafts land in the compose
   await expect(pane.getByText("Put a reply in the composer")).toBeVisible();
 
   const [first] = await chatsFor();
-  await pane.getByRole("button", { name: "New chat", exact: true }).click();
+  await startNewChat(page, pane);
   await expect(pane.getByTestId("agent-user-message")).toHaveCount(0);
   await expect(pane.getByTestId("agent-reply")).toHaveCount(0);
   expect((await chatsFor()).map((chat) => [chat._id, chat.settledAt]), "New chat leaves the chat open and creates nothing until the first ask").toEqual([[first!._id, undefined]]);
@@ -179,7 +191,7 @@ test("agent-pane: ⌘J asks, a question card answers, drafts land in the compose
   await expect(question).toContainText("Which list?");
   expect((await chatsFor()).map((chat) => chat.settledAt), "the first ask of a new chat created a second open chat").toEqual([undefined, undefined]);
   await pane.getByRole("button", { name: "Close agent" }).click();
-  await expect(strip).toContainText("Agent is asking you something");
+  await expect(strip).toHaveAccessibleName("Agent is asking you something. Open the agent");
   await page.screenshot({ path: shot("07-strip-asking") });
   await strip.click();
   await question.getByRole("radio", { name: "Freaquency 10/31" }).click();
@@ -272,6 +284,7 @@ test("agent-pane: a pasted image, a long paste and a dropped file go with an ask
   const input = page.getByRole("textbox", { name: "Ask the agent" });
   await expect(input).toBeFocused();
 
+  await showPickers(page, pane);
   await pane.getByRole("button", { name: "Model, Opus 5.6" }).click();
   await expect(page.getByRole("option")).toContainText(["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "Sol", "Muse Wonder Full", "Luna"]);
   await page.getByRole("option", { name: "Sonnet 5.6" }).click();
@@ -418,7 +431,7 @@ test("agent-pane: Leah's switcher lists two open and two settled chats, switches
   await input.press("Enter");
   await expect(pane.getByTestId("agent-status")).toContainText(/Working \ds/);
 
-  await pane.getByRole("button", { name: "New chat", exact: true }).click();
+  await startNewChat(page, pane);
   await expect(switcher).toHaveAccessibleName("Agent chat, New chat");
   await expect(pane.getByTestId("agent-user-message")).toHaveCount(0);
   let chats = await chatsOf(desk.request, guid);
@@ -453,10 +466,12 @@ test("agent-pane: the pane's Settle settles only its chat, a settled chat reads 
   await expect(switcher).toHaveAccessibleName("Agent chat, Rideshare codes");
   const rideshare = titled(await chatsOf(desk.request, guid), "Rideshare codes");
 
-  await pane.getByRole("button", { name: "Settle", exact: true }).click();
+  const more = pane.getByRole("button", { name: "More chat actions" });
+  await more.click();
+  await page.getByText("Settle chat", { exact: true }).click();
   const bar = pane.getByTestId("agent-settled-bar");
   await expect(bar, "a chat settled today reads its time, like a read receipt").toContainText(/Settled \d{1,2}:\d\d [AP]M/);
-  await expect(pane.getByRole("button", { name: "Settle", exact: true })).toHaveCount(0);
+  await expect(more).toHaveCount(0);
   await expect(pane.getByTestId("agent-user-message")).toHaveText("Send Leah the rideshare codes");
   let chats = await chatsOf(desk.request, guid);
   expect(titled(chats, "Rideshare codes").settledAt).toBeDefined();
@@ -467,7 +482,7 @@ test("agent-pane: the pane's Settle settles only its chat, a settled chat reads 
 
   await bar.getByRole("button", { name: "Reopen" }).click();
   await expect(bar).toHaveCount(0);
-  await expect(pane.getByRole("button", { name: "Settle", exact: true })).toBeVisible();
+  await expect(more).toBeVisible();
   expect(titled(await chatsOf(desk.request, guid), "Rideshare codes").settledAt).toBeUndefined();
 
   await switcher.click();
@@ -501,7 +516,7 @@ test("agent-pane: looking at Riley's ready chat marks it seen, so it reads open 
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.goto(`/c/${fixtureConversationId(guid)}`, { waitUntil: "domcontentloaded" });
   const strip = page.getByTestId("agent-strip");
-  await expect(strip).toContainText("Agent drafted a reply");
+  await expect(strip).toHaveAccessibleName("Agent drafted a reply. Open the agent");
   expect(marks, "nothing is seen while the pane is closed").toEqual([]);
   await strip.click();
   const pane = page.getByTestId("agent-pane");
@@ -536,7 +551,6 @@ test("agent-pane: the strip chip names the most urgent chat's attention and open
   for (const [index, { guid, chip, title }] of cases.entries()) {
     await page.goto(`/c/${fixtureConversationId(guid)}`, { waitUntil: "domcontentloaded" });
     const strip = page.getByTestId("agent-strip");
-    await expect(strip).toContainText(chip);
     await expect(strip).toHaveAccessibleName(`${chip}. Open the agent`);
     await page.getByTestId("state-strip").screenshot({ path: shot(`30-strip-${index + 1}-${chip.split(" ").slice(-1)[0]}`) });
     await strip.click();
@@ -565,7 +579,7 @@ test("agent-pane: on a phone the strip chip opens the agent route with its chat 
   const chats = await chatsOf(desk.request, guid);
   await page.goto(`/chat/${encodeURIComponent(guid)}`, { waitUntil: "domcontentloaded" });
   const strip = page.getByTestId("agent-strip");
-  await expect(strip).toContainText("Agent replied");
+  await expect(strip).toHaveAccessibleName("Agent replied. Open the agent");
   await page.screenshot({ path: shot("28-phone-strip") });
   await strip.click();
   await expect(page).toHaveURL(new RegExp(`/agent\\?.*chat=${titled(chats, "Rideshare codes")._id}`));

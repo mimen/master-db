@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
-import { expect, test } from "../fixtures/desk";
+import { expect, test, viewCount } from "../fixtures/desk";
 import { FIXTURE_NOW } from "./world";
 
 const evidence = process.env.VERIFY_IMSG_EVIDENCE!;
@@ -23,10 +23,7 @@ async function open(page: Page, scheme: "light" | "dark"): Promise<void> {
   await page.waitForTimeout(400);
 }
 
-async function todayCount(page: Page): Promise<number> {
-  const label = await page.getByRole("tab", { name: /^Today, \d+/ }).getAttribute("aria-label");
-  return Number(/(\d+)/.exec(label ?? "")?.[1]);
-}
+const todayCount = (page: Page) => viewCount(page, "Today");
 
 const row = (page: Page, name: string) => page.getByTestId("conversation-row").filter({ hasText: name });
 
@@ -51,8 +48,9 @@ test("today-queue: opens on Today, strip rank, settle gap, Update, Regenerate fr
 
   // Lands on Today: header, groups with context, ranks and reasons.
   await open(page, "light");
-  await expect(page.getByRole("tab", { name: /^Today, \d+/ })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("today-meta")).toHaveText(/^Updated \d+:\d\d [AP]M · session from Aug 19 · Opus 5\.6 · read 15 of 21 threads$/);
+  await expect(page.getByRole("button", { name: "View, Today" })).toBeVisible();
+  await expect(page.getByTestId("today-meta")).toHaveText(/^Updated \d+:\d\d [AP]M$/);
+  await expect(page.getByTestId("today-meta")).toHaveAttribute("title", "Session from Aug 19 · Opus 5.6 · read 15 of 21 threads");
   await expect(page.getByText("Friday at the Observatory", { exact: true })).toBeVisible();
   await expect(page.getByText(/^New since \d+:\d\d [AP]M$/)).toBeVisible();
   await expect(row(page, "Alex Rivera").getByTestId("today-rank")).toHaveText("1");
@@ -64,7 +62,7 @@ test("today-queue: opens on Today, strip rank, settle gap, Update, Regenerate fr
   await shot(page, "02-today-dark");
   await page.emulateMedia({ colorScheme: "light" });
 
-  // The folds close the list: Below the line opens to the two Needs you threads the build left out.
+  // The folds close the list: Below the line opens to the two To review threads the build left out.
   const below = page.getByTestId("today-fold").filter({ hasText: "Below the line" });
   await below.scrollIntoViewIfNeeded();
   await expect(below).toHaveAttribute("aria-expanded", "false");
@@ -102,7 +100,7 @@ test("today-queue: opens on Today, strip rank, settle gap, Update, Regenerate fr
   // A ranked conversation's strip names its place.
   await row(page, "Priya Shah").click();
   const strip = page.getByTestId("state-strip");
-  await expect(strip.getByTestId("strip-today")).toHaveText("#2 todayGuest list locks at 6 PM.");
+  await expect(strip.getByTestId("strip-lead")).toHaveAttribute("title", /#2 today · Guest list locks at 6 PM\./);
   await page.mouse.move(900, 300);
   await page.waitForTimeout(300);
   await shot(page, "03-strip-rank");
@@ -114,8 +112,8 @@ test("today-queue: opens on Today, strip rank, settle gap, Update, Regenerate fr
   await expect.poll(() => todayCount(page)).toBe(countBefore - 1);
   await page.getByTestId("conversation-row").filter({ hasText: "Alex Rivera" }).click();
   await expect(row(page, "Priya Shah")).toHaveCount(0);
-  const friday = await page.getByTestId("today-rank").allTextContents();
-  expect(friday.slice(0, 3)).toEqual(["", "1", "3"]);
+  const friday = (await page.getByTestId("today-rank").allTextContents()).filter(Boolean);
+  expect(friday.slice(0, 2)).toEqual(["1", "3"]);
   const progressAfter = await page.getByTestId("today-progress").textContent();
   expect(progressAfter).not.toBe(progressBefore);
   expect(enqueued).toContain("settle");
@@ -141,7 +139,7 @@ test("today-queue: opens on Today, strip rank, settle gap, Update, Regenerate fr
   await expect(page.getByText(/^New since /)).toHaveCount(0);
   await expect(page.getByText("Start here", { exact: true })).toBeVisible();
   await expect(row(page, "Launch Crew").getByTestId("today-rank")).not.toHaveText("");
-  await expect(page.getByTestId("today-meta")).toHaveText(/^Updated \d+:\d\d [AP]M · session from Aug 19 · Opus 5\.6 · read \d+ of \d+ threads$/);
+  await expect(page.getByTestId("today-meta")).toHaveAttribute("title", /^Session from Aug 19 · Opus 5\.6 · read \d+ of \d+ threads$/);
   const updated = (await call(request, "comma/today:get", { day: "2026-08-20" })).queue?.session;
   expect(updated, "the stored queue continues the seeded session").toMatchObject({ id: "seed", updates: 3 });
   await page.mouse.move(900, 300);
@@ -160,7 +158,7 @@ test("today-queue: opens on Today, strip rank, settle gap, Update, Regenerate fr
   await expect(page.getByTestId("today-meta")).toHaveText("Reading threads with Opus 5.6…");
   await shot(page, "06c-regenerating");
   await expect(page.getByTestId("today-update")).toHaveText("Update", { timeout: 10_000 });
-  await expect(page.getByTestId("today-meta")).toHaveText(/^Built \d+:\d\d [AP]M · Opus 5\.6 · read \d+ of \d+ threads$/);
+  await expect(page.getByTestId("today-meta")).toHaveAttribute("title", /^Opus 5\.6 · read \d+ of \d+ threads$/);
   const regenerated = (await call(request, "comma/today:get", { day: "2026-08-20" })).queue?.session;
   expect(regenerated, "a new session").toMatchObject({ updates: 0 });
   expect(regenerated?.id).not.toBe("seed");
@@ -170,10 +168,10 @@ test("today-queue: opens on Today, strip rank, settle gap, Update, Regenerate fr
   await shot(page, "06d-regenerated");
   writeFileSync(join(evidence, "builds.txt"), `${builds.join("\n")}\nupdated: ${JSON.stringify(updated)}\nregenerated: ${JSON.stringify(regenerated)}\n`);
 
-  // Before the morning build, and a failed build: the header says so and the list falls back to Needs you.
+  // Before the morning build, and a failed build: the header says so and the list falls back to To review.
   await request.post("/__fixture/today", { data: { mode: "unbuilt" } });
   await expect(page.getByText("Today's queue builds at 7:00 AM")).toBeVisible();
-  await expect(page.getByText("Needs you", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "To review", exact: true })).toBeVisible();
   await expect(page.getByText("Start here", { exact: true })).toHaveCount(0);
   await page.waitForTimeout(600);
   await shot(page, "07-unbuilt");

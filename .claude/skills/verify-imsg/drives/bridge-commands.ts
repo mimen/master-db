@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, test } from "../fixtures/desk";
+import { expect, openView, test } from "../fixtures/desk";
 import { fixtureConversationId } from "../../shared/fixture-ids";
 
 const evidence = process.env.VERIFY_IMSG_EVIDENCE!;
@@ -74,7 +74,7 @@ test("delete: Delete for Me removes the message from the mirrored thread", async
 
 async function markLaunchCrewRead(page: Page) {
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await page.getByRole("tab", { name: "All", exact: true }).click();
+  await openView(page, "All");
   const row = page.getByTestId("conversation-row").filter({ hasText: "Launch Crew" });
   await expect(row).toHaveAttribute("aria-label", /^Launch Crew, unread,/);
   await page.screenshot({ path: join(evidence, "read-1-before.png") });
@@ -92,7 +92,7 @@ test("mark read: the row menu clears the unread group and sends the receipt", as
   const conversation = () => convex<{ unreadCount?: number; flags?: { unread?: true } }>(desk, "comma/queries:getConversation", { conversationId: fixtureConversationId(desk.chats.unreadGroup) });
   await expect.poll(async () => (await conversation()).unreadCount ?? 0).toBe(0);
   await expect.poll(() => sent.map((payload) => payload.kind)).toEqual(["triage:markRead"]);
-  // A failed receipt rolls the row back with a toast; give it time to show if it were coming.
+  // A failed receipt toasts; give it time to show if it were coming.
   await page.waitForTimeout(500);
   await expect(page.getByText("Couldn't mark as read. Try again.")).toHaveCount(0);
   await expect(row).toHaveAttribute("aria-label", /^Launch Crew, (?!unread)/);
@@ -101,13 +101,13 @@ test("mark read: the row menu clears the unread group and sends the receipt", as
   record("read-side-effects", { sent, stored: await conversation() });
 });
 
-test("mark read: a receipt BlueBubbles refuses rolls the row back, so the receipt really runs", async ({ desk }) => {
+test("mark read: a receipt BlueBubbles refuses toasts and leaves the row read, so the receipt really runs", async ({ desk }) => {
   expect((await desk.request.post("/__fixture/fault", { data: { method: "markRead" } })).ok()).toBe(true);
   const page = desk.page;
   const row = await markLaunchCrewRead(page);
   await expect(page.getByText("Couldn't mark as read. Try again.")).toBeVisible();
-  await expect(row).toHaveAttribute("aria-label", /^Launch Crew, unread,/);
-  await page.screenshot({ path: join(evidence, "read-3-fault-rollback.png") });
+  await expect(row, "the failed receipt never undoes the read").toHaveAttribute("aria-label", /^Launch Crew, (?!unread)/);
+  await page.screenshot({ path: join(evidence, "read-3-fault-toast.png") });
 });
 
 test("scheduled: Send later queues the message, and cancelling the seeded one removes it", async ({ desk }) => {

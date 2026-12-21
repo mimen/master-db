@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, test } from "../fixtures/desk";
+import { expect, openView, test } from "../fixtures/desk";
 
 const evidence = process.env.VERIFY_IMSG_EVIDENCE!;
 type Scheme = "light" | "dark";
@@ -46,6 +46,7 @@ test("parity desk details, group, hover, menu", async ({ desk }) => {
   await page.keyboard.press("Meta+i");
   await shot(page, "desk-details");
   await page.keyboard.press("Meta+i");
+  await openView(page, "All");
   await openThread(page, "Launch Crew");
   await shot(page, "desk-group");
   await page.getByTestId("message-bubble").last().click({ button: "right" });
@@ -79,7 +80,7 @@ test("parity desk scheduled, settings, contacts, filters, states", async ({ desk
 test("parity desk empty", async ({ desk }) => {
   const page = desk.page;
   await open(page, "light");
-  await page.getByRole("tab", { name: /^Unread/ }).click();
+  await openView(page, "Unread");
   await page.getByTestId("conversation-row").first().click();
   for (let i = 0; i < 20; i++) {
     if ((await page.getByTestId("conversation-row").count()) === 0) break;
@@ -88,7 +89,7 @@ test("parity desk empty", async ({ desk }) => {
   }
   await page.keyboard.press("Escape");
   await shot(page, "desk-empty-unread");
-  await page.getByRole("tab", { name: /^Needs you/ }).click();
+  await openView(page, "To review");
   await shot(page, "desk-empty-needs");
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await shot(page, "desk-empty-dark");

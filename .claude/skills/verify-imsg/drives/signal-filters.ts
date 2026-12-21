@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, test as deskTest } from "../fixtures/desk";
+import { expect, openView, test as deskTest, viewCount } from "../fixtures/desk";
 
 const evidence = process.env.VERIFY_IMSG_EVIDENCE!;
 
@@ -9,7 +9,7 @@ async function needsReply(page: Page, scheme: "light" | "dark"): Promise<void> {
   await page.emulateMedia({ colorScheme: scheme });
   await page.goto("/");
   await expect(page.getByTestId("conversation-row").first()).toBeVisible();
-  await page.getByRole("tab", { name: /^Needs you/ }).click();
+  await openView(page, "To review");
   await page.waitForTimeout(400);
 }
 
@@ -20,33 +20,35 @@ async function renderedNames(page: Page): Promise<string[]> {
 deskTest("signal-filters: desktop light", async ({ desk }) => {
   const page = desk.page;
   await needsReply(page, "light");
-  for (const name of ["Needs you", "Unread", "Waiting", "All"]) {
-    await expect(page.getByRole("tab", { name: new RegExp(`^${name}`) })).toHaveCount(1);
+  await page.getByRole("button", { name: /^View, / }).click();
+  for (const name of ["Today", "To review", "Waiting", "Unread", "All"]) {
+    await expect(page.getByRole("option").filter({ hasText: new RegExp(`${name}(\\d+|999\\+)?\\W?$`) })).toHaveCount(1);
   }
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("heading", { name: "Today" }).or(page.getByRole("heading", { name: "This week" })).or(page.getByRole("heading", { name: "Older" })).first()).toBeVisible();
 
   // The thread's "N of M" counts the rendered order.
-  // The list virtualizes, so the total comes from the lens count; the index from the clicked row.
-  const total = Number((await page.getByRole("tab", { name: /^Needs you/ }).getAttribute("aria-label"))?.split(", ")[1]);
+  // The list virtualizes, so the total comes from the view's count; the index from the clicked row.
+  const total = await viewCount(page, "To review");
   const names = await renderedNames(page);
   await page.getByTestId("conversation-row").nth(1).click();
   await expect(page.getByTestId("thread-view")).toBeVisible();
   await expect(page.getByLabel(`Conversation 2 of ${total}`)).toBeVisible();
   await expect(page.getByTestId("thread-view").getByText(names[1]!, { exact: true }).first()).toBeVisible();
 
-  // ⌘N selects the Nth lens, Today first: ⌘3 switches to Unread, ⌘2 back to Needs you.
+  // ⌘N selects the Nth view, Today first: ⌘4 switches to Unread, ⌘2 back to To review.
   await page.mouse.move(700, 300);
-  await page.keyboard.press("Meta+3");
-  await expect(page.getByRole("tab", { name: /^Unread/ })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Meta+4");
+  await expect(page.getByRole("button", { name: "View, Unread" })).toBeVisible();
   await page.keyboard.press("Meta+2");
-  await expect(page.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "View, To review" })).toBeVisible();
   await page.waitForTimeout(700);
   await page.screenshot({ path: join(evidence, "desk-main-light.png") });
 
   // Filter popover with live counts; a service dropdown open.
   await page.getByRole("button", { name: /^Filter conversations/ }).click();
   const dialog = page.getByRole("dialog", { name: "Filter conversations" });
-  await expect(dialog.getByText(/^Showing \d+ of \d+ in Needs you$/)).toBeVisible();
+  await expect(dialog.getByText(/^Showing \d+ of \d+ in To review$/)).toBeVisible();
   await dialog.getByRole("checkbox", { name: /^Pinned/ }).click();
   await dialog.getByRole("checkbox", { name: /^Pinned/ }).click();
   await dialog.getByRole("button", { name: /^Service,/ }).click();
@@ -91,7 +93,7 @@ deskTest("signal-filters: phone chips and sheet", async ({ desk }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");
   await expect(page.getByTestId("conversation-row").first()).toBeVisible();
-  await page.getByRole("tab", { name: /^Needs you/ }).click();
+  await openView(page, "To review");
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(evidence, "phone-list.png") });
   await page.getByRole("button", { name: /^Filter conversations/ }).click();

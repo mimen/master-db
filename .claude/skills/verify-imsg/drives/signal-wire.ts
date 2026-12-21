@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { expect, test } from "../fixtures/desk";
+import { expect, openView, test, viewCount } from "../fixtures/desk";
 
 const OUT = process.env.SIGNAL_WIRE_OUT ?? "/tmp/signal-wire";
 mkdirSync(OUT, { recursive: true });
@@ -10,7 +10,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto(`/chat/${encodeURIComponent(desk.chats.unreadGroup)}?name=Launch%20Crew&isGroup=1`, { waitUntil: "domcontentloaded" });
-    await page.getByRole("tab", { name: "All", exact: true }).click();
+    await openView(page, "All");
     await expect(page.getByTestId("state-strip")).toBeVisible();
     await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
     await page.getByPlaceholder("iMessage").fill("On it");
@@ -21,7 +21,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.getByTestId("thread-settle").click();
     const undo = page.getByRole("button", { name: "Undo", exact: true });
     await expect(undo).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "Settled" })).toContainText("⌘Z");
+    await expect(page.getByRole("status").filter({ hasText: "Settled" })).toContainText("⌘⇧Z");
     await expect(page.getByTestId("state-strip")).toContainText("Settled");
     await page.waitForTimeout(500);
     await page.screenshot({ path: `${OUT}/desk-settled-toast-${scheme}.png` });
@@ -43,20 +43,20 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("signal-wire empty Needs you lens", async ({ desk }) => {
+test("signal-wire empty To review view", async ({ desk }) => {
   const page = desk.page;
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   const rows = page.getByTestId("conversation-row");
   await expect(rows.first()).toBeVisible();
-  // Settle every row in Needs you; each leaving row collapses out.
+  // Settle every row in To review; each leaving row collapses out.
   test.setTimeout(120_000);
-  const empty = page.getByRole("heading", { name: "You've replied to everyone" });
-  for (let i = 0; i < 40 && !(await page.getByRole("tab", { name: /^Needs you, 0$/ }).count()); i++) {
-    const before = await page.getByRole("tab", { name: /^Needs you/ }).getAttribute("aria-label");
+  await openView(page, "To review");
+  for (let i = 0; i < 40 && (await viewCount(page, "To review")) > 0; i++) {
+    const before = await viewCount(page, "To review");
     await rows.first().click();
     await page.getByRole("button", { name: /^Settle \(/ }).click();
-    await expect(page.getByRole("tab", { name: /^Needs you/ })).not.toHaveAttribute("aria-label", before ?? "");
+    await expect.poll(() => viewCount(page, "To review")).toBeLessThan(before);
     await page.waitForTimeout(500);
   }
   await expect(page.getByRole("heading", { name: "You've replied to everyone" })).toBeVisible();

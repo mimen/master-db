@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../fixtures/desk";
+import { fixtureConversationId } from "../../shared/fixture-ids";
 import { AGENT_CHAT_GUIDS } from "./world";
 
 const evidence = process.env.VERIFY_IMSG_EVIDENCE!;
@@ -60,6 +61,18 @@ test("agent-pane-shots: agent pane and Details beside the thread, light and dark
   writeFileSync(join(evidence, "header-hairlines.json"), JSON.stringify(measures, null, 2));
 });
 
+/** New chat lives in the switcher's menu. */
+async function startNewChat(page: Page, pane: Locator) {
+  await pane.getByRole("button", { name: /^Agent chat, / }).click();
+  await page.getByRole("option", { name: /New chat$/ }).click();
+}
+
+/** The pickers stay hidden on the default pair until the + menu asks for them. */
+async function showPickers(page: Page, pane: Locator) {
+  await pane.getByRole("button", { name: "Attach files" }).click();
+  await page.getByText("Model and effort", { exact: true }).click();
+}
+
 /** Light then dark, of the pane alone so the transcript reads at full size. */
 async function both(page: Page, pane: Locator, name: string) {
   await page.mouse.move(0, 0);
@@ -93,8 +106,9 @@ test("agent-pane-shots: batch 2 in light and dark, running, stopped, and finishe
   await stopped.click();
   await both(page, pane, "stopped");
 
-  await pane.getByRole("button", { name: "New chat", exact: true }).click();
+  await startNewChat(page, pane);
   await expect(pane.getByTestId("agent-user-message")).toHaveCount(0);
+  await showPickers(page, pane);
   await pane.getByRole("button", { name: "Model, Opus 5.6" }).click();
   await page.getByRole("option", { name: "Sonnet 5.6" }).click();
   await input.click();
@@ -119,9 +133,6 @@ test("agent-pane-shots: batch 2 in light and dark, running, stopped, and finishe
   await input.press("Enter");
   const turn = pane.getByTestId("agent-turn").first();
   await expect(turn.getByRole("button", { name: "Worked for 2m 5s · Sonnet 5.6" })).toBeVisible();
-  const newChat = pane.getByRole("button", { name: "New chat", exact: true });
-  await expect(newChat).toBeEnabled();
-  expect(await newChat.evaluate((node) => getComputedStyle(node).outlineStyle), "New chat, re-enabled after a pointer click, draws no focus ring").toBe("none");
   await both(page, pane, "folded");
 
   await turn.getByRole("button", { name: "Worked for 2m 5s · Sonnet 5.6" }).click();
@@ -166,7 +177,7 @@ test("agent-pane-shots: batch 3 in light and dark, the switcher, a chat working 
   await input.fill("take your time and check every hotel nearby");
   await input.press("Enter");
   await expect(pane.getByTestId("agent-status")).toContainText(/Working \ds/);
-  await pane.getByRole("button", { name: "New chat", exact: true }).click();
+  await startNewChat(page, pane);
   await page.waitForTimeout(2_200);
   await switcher.click();
   await expect(page.getByRole("option", { name: /Hotel block for the crew/ })).toHaveText(/\ds$/);
@@ -184,7 +195,8 @@ test("agent-pane-shots: batch 3 in light and dark, the switcher, a chat working 
   ] as const;
   await pane.getByRole("button", { name: "Close agent" }).click();
   for (const [chat, name] of chips) {
-    await page.goto(`/chat/${encodeURIComponent(chat)}`, { waitUntil: "domcontentloaded" });
+    // A /chat/ link redirects as a pick, which opens the pane on an agent that wants the user and hides its chip.
+    await page.goto(`/c/${fixtureConversationId(chat)}`, { waitUntil: "domcontentloaded" });
     const strip = page.getByTestId("state-strip");
     await expect(strip.getByTestId("agent-strip")).toBeVisible();
     await page.mouse.move(0, 0);
