@@ -105,16 +105,16 @@ describe("selectToday", () => {
 });
 
 describe("buildToday", () => {
-  test("cards each read thread with Haiku, then makes exactly one Opus 5.5 reduce stamped with the claim time", async () => {
+  test("cards each read thread with Haiku, then makes exactly one Opus 5.6 reduce stamped with the claim time", async () => {
     const { deps, reduces, cardCalls } = fakes([candidate(1, "needsYou"), candidate(2, "waiting")], firstItem);
     const { outcome } = await buildToday(deps, claim);
     expect(cardCalls).toHaveLength(2);
     expect(reduces).toHaveLength(1);
-    expect(reduces[0]?.options).toMatchObject({ model: "claude-opus-5-5", effort: "medium", maxTokens: 16_000, timeoutMs: 300_000 });
+    expect(reduces[0]?.options).toMatchObject({ model: "claude-opus-5-6", effort: "medium", maxTokens: 16_000, timeoutMs: 300_000 });
     expect(reduces[0]?.options.system).toContain("profile");
     expect(reduces[0]?.prompt).toContain("card: Wants an answer. · ask: Answer · stakes: medium");
     if (!outcome.ok) throw new Error(outcome.error);
-    expect(outcome.queue).toMatchObject({ snapshotAt: 1_000, model: "claude-opus-5-5", readCount: 2, openAtSnapshot: ["conv1"] });
+    expect(outcome.queue).toMatchObject({ snapshotAt: 1_000, model: "claude-opus-5-6", readCount: 2, openAtSnapshot: ["conv1"] });
     expect(outcome.queue.items, "each item stores the newest message the build read").toEqual([{ conversationId: "conv1" as ConversationId, rank: 1, group: "g", reason: "Clock today.", anchor: "conv1-m5" }]);
   });
 
@@ -257,7 +257,7 @@ describe("buildToday", () => {
 
   test("a failed reduce records no reads", async () => {
     const { deps, store } = fakes([candidate(1, "needsYou")], () => ({ ok: false, error: { kind: "provider", message: "x", status: null, retryAfterMs: null } }));
-    expect((await buildToday(deps, claim)).outcome).toEqual({ ok: false, error: "Opus 5.5 was unavailable" });
+    expect((await buildToday(deps, claim)).outcome).toEqual({ ok: false, error: "Opus 5.6 was unavailable" });
     expect(store.todayReadAt().size).toBe(0);
   });
 
@@ -336,7 +336,7 @@ describe("buildToday as an Update", () => {
     const { deps, reduces, cardCalls } = setup();
     await buildToday(deps, update);
     expect(reduces).toHaveLength(1);
-    expect(reduces[0]?.options).toMatchObject({ model: "claude-opus-5-5", system: "frozen rules", history: stored().turns });
+    expect(reduces[0]?.options).toMatchObject({ model: "claude-opus-5-6", system: "frozen rules", history: stored().turns });
     const { prompt } = reduces[0]!;
     expect([...prompt.matchAll(/<thread ref="(c\d+)"/g)].map((m) => m[1]), "known refs kept, new refs minted from nextRef").toEqual(["c4", "c1", "c5"]);
     expect(prompt).toContain("These threads are no longer open, so leave them out: c3.");

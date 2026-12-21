@@ -11,8 +11,8 @@ function harness() {
   let now = 1_000;
   const session = new AgentSession({
     sessionId: "session-1",
-    selection: { model: "claude-opus-5-5", effort: "high" },
-    options: { model: "claude-opus-5-5" },
+    selection: { model: "claude-opus-5-6", effort: "high" },
+    options: { model: "claude-opus-5-6" },
     query,
     now: () => now,
     writeItems: async (batch) => { items.push(...batch); },
@@ -38,7 +38,7 @@ describe("AgentSession", () => {
     await settle();
     expect(session.state.kind).toBe("idle");
     expect(states).toEqual(["running", "idle"]);
-    expect(turnEnds(items)).toEqual([{ kind: "turn_end", outcome: "completed", durationMs: 2_500, model: "claude-opus-5-5", effort: "high" }]);
+    expect(turnEnds(items)).toEqual([{ kind: "turn_end", outcome: "completed", durationMs: 2_500, model: "claude-opus-5-6", effort: "high" }]);
   });
 
   test("a steer mid-turn goes in with priority now and its empty result does not end the turn", async () => {
@@ -100,7 +100,7 @@ describe("AgentSession", () => {
     expect(sdk.calls).toEqual(["interrupt", "close"]);
     expect(await decision).toMatchObject({ behavior: "deny" });
     expect(items.find((item) => item.key === "toolu_ask" && item.entry.kind === "question" && item.entry.status === "cancelled")).toBeDefined();
-    expect(turnEnds(items)).toEqual([{ kind: "turn_end", outcome: "interrupted", durationMs: 5_000, model: "claude-opus-5-5", effort: "high" }]);
+    expect(turnEnds(items)).toEqual([{ kind: "turn_end", outcome: "interrupted", durationMs: 5_000, model: "claude-opus-5-6", effort: "high" }]);
     expect(states.at(-1)).toBe("interrupted");
     expect(session.live).toBe(false);
     await expect(session.send("again", false)).rejects.toThrow("ended");
@@ -112,7 +112,7 @@ describe("AgentSession", () => {
     sdk.emit({ type: "result", subtype: "error_during_execution", uuid: "r1", is_error: true, duration_ms: 3, errors: ["gateway 502"] });
     await settle();
     expect(states).toEqual(["running", "failed"]);
-    expect(turnEnds(items)).toEqual([{ kind: "turn_end", outcome: "failed", durationMs: 0, error: "gateway 502", model: "claude-opus-5-5", effort: "high" }]);
+    expect(turnEnds(items)).toEqual([{ kind: "turn_end", outcome: "failed", durationMs: 0, error: "gateway 502", model: "claude-opus-5-6", effort: "high" }]);
     expect(sdk.closed).toBe(true);
   });
 
@@ -122,7 +122,7 @@ describe("AgentSession", () => {
     sdk.fail(new Error("spawn bun ENOENT"));
     await settle();
     expect(states.at(-1)).toBe("failed");
-    expect(turnEnds(items)).toEqual([{ kind: "turn_end", outcome: "failed", durationMs: 0, error: "spawn bun ENOENT", model: "claude-opus-5-5", effort: "high" }]);
+    expect(turnEnds(items)).toEqual([{ kind: "turn_end", outcome: "failed", durationMs: 0, error: "spawn bun ENOENT", model: "claude-opus-5-6", effort: "high" }]);
     expect(errors).toHaveLength(1);
     expect(session.live).toBe(false);
   });
@@ -174,7 +174,7 @@ describe("AgentSession", () => {
     const { query, queries } = fakeQueries();
     const heard: unknown[] = [];
     const session = new AgentSession({
-      sessionId: "session-1", selection: { model: "claude-opus-5-5", effort: "high" }, options: {}, query, now: () => 0,
+      sessionId: "session-1", selection: { model: "claude-opus-5-6", effort: "high" }, options: {}, query, now: () => 0,
       writeItems: async () => {}, writeState: async () => {}, onError: () => {},
       onAnswer: (answers) => heard.push(answers), onTurnEnd: () => heard.push("turn end"),
     });

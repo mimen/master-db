@@ -131,7 +131,7 @@ test("agent-list: badges in every lens, agent rows in Needs you, the Agents tab,
   const open = await convex<Summary[]>("comma/agent:listAgentChats", {});
   const taylor = open.find((chat) => chat.conversationId === fixtureConversationId(AGENT_CHAT_GUIDS.working))!;
   await convex("comma/agent:ask", {
-    conversationId: fixtureConversationId(AGENT_CHAT_GUIDS.working), chatId: taylor._id, key: "agent-list-finish", text: "wrap up", steer: true, model: "claude-opus-5-5", effort: "high",
+    conversationId: fixtureConversationId(AGENT_CHAT_GUIDS.working), chatId: taylor._id, key: "agent-list-finish", text: "wrap up", steer: true, model: "claude-opus-5-6", effort: "high",
   });
   const toast = page.getByText("Taylor Morgan · agent finished");
   await expect(toast, "a finished chat elsewhere toasts").toBeVisible({ timeout: 10_000 });
@@ -183,7 +183,7 @@ test("agent-list: badges in every lens, agent rows in Needs you, the Agents tab,
   type Chat = Summary & { title: string };
   const leahChats = () => convex<Chat[]>("comma/agent:chatsFor", { conversationId: fixtureConversationId(AGENT_CHAT_GUIDS.several) });
   const finish = async (chatId: string, key: string) => {
-    await convex("comma/agent:ask", { conversationId: fixtureConversationId(AGENT_CHAT_GUIDS.several), chatId, key, text: "wrap up", steer: true, model: "claude-opus-5-5", effort: "high" });
+    await convex("comma/agent:ask", { conversationId: fixtureConversationId(AGENT_CHAT_GUIDS.several), chatId, key, text: "wrap up", steer: true, model: "claude-opus-5-6", effort: "high" });
     await expect.poll(async () => (await leahChats()).find((chat) => chat._id === chatId)?.state).toBe("idle");
   };
   await lens(/^All/).click();

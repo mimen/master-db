@@ -116,7 +116,7 @@ test("comma/triage settles against the shown last message, reads with a receipt,
 
 test("settle and un-settle carry the conversation's agent chats, and sending a chat's draft settles it", async () => {
   type Summary = { _id: string; settledAt?: number; state: string };
-  const ask = (key: string, text: string) => call<string>("comma/agent:ask", { conversationId: fixtureConversationId(CHAT_GUIDS.needs), key, text, steer: false, model: "claude-opus-5-5", effort: "high" });
+  const ask = (key: string, text: string) => call<string>("comma/agent:ask", { conversationId: fixtureConversationId(CHAT_GUIDS.needs), key, text, steer: false, model: "claude-opus-5-6", effort: "high" });
   const chat = async (chatId: string) => (await call<Summary[]>("comma/agent:chatsFor", { conversationId: fixtureConversationId(CHAT_GUIDS.needs) })).find((row) => row._id === chatId)!;
   const working = await ask("k1", "take your time");
   const own = await ask("k2", "take your time too");

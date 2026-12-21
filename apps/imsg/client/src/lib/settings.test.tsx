@@ -12,7 +12,7 @@ test.each([
   }))).toEqual({
     suggestionMode: "on-demand", suggestionModel: "terra", nameOrder: "last-first",
     theme: "system", groupBy: "last-message",
-    agentPane: true, agentModel: "claude-opus-5-5", agentEffort: "high",
+    agentPane: true, agentModel: "claude-opus-5-6", agentEffort: "high",
   });
 });
 
@@ -21,7 +21,7 @@ test("missing and invalid preferences retain defaults", () => {
     expect(parseSettings(raw)).toEqual({
       suggestionMode: "auto", suggestionModel: "opus", nameOrder: "first-last",
       theme: "system", groupBy: "last-message",
-      agentPane: true, agentModel: "claude-opus-5-5", agentEffort: "high",
+      agentPane: true, agentModel: "claude-opus-5-6", agentEffort: "high",
     });
   }
 });
@@ -40,5 +40,5 @@ test("agent pane, model and effort round-trip", () => {
 
 test("a saved model that left the list falls back to the default model at the default effort", () => {
   expect(parseSettings(JSON.stringify({ agentModel: "claude-fable-5-1", agentEffort: "max" })))
-    .toMatchObject({ agentModel: "claude-opus-5-5", agentEffort: "high" });
+    .toMatchObject({ agentModel: "claude-opus-5-6", agentEffort: "high" });
 });

@@ -116,7 +116,7 @@ describe("withDrafts", () => {
 
 describe("withAgents", () => {
   const summary = (overrides: Partial<AgentChatSummary>): AgentChatSummary => ({
-    _id: "chat-1" as never, conversationId: "c1" as never, title: "Guest list", state: "idle", model: "claude-opus-5-5", effort: "high",
+    _id: "chat-1" as never, conversationId: "c1" as never, title: "Guest list", state: "idle", model: "claude-opus-5-6", effort: "high",
     createdAt: 1, updatedAt: 10, lastTurnEndedAt: 10, seenAt: 20, ...overrides,
   });
   const alex = conversationToChat(conversation());

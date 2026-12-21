@@ -74,7 +74,7 @@ test("ask, claim, transcript, draft, a model switch and an image round-trip betw
   const milad = t.withIdentity({ email: ALLOWED_EMAIL });
 
   const chatId = await milad.mutation(api.comma.agent.ask, {
-    conversationId, key: "ask-1", text: "Draft a yes", steer: false, model: "claude-opus-5-5", effort: "high",
+    conversationId, key: "ask-1", text: "Draft a yes", steer: false, model: "claude-opus-5-6", effort: "high",
   });
 
   const port = ingestPort({ convexSiteUrl: SITE, commaBridgeSecret: SECRET });
@@ -114,7 +114,7 @@ test("ask, claim, transcript, draft, a model switch and an image round-trip betw
       { kind: "user", text: "Draft a yes", steer: false },
       { kind: "assistant", text: "Here is a yes.", streaming: false },
       { kind: "draft", text: "Yes, Friday works!", note: "Confirms Friday", placed: "composer", used: false },
-      { kind: "turn_end", outcome: "completed", durationMs: 0, model: "claude-opus-5-5", effort: "high" },
+      { kind: "turn_end", outcome: "completed", durationMs: 0, model: "claude-opus-5-6", effort: "high" },
     ]);
   });
   // The session queues the idle state after the turn's items, so it can land a beat after them.

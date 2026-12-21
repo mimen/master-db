@@ -23,7 +23,7 @@ function view(items: Built[], openAtSnapshot: string[], cleared: Record<string, 
   const row = {
     day: "2026-10-27", dayStart: DAY_START, run: over.run ?? done,
     queue: {
-      snapshotAt: over.snapshotAt ?? SNAPSHOT, model: "claude-opus-5-5", brief: "Friday first.", readCount: 81,
+      snapshotAt: over.snapshotAt ?? SNAPSHOT, model: "claude-opus-5-6", brief: "Friday first.", readCount: 81,
       groups: [{ id: "friday", title: "Friday", context: "Set times close tonight." }, { id: "money", title: "Money", context: "" }, { id: "settle", title: "Just settle these", context: "" }],
       items: items.map(({ id, group, reason, anchor }, index) => ({ conversationId: id, group, rank: index + 1, reason: reason ?? `reason ${id}`, ...(anchor === undefined ? {} : { anchor }) })),
       openAtSnapshot,
@@ -241,7 +241,7 @@ describe("todayHeader", () => {
 
   test("a Regenerate in flight keeps the queue and reports busy; a failed one keeps it with the error", () => {
     const building = view([{ id: "a", group: "friday" }], ["a"], {}, { run: { status: "building", attempt: 2, source: "user", requestedAt: 1, startedAt: 2, claimId: "w1" } });
-    expect(todayHeader(building, plan(building))).toMatchObject({ kind: "queue", busy: { state: "building", mode: "fresh" }, queued: 1, readCount: 81, model: "Opus 5.5", lastError: null });
+    expect(todayHeader(building, plan(building))).toMatchObject({ kind: "queue", busy: { state: "building", mode: "fresh" }, queued: 1, readCount: 81, model: "Opus 5.6", lastError: null });
     const failed = view([{ id: "a", group: "friday" }], ["a"], {}, { run: { status: "failed", attempt: 2, source: "user", failedAt: 3, error: "The answer didn't parse" } });
     expect(todayHeader(failed, plan(failed))).toMatchObject({ kind: "queue", busy: null, lastError: "Regenerate failed: The answer didn't parse" });
   });
@@ -256,8 +256,8 @@ describe("todayHeader", () => {
     const queued = view([{ id: "a", group: "friday" }], ["a"], {}, { run: { status: "requested", attempt: 2, source: "schedule", mode: "update", requestedAt: 1 } });
     const header = todayHeader(queued, plan(queued));
     expect(header).toMatchObject({ busy: { state: "queued", mode: "update" } });
-    expect(busyCopy({ state: "queued", mode: "update" })).toEqual({ label: "Updating", meta: "Checking what changed with Opus 5.5…" });
-    expect(busyCopy({ state: "building", mode: "fresh" })).toEqual({ label: "Regenerating", meta: "Reading threads with Opus 5.5…" });
+    expect(busyCopy({ state: "queued", mode: "update" })).toEqual({ label: "Updating", meta: "Checking what changed with Opus 5.6…" });
+    expect(busyCopy({ state: "building", mode: "fresh" })).toEqual({ label: "Regenerating", meta: "Reading threads with Opus 5.6…" });
   });
 
   test("the meta says when; the detail names the session it continued, by time on the same day and by date across days", () => {
@@ -268,10 +268,10 @@ describe("todayHeader", () => {
       const header = todayHeader(v, plan(v)) as Extract<TodayHeader, { kind: "queue" }>;
       return [builtLine(header), buildDetail(header)];
     };
-    expect(meta({ id: "s", startedAt: Date.parse("2026-10-27T14:01:00Z"), updates: 3 })).toEqual(["Updated 11:52 AM", "Session from 7:01 AM · Opus 5.5 · read 81 of 380 threads"]);
-    expect(meta({ id: "s", startedAt: Date.parse("2026-10-26T14:01:00Z"), updates: 6 })).toEqual(["Updated 11:52 AM", "Session from Oct 26 · Opus 5.5 · read 81 of 380 threads"]);
-    expect(meta({ id: "s", startedAt: updatedAt, updates: 0 }), "a fresh build").toEqual(["Built 11:52 AM", "Opus 5.5 · read 81 of 380 threads"]);
-    expect(meta(), "a queue from before sessions").toEqual(["Built 11:52 AM", "Opus 5.5 · read 81 of 380 threads"]);
+    expect(meta({ id: "s", startedAt: Date.parse("2026-10-27T14:01:00Z"), updates: 3 })).toEqual(["Updated 11:52 AM", "Session from 7:01 AM · Opus 5.6 · read 81 of 380 threads"]);
+    expect(meta({ id: "s", startedAt: Date.parse("2026-10-26T14:01:00Z"), updates: 6 })).toEqual(["Updated 11:52 AM", "Session from Oct 26 · Opus 5.6 · read 81 of 380 threads"]);
+    expect(meta({ id: "s", startedAt: updatedAt, updates: 0 }), "a fresh build").toEqual(["Built 11:52 AM", "Opus 5.6 · read 81 of 380 threads"]);
+    expect(meta(), "a queue from before sessions").toEqual(["Built 11:52 AM", "Opus 5.6 · read 81 of 380 threads"]);
   });
 
   test("the header reads what was read against every candidate, and an older queue against its To review", () => {

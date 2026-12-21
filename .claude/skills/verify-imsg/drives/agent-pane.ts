@@ -105,10 +105,10 @@ test("agent-pane: ⌘J asks, a question card answers, drafts land in the compose
   await expect(pane.getByTestId("agent-reply")).toContainText("Here is what the thread says.");
   await expect(pane.getByTestId("agent-reply").getByText("rebecca@guest.test")).toBeVisible();
   const turn = pane.getByTestId("agent-turn").first();
-  await expect(turn.getByRole("button", { name: "Worked for 2m 5s · Opus 5.5" })).toBeVisible();
+  await expect(turn.getByRole("button", { name: "Worked for 2m 5s · Opus 5.6" })).toBeVisible();
   await expect(pane.getByRole("button", { name: "Check the guest lists" })).toHaveCount(0);
   await expect(pane.getByTestId("agent-todos")).toContainText("Tasks · 3 of 3 done");
-  await turn.getByRole("button", { name: "Worked for 2m 5s · Opus 5.5" }).click();
+  await turn.getByRole("button", { name: "Worked for 2m 5s · Opus 5.6" }).click();
   await turn.getByRole("button", { name: VERBS }).click();
   await expect(turn).toContainText("Searched the thread for names and emails");
   await expect(turn).toContainText("Loaded auf skill");
@@ -129,7 +129,7 @@ test("agent-pane: ⌘J asks, a question card answers, drafts land in the compose
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Here is what the thread says.");
   await pane.getByTestId("agent-code-block").getByRole("button", { name: "Copy code" }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Freaquency 10/31: Jesse, Rebecca Moreau");
-  expect(calls.at(-1)).toMatchObject({ name: "comma/agent:ask", args: { text: "when did he first ask about tickets?", steer: false, model: "claude-opus-5-5", effort: "high" } });
+  expect(calls.at(-1)).toMatchObject({ name: "comma/agent:ask", args: { text: "when did he first ask about tickets?", steer: false, model: "claude-opus-5-6", effort: "high" } });
   expect(String(calls.at(-1)!.args.key)).toMatch(/^ask-/);
 
   await input.fill("add them to the guest list");
@@ -272,13 +272,13 @@ test("agent-pane: a pasted image, a long paste and a dropped file go with an ask
   const input = page.getByRole("textbox", { name: "Ask the agent" });
   await expect(input).toBeFocused();
 
-  await pane.getByRole("button", { name: "Model, Opus 5.5" }).click();
-  await expect(page.getByRole("option")).toContainText(["Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "Sol", "Muse Wonder Full", "Luna"]);
-  await page.getByRole("option", { name: "Sonnet 5.5" }).click();
+  await pane.getByRole("button", { name: "Model, Opus 5.6" }).click();
+  await expect(page.getByRole("option")).toContainText(["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "Sol", "Muse Wonder Full", "Luna"]);
+  await page.getByRole("option", { name: "Sonnet 5.6" }).click();
   await expect(pane.getByRole("button", { name: "Effort, High" })).toBeVisible();
   await pane.getByRole("button", { name: "Effort, High" }).click();
   await page.getByRole("option", { name: "Low" }).click();
-  await expect(pane.getByRole("button", { name: "Model, Sonnet 5.5" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Model, Sonnet 5.6" })).toBeVisible();
   await expect(pane.getByRole("button", { name: "Effort, Low" })).toBeVisible();
 
   await input.click();
@@ -310,7 +310,7 @@ test("agent-pane: a pasted image, a long paste and a dropped file go with an ask
 
   const ask = calls.find((call) => call.name === "comma/agent:ask")!;
   expect(ask.args).toMatchObject({
-    text: "what does this flyer say?", model: "claude-sonnet-5-5", effort: "low",
+    text: "what does this flyer say?", model: "claude-sonnet-5-6", effort: "low",
     attachments: [{ filename: "flyer.png", mimeType: "image/png" }, { filename: "pasted-text.txt", mimeType: "text/plain", size: 36_000 }],
   });
   const flyer = (ask.args.attachments as Array<{ storageId: string; size: number }>)[0]!;
@@ -321,8 +321,8 @@ test("agent-pane: a pasted image, a long paste and a dropped file go with an ask
   expect(uploaded, "the image was downscaled to a 2000 px edge before upload").toEqual({ width: 2000, height: 1000 });
   const [chat] = await (await desk.request.post("/__fixture/convex", { data: { name: "comma/agent:chatsFor", args: { conversationId: fixtureConversationId(desk.chats.needs) } } })).json() as Array<{ _id: string }>;
   const items = await (await desk.request.post("/__fixture/convex", { data: { name: "comma/agent:listItems", args: { chatId: chat!._id } } })).json() as Array<{ entry: { kind: string } }>;
-  expect(items.at(-1)?.entry, "the turn ran on the selection the ask carried").toMatchObject({ kind: "turn_end", model: "claude-sonnet-5-5", effort: "low" });
-  await expect(pane.getByRole("button", { name: "Model, Sonnet 5.5" })).toBeVisible();
+  expect(items.at(-1)?.entry, "the turn ran on the selection the ask carried").toMatchObject({ kind: "turn_end", model: "claude-sonnet-5-6", effort: "low" });
+  await expect(pane.getByRole("button", { name: "Model, Sonnet 5.6" })).toBeVisible();
   await page.screenshot({ path: shot("17-ask-with-attachments") });
   writeFileSync(join(evidence, "aria-attachments.txt"), await pane.ariaSnapshot());
   writeFileSync(join(evidence, "side-effects-attachments.json"), JSON.stringify({ ask, uploaded, chat }, null, 2));
@@ -338,9 +338,9 @@ test("agent-pane: Settings turns the pane off, and with it ⌘J and the header b
   await page.keyboard.press("Meta+,");
   await page.getByRole("button", { name: "Agent pane" }).click();
   await page.getByRole("option", { name: "Off" }).click();
-  await expect(page.getByRole("button", { name: "Agent model" })).toContainText("Opus 5.5");
+  await expect(page.getByRole("button", { name: "Agent model" })).toContainText("Opus 5.6");
   await page.getByRole("button", { name: "Agent model" }).click();
-  await expect(page.getByRole("option")).toContainText(["Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "Sol", "Muse Wonder Full", "Luna"]);
+  await expect(page.getByRole("option")).toContainText(["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "Sol", "Muse Wonder Full", "Luna"]);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Agent effort" })).toContainText("High");
   await page.screenshot({ path: shot("10-settings-off") });

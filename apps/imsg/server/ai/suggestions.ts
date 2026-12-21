@@ -11,7 +11,7 @@ import { UNTRUSTED_NOTICE, type SuggestionContext } from "./context";
 
 export const SUGGESTION_RECIPE_VERSION = 5;
 export const SUGGESTION_MODELS: Record<SuggestionModel, string> = {
-  opus: "claude-opus-5",
+  opus: "claude-opus-5-6",
   terra: "gpt-5.6-terra(medium)",
 };
 

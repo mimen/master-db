@@ -4,8 +4,8 @@ import type { Gateway } from "../ai/gateway";
 import type { OverlayDb } from "../db";
 import { isRecord, todayAt, type TodayCandidate } from "./prompt";
 
-export const TODAY_MODEL = "claude-opus-5-5";
-/** Past this size, the worker compacts the session after the build that grew it: 40% of Opus 5.5's 1M window. */
+export const TODAY_MODEL = "claude-opus-5-6";
+/** Past this size, the worker compacts the session after the build that grew it: 40% of Opus 5.6's 1M window. */
 export const TODAY_COMPACT_AT_TOKENS = 400_000;
 /** An Update estimated past this builds fresh instead. */
 export const TODAY_SESSION_MAX_TOKENS = 900_000;

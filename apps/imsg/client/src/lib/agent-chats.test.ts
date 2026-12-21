@@ -8,7 +8,7 @@ function chat(title: string, state: AgentChatSummary["state"], extra: Partial<Ag
   serial += 1;
   return {
     _id: `chat-${serial}` as AgentChatId, conversationId: "conv" as AgentChatSummary["conversationId"], title, state,
-    model: "claude-opus-5-5", effort: "high", createdAt: NOW - 3_600_000, updatedAt: NOW - 60_000, ...extra,
+    model: "claude-opus-5-6", effort: "high", createdAt: NOW - 3_600_000, updatedAt: NOW - 60_000, ...extra,
   };
 }
 

@@ -48,7 +48,7 @@ const CARD_BUDGET_MS = 120_000;
 
 export const FAILURE_COPY: Record<GatewayFailureKind, string> = {
   timeout: "The gateway timed out",
-  provider: "Opus 5.5 was unavailable",
+  provider: "Opus 5.6 was unavailable",
   "invalid-output": "The answer didn't parse",
   "schema-unsupported": "The answer didn't parse",
   shared: "The AI gateway is down",
@@ -163,7 +163,7 @@ async function cardThreads(deps: TodayBuildDeps, signal: AbortSignal, read: read
   return { threads, cards, cardMs: Math.round(performance.now() - started) };
 }
 
-/** The one Opus 5.5 call: a fresh read, or the next turn of a session. */
+/** The one Opus 5.6 call: a fresh read, or the next turn of a session. */
 async function reduce(deps: TodayBuildDeps, signal: AbortSignal, prompt: string, system: string, history?: readonly TodayTurn[]) {
   signal.throwIfAborted();
   const started = performance.now();

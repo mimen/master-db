@@ -428,7 +428,7 @@ describe("Agents lens", () => {
 
 describe("agentArrivals", () => {
   const chat = (id: string, overrides: Record<string, unknown> = {}) => ({
-    _id: id, conversationId: "c1", title: "T", state: "running", model: "claude-opus-5-5", effort: "high", createdAt: 1, updatedAt: 1, ...overrides,
+    _id: id, conversationId: "c1", title: "T", state: "running", model: "claude-opus-5-6", effort: "high", createdAt: 1, updatedAt: 1, ...overrides,
   }) as never;
 
   test("the first list only sets the baseline, then a chat that finishes, asks or fails arrives once", () => {

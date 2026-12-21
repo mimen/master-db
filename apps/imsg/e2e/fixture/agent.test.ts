@@ -11,7 +11,7 @@ function world(typed = "") {
   }, 0);
   const call = async <T>(name: string, args: Record<string, unknown>) => agent.handlers[`comma/agent:${name}`]!(args) as Promise<T>;
   const ask = (key: string, text: string, extra: Record<string, unknown> = {}) =>
-    call<string>("ask", { conversationId: "c1", key, text, steer: false, model: "claude-opus-5-5", effort: "high", ...extra });
+    call<string>("ask", { conversationId: "c1", key, text, steer: false, model: "claude-opus-5-6", effort: "high", ...extra });
   const items = async (chatId: string) => (await call<AgentItem[]>("listItems", { chatId })).map((item) => item.entry);
   const chats = () => call<AgentChatSummary[]>("chatsFor", { conversationId: "c1" });
   const chat = async (chatId: string) => (await chats()).find((row) => row._id === chatId)!;
@@ -30,16 +30,16 @@ test("an ask runs with a checklist and a thought, then settles with nine steps, 
   expect(entries.filter((entry) => entry.kind === "tool")).toHaveLength(9);
   expect(entries.find((entry) => entry.kind === "tool" && entry.name === "Bash")).toMatchObject({ input: JSON.stringify({ command: "bun scripts/guest-list.ts --upcoming", description: "Check the guest lists" }), detail: GUEST_LIST_OUTPUT });
   expect(entries.find((entry) => entry.kind === "todos")).toMatchObject({ todos: [{ status: "completed" }, { status: "completed" }, { status: "completed" }] });
-  expect(entries.at(-1)).toEqual({ kind: "turn_end", outcome: "completed", durationMs: TURN_MS, model: "claude-opus-5-5", effort: "high" });
+  expect(entries.at(-1)).toEqual({ kind: "turn_end", outcome: "completed", durationMs: TURN_MS, model: "claude-opus-5-6", effort: "high" });
   expect(await chat(chatId)).toMatchObject({ state: "idle", title: "when did he first ask?", lastTurnEndedAt: expect.any(Number), preview: { kind: "reply" } });
 });
 
 test("an ask carries finalized files for display and runs on its own selection", async () => {
   const { ask, items } = world();
-  const chatId = await ask("k1", "what is this?", { model: "claude-sonnet-5-5", effort: "low", attachments: [{ storageId: "stored", filename: "shot.png", mimeType: "image/png", size: 9 }] });
+  const chatId = await ask("k1", "what is this?", { model: "claude-sonnet-5-6", effort: "low", attachments: [{ storageId: "stored", filename: "shot.png", mimeType: "image/png", size: 9 }] });
   expect((await items(chatId))[0]).toEqual({ kind: "user", text: "what is this?", steer: false, attachments: [{ filename: "shot.png", mimeType: "image/png", size: 9 }] });
   await tick();
-  expect((await items(chatId)).at(-1)).toMatchObject({ kind: "turn_end", model: "claude-sonnet-5-5", effort: "low" });
+  expect((await items(chatId)).at(-1)).toMatchObject({ kind: "turn_end", model: "claude-sonnet-5-6", effort: "low" });
   await expect(ask("k2", "and this?", { attachments: [{ storageId: "missing", filename: "x.png", mimeType: "image/png", size: 1 }] })).rejects.toThrow("Finalized upload not found");
 });
 
@@ -122,7 +122,7 @@ test("an ask about elsewhere reads the person's other conversations and quotes t
     userText: () => "", writeAgentDraft: () => {},
     personContext: async (conversationId) => conversationId === "c1" ? { name: "Jordan Lee", lines: [line as never], more: false } : null,
   }, 0);
-  const chatId = await agent.handlers["comma/agent:ask"]!({ conversationId: "c1", key: "k1", text: "what did they say elsewhere?", steer: false, model: "claude-opus-5-5", effort: "high" }) as string;
+  const chatId = await agent.handlers["comma/agent:ask"]!({ conversationId: "c1", key: "k1", text: "what did they say elsewhere?", steer: false, model: "claude-opus-5-6", effort: "high" }) as string;
   await tick();
   const entries = (await agent.handlers["comma/agent:listItems"]!({ chatId }) as AgentItem[]).map((item) => item.entry);
   expect(entries.find((entry) => entry.kind === "tool" && entry.name === "mcp__comma__read_person")).toMatchObject({

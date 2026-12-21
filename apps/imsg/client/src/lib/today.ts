@@ -2,6 +2,7 @@ import type { FunctionReturnType } from "convex/server";
 import { matchesFilters } from "@shared/chat-state";
 import { TODAY_SETTLE_GROUP, TODAY_TIME_ZONE, todayWindow } from "@shared/today";
 import type { ChatSummary, ConversationId } from "@shared/types";
+import { agentModelLabel } from "./agent-models";
 import type { todayApi } from "./convex-api";
 import { queueOrder } from "./inbox-model";
 
@@ -302,9 +303,6 @@ export type TodayHeader =
       lastError: string | null;
     };
 
-const MODEL_LABELS: Record<string, string> = { "claude-opus-5-5": "Opus 5.5" };
-export const modelLabel = (model: string): string => MODEL_LABELS[model] ?? model;
-
 const modeOf = (run: TodayRun): TodayMode => run.mode ?? "fresh";
 
 function busyOf(run: TodayRun): TodayBusy | null {
@@ -313,8 +311,8 @@ function busyOf(run: TodayRun): TodayBusy | null {
 }
 
 const BUSY_COPY: Record<TodayMode, { label: string; meta: string }> = {
-  update: { label: "Updating", meta: "Checking what changed with Opus 5.5…" },
-  fresh: { label: "Regenerating", meta: "Reading threads with Opus 5.5…" },
+  update: { label: "Updating", meta: "Checking what changed with Opus 5.6…" },
+  fresh: { label: "Regenerating", meta: "Reading threads with Opus 5.6…" },
 };
 
 /** The header's button label and meta line while a build runs. */
@@ -347,7 +345,7 @@ export function todayHeader(view: TodayView | null | undefined, plan: TodayPlan)
       : { kind: "unbuilt", busy };
   }
   return {
-    kind: "queue", builtAt: queue.snapshotAt, model: modelLabel(queue.model), readCount: queue.readCount, candidateCount: queue.candidateCount,
+    kind: "queue", builtAt: queue.snapshotAt, model: agentModelLabel(queue.model), readCount: queue.readCount, candidateCount: queue.candidateCount,
     queued: queue.items.size, brief: queue.brief, settled: plan.settled, toGo: plan.toGo,
     cleared: plan.toGo - plan.newSince === 0, newSince: plan.newSince, busy,
     sessionFrom: queue.session && queue.session.updates > 0 ? queue.session.startedAt : null,

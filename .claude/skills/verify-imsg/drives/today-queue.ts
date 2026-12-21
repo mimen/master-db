@@ -52,7 +52,7 @@ test("today-queue: opens on Today, strip rank, settle gap, Update, Regenerate fr
   // Lands on Today: header, groups with context, ranks and reasons.
   await open(page, "light");
   await expect(page.getByRole("tab", { name: /^Today, \d+/ })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("today-meta")).toHaveText(/^Updated \d+:\d\d [AP]M · session from Aug 19 · Opus 5\.5 · read 15 of 21 threads$/);
+  await expect(page.getByTestId("today-meta")).toHaveText(/^Updated \d+:\d\d [AP]M · session from Aug 19 · Opus 5\.6 · read 15 of 21 threads$/);
   await expect(page.getByText("Friday at the Observatory", { exact: true })).toBeVisible();
   await expect(page.getByText(/^New since \d+:\d\d [AP]M$/)).toBeVisible();
   await expect(row(page, "Alex Rivera").getByTestId("today-rank")).toHaveText("1");
@@ -135,13 +135,13 @@ test("today-queue: opens on Today, strip rank, settle gap, Update, Regenerate fr
   // Update: busy first, then New since folds into the ranked groups and the meta names the session it continued.
   await page.getByTestId("today-update").click();
   await expect(page.getByTestId("today-update")).toHaveText("Updating");
-  await expect(page.getByTestId("today-meta")).toHaveText("Checking what changed with Opus 5.5…");
+  await expect(page.getByTestId("today-meta")).toHaveText("Checking what changed with Opus 5.6…");
   await shot(page, "05b-updating");
   await expect(page.getByTestId("today-update")).toHaveText("Update", { timeout: 10_000 });
   await expect(page.getByText(/^New since /)).toHaveCount(0);
   await expect(page.getByText("Start here", { exact: true })).toBeVisible();
   await expect(row(page, "Launch Crew").getByTestId("today-rank")).not.toHaveText("");
-  await expect(page.getByTestId("today-meta")).toHaveText(/^Updated \d+:\d\d [AP]M · session from Aug 19 · Opus 5\.5 · read \d+ of \d+ threads$/);
+  await expect(page.getByTestId("today-meta")).toHaveText(/^Updated \d+:\d\d [AP]M · session from Aug 19 · Opus 5\.6 · read \d+ of \d+ threads$/);
   const updated = (await call(request, "comma/today:get", { day: "2026-08-20" })).queue?.session;
   expect(updated, "the stored queue continues the seeded session").toMatchObject({ id: "seed", updates: 3 });
   await page.mouse.move(900, 300);
@@ -157,10 +157,10 @@ test("today-queue: opens on Today, strip rank, settle gap, Update, Regenerate fr
   await shot(page, "06b-build-menu");
   await regenerate.click();
   await expect(page.getByTestId("today-update")).toHaveText("Regenerating");
-  await expect(page.getByTestId("today-meta")).toHaveText("Reading threads with Opus 5.5…");
+  await expect(page.getByTestId("today-meta")).toHaveText("Reading threads with Opus 5.6…");
   await shot(page, "06c-regenerating");
   await expect(page.getByTestId("today-update")).toHaveText("Update", { timeout: 10_000 });
-  await expect(page.getByTestId("today-meta")).toHaveText(/^Built \d+:\d\d [AP]M · Opus 5\.5 · read \d+ of \d+ threads$/);
+  await expect(page.getByTestId("today-meta")).toHaveText(/^Built \d+:\d\d [AP]M · Opus 5\.6 · read \d+ of \d+ threads$/);
   const regenerated = (await call(request, "comma/today:get", { day: "2026-08-20" })).queue?.session;
   expect(regenerated, "a new session").toMatchObject({ updates: 0 });
   expect(regenerated?.id).not.toBe("seed");

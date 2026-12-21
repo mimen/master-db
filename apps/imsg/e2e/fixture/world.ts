@@ -180,7 +180,7 @@ export const AGENT_CHAT_GUIDS = {
 
 const ask = (text: string): AgentEntry => ({ kind: "user", text, steer: false });
 const reply = (text: string): AgentEntry => ({ kind: "assistant", text, streaming: false });
-const done = (durationMs: number): AgentEntry => ({ kind: "turn_end", outcome: "completed", durationMs, model: "claude-opus-5-5", effort: "high" });
+const done = (durationMs: number): AgentEntry => ({ kind: "turn_end", outcome: "completed", durationMs, model: "claude-opus-5-6", effort: "high" });
 
 /**
  * One chat per attention across five people, and Leah Kim with two open chats (one ready, one
@@ -224,7 +224,7 @@ export const AGENT_SEED: readonly SeedAgentChat[] = [
     conversationId: AGENT_CHAT_GUIDS.failed, title: "Priya's deposit", state: "failed", minutesAgo: 30,
     entries: [
       ask("Did Priya's deposit clear?"),
-      { kind: "turn_end", outcome: "failed", error: "The gateway timed out after 120 s.", durationMs: 120_000, model: "claude-opus-5-5", effort: "high" },
+      { kind: "turn_end", outcome: "failed", error: "The gateway timed out after 120 s.", durationMs: 120_000, model: "claude-opus-5-6", effort: "high" },
     ],
   },
   {
@@ -353,7 +353,7 @@ const settleItem = (name: string, reason: string) => ({ ...todayItem(backlog(nam
  */
 export const TODAY_SEED = {
   snapshotAt: FIXTURE_NOW - 2 * 3_600_000,
-  model: "claude-opus-5-5",
+  model: "claude-opus-5-6",
   brief: "Friday's show is the center of gravity: the arrival time and the guest list both close tonight. Two people are waiting on money from you.",
   readCount: 15,
   candidateCount: 21,

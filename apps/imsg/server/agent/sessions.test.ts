@@ -69,7 +69,7 @@ function harness(thread: ThreadMessage[] = [message(100, "Thanks brother. Rebecc
   const send = async (chat_: string, command: Command, chat: Partial<Chat> = {}) => {
     const row: CommandRow = {
       _id: fakeId(`cmd${++next}`), chatId: fakeId(chat_), command, createdAt: next,
-      chat: { conversationId: fakeId(`conv-${chat_}`), model: "claude-opus-5-5", effort: "high", state: "pending", ...chat },
+      chat: { conversationId: fakeId(`conv-${chat_}`), model: "claude-opus-5-6", effort: "high", state: "pending", ...chat },
     };
     pending = [...pending.filter((r) => !claimed.has(r._id)), row];
     sessions.receive(pending);
@@ -294,7 +294,7 @@ describe("Sessions", () => {
     expect(failures(h, "a")).toEqual({
       state: "failed",
       ends: [
-        { kind: "turn_end", outcome: "completed", durationMs: 0, model: "claude-opus-5-5", effort: "high" },
+        { kind: "turn_end", outcome: "completed", durationMs: 0, model: "claude-opus-5-6", effort: "high" },
         { kind: "turn_end", outcome: "failed", error: "context unavailable" },
       ],
     });
@@ -318,13 +318,13 @@ describe("Sessions", () => {
     await h.send("a", pick("now cheap", "gpt-6-luna", "low"));
     h.queries[0].emit(sdkResult("r2", "ok"));
     await settle();
-    await h.send("a", pick("back", "claude-opus-5-5", "high"));
+    await h.send("a", pick("back", "claude-opus-5-6", "high"));
     h.queries[0].emit(sdkResult("r3", "ok"));
     await settle();
     expect(h.queries).toHaveLength(1);
-    expect(h.queries[0].switches).toEqual([{ model: "gpt-6-luna" }, { effortLevel: "low" }, { model: "claude-opus-5-5[1m]" }, { effortLevel: "high" }]);
+    expect(h.queries[0].switches).toEqual([{ model: "gpt-6-luna" }, { effortLevel: "low" }, { model: "claude-opus-5-6[1m]" }, { effortLevel: "high" }]);
     expect(turnEnds(h).map((entry) => entry.kind === "turn_end" && [entry.model, entry.effort])).toEqual([
-      ["claude-opus-5-5", "high"], ["gpt-6-luna", "low"], ["claude-opus-5-5", "high"],
+      ["claude-opus-5-6", "high"], ["gpt-6-luna", "low"], ["claude-opus-5-6", "high"],
     ]);
   });
 
@@ -342,7 +342,7 @@ describe("Sessions", () => {
     expect(h.queries[0].switches).toEqual([]);
     h.queries[0].emit(sdkResult("r1", "done"));
     await settle();
-    expect(turnEnds(h)).toMatchObject([{ model: "claude-opus-5-5", effort: "high" }]);
+    expect(turnEnds(h)).toMatchObject([{ model: "claude-opus-5-6", effort: "high" }]);
     await h.send("a", pick("next", "gpt-6-luna", "low"));
     expect(h.queries[0].switches).toEqual([{ model: "gpt-6-luna" }, { effortLevel: "low" }]);
   });
@@ -352,7 +352,7 @@ describe("Sessions", () => {
     await h.ask("a", "first");
     h.queries[0].emit(sdkResult("r1", "ok"));
     await settle();
-    await h.send("a", pick("think harder", "claude-opus-5-5", "medium"));
+    await h.send("a", pick("think harder", "claude-opus-5-6", "medium"));
     expect(h.queries[0].switches).toEqual([{ effortLevel: "medium" }]);
   });
 
@@ -369,10 +369,10 @@ describe("Sessions", () => {
     expect(h.logs.join("\n")).toContain("model not available");
   });
 
-  test("a saved model that left the list runs as Opus 5.5 at high", async () => {
+  test("a saved model that left the list runs as Opus 5.6 at high", async () => {
     const h = harness();
     await h.send("a", pick("hi", "claude-fable-5-1", "low"));
-    expect(h.options[0].selection).toEqual({ model: "claude-opus-5-5", effort: "high" });
+    expect(h.options[0].selection).toEqual({ model: "claude-opus-5-6", effort: "high" });
   });
 
   test("a message's attachments reach Claude as image blocks ahead of text that names each saved file", async () => {

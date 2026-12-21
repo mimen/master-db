@@ -43,7 +43,7 @@ function harness() {
       };
     }
     protected async message({ chatId, chat }: CommandRow, command: MessageCommand, live: Live | undefined) {
-      const target = await this.selected(chatId, chat, resolveSelection(command.model ?? "claude-opus-5-5", command.effort ?? "high"), live);
+      const target = await this.selected(chatId, chat, resolveSelection(command.model ?? "claude-opus-5-6", command.effort ?? "high"), live);
       await target.session.send(command.text, command.steer);
     }
   }();
@@ -56,7 +56,7 @@ function harness() {
     await sessions.flush();
     await settle();
   };
-  const message = (text: string, selection: Partial<Selection> = {}) => ({ kind: "message", text, steer: false, model: "claude-opus-5-5", effort: "high", ...selection });
+  const message = (text: string, selection: Partial<Selection> = {}) => ({ kind: "message", text, steer: false, model: "claude-opus-5-6", effort: "high", ...selection });
   const ask = (chatId: string, text = "hi") => send(chatId, message(text));
   /** Leaves the chat waiting on a question, and hands back the decision its tool call will get. */
   const waitOn = async (chatId: string, toolUseId: string) => {

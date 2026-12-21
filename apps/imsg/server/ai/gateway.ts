@@ -55,7 +55,7 @@ export interface StructuredOptions {
 }
 
 /** Models that take adaptive thinking, and so an effort. */
-const THINKING_MODELS: ReadonlySet<string> = new Set(["claude-opus-5", "claude-opus-5-5", "claude-haiku-5-5"]);
+const THINKING_MODELS: ReadonlySet<string> = new Set(["claude-opus-5", "claude-opus-5-5", "claude-opus-5-6", "claude-haiku-5-5"]);
 
 /** Concatenates visible text blocks; thinking blocks intentionally drop out. */
 export function extractText(body: GatewayResponse): string {

@@ -54,12 +54,12 @@ const SECRET_NAME = /_(SECRET|PASSWORD|TOKEN)$/;
 // and Claude Code's own small calls resolve to, and the GPT window as the process-wide envelope.
 const CLAUDEX_ENV = {
   ANTHROPIC_DEFAULT_FABLE_MODEL: "claude-fable-5-1[1m]",
-  ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5[1m]",
-  ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-6.1-sol",
+  ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-6[1m]",
+  ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-6[1m]",
   ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-6-luna(low)",
   CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1050000",
   // The bundled CLI turns task tools off for these models, and the Mini's user settings turn on
-  // TaskCreate/TaskUpdate instead; the todos item reads TodoWrite (proven on Opus 5.5 and Luna).
+  // TaskCreate/TaskUpdate instead; the todos item reads TodoWrite (proven on Opus 5.6 and Luna).
   CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
   CLAUDE_CODE_ENABLE_TASKS: "0",
 };
@@ -74,7 +74,7 @@ export function childEnv(config: AgentConfig, env: Record<string, string | undef
 }
 
 /**
- * The spike-proven SDK options (2026-10-20, SDK 0.3.304, all six models through the gateway), plus
+ * The spike-proven SDK options (2026-10-20, SDK 0.3.304, all six models through the gateway; 2026-12-21, SDK 0.3.354, Opus, Sonnet and Luna), plus
  * thinking summaries as T3 requests them. Artifact is off as claudex has it: its schema's Unicode
  * property escapes fail OpenAI's function validator, and the tool list is fixed for the process,
  * so it stays off on Claude models too for a live switch to a gateway model to work.

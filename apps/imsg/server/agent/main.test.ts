@@ -49,11 +49,11 @@ describe("comma agent main", () => {
       chatId: fakeId<ChatId>("c"), sessionId: "s-1", append: "You are a Comma agent", cwd: "/tmp/c", mcp,
       env: childEnv(config, { PROCID: "comma:agent", PATH: "/bin", CLAUDE_CODE_SUBAGENT_MODEL: "x", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1" }),
     };
-    const chat = { conversationId: fakeId<ConversationId>("v"), model: "claude-opus-5-5", effort: "high" as const, state: "pending" as const };
-    const selection = { model: "claude-opus-5-5", effort: "high" as const };
+    const chat = { conversationId: fakeId<ConversationId>("v"), model: "claude-opus-5-6", effort: "high" as const, state: "pending" as const };
+    const selection = { model: "claude-opus-5-6", effort: "high" as const };
     const fresh = queryOptions({ ...base, chat, selection, resume: false });
     expect(fresh).toMatchObject({
-      model: "claude-opus-5-5[1m]",
+      model: "claude-opus-5-6[1m]",
       effort: "high",
       disallowedTools: ["Artifact"],
       executable: "bun",
@@ -69,7 +69,7 @@ describe("comma agent main", () => {
       systemPrompt: { type: "preset", preset: "claude_code", append: "You are a Comma agent" },
       env: {
         ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", ANTHROPIC_API_KEY: "gateway-key", COMMA_AGENT: "1", PATH: "/bin",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-6.1-sol", ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-6-luna(low)", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1050000",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-6[1m]", ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-6-luna(low)", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1050000",
       },
     });
     for (const name of ["PROCID", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"]) expect(fresh.env).not.toHaveProperty(name);
@@ -89,8 +89,8 @@ describe("comma agent main", () => {
     expect(child).toEqual({
       PATH: "/bin", HOME: "/Users/test", TOKEN_PATH: "/tmp/x",
       ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", ANTHROPIC_API_KEY: "gateway-key", COMMA_AGENT: "1",
-      ANTHROPIC_DEFAULT_FABLE_MODEL: "claude-fable-5-1[1m]", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5[1m]",
-      ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-6.1-sol", ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-6-luna(low)", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1050000",
+      ANTHROPIC_DEFAULT_FABLE_MODEL: "claude-fable-5-1[1m]", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-6[1m]",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-6[1m]", ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-6-luna(low)", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1050000",
       CLAUDE_CODE_ENABLE_TODO_TOOLS: "1", CLAUDE_CODE_ENABLE_TASKS: "0",
     });
   });

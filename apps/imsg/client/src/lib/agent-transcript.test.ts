@@ -71,7 +71,7 @@ describe("a finished turn", () => {
     const answered = (model: string, outcome: "completed" | "interrupted") =>
       rowsOf([user("go"), tool("done"), assistant("done"), item({ kind: "turn_end", outcome, durationMs: 125_000, model, effort: "low" })])[1];
     expect(answered("gpt-6-luna", "completed")).toEqual({ "Worked for 2m 5s · Luna": ["work:Ran 1 command"] });
-    expect(answered("claude-opus-5-5", "interrupted")).toEqual({ "You stopped after 2m 5s · Opus 5.5": ["work:Ran 1 command"] });
+    expect(answered("claude-opus-5-6", "interrupted")).toEqual({ "You stopped after 2m 5s · Opus 5.6": ["work:Ran 1 command"] });
     expect(answered("claude-fable-5-1", "completed")).toEqual({ "Worked for 2m 5s · claude-fable-5-1": ["work:Ran 1 command"] });
   });
 

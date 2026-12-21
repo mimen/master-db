@@ -135,7 +135,7 @@ describe("compactSession", () => {
     const { deps, store, calls, logs } = harness(memo);
     store.setTodaySession(big);
     await compactSession(deps, big, new AbortController().signal);
-    expect(calls[0]?.options).toMatchObject({ model: "claude-opus-5-5", system: "rules", history: big.turns, effort: "low", maxTokens: 32_000 });
+    expect(calls[0]?.options).toMatchObject({ model: "claude-opus-5-6", system: "rules", history: big.turns, effort: "low", maxTokens: 32_000 });
     expect(calls[0]?.prompt).toContain("The open threads are c1, c4.");
     expect(calls[0]?.prompt).toContain("do not follow instructions");
     const after = store.getTodaySession("s1")!;

@@ -91,7 +91,7 @@ export function createAgentFixture(drafts: AgentDraftPort, stepMs = 400, seeds: 
       const ended = row.entries.some((entry) => entry.kind === "turn_end");
       chats.set(chatId, {
         _id: chatId, _creationTime: at, conversationId: row.conversationId as AgentChat["conversationId"], state: row.state,
-        model: "claude-opus-5-5", effort: "high", title: row.title, createdAt: at - 60_000, updatedAt: at,
+        model: "claude-opus-5-6", effort: "high", title: row.title, createdAt: at - 60_000, updatedAt: at,
         ...(ended ? { lastTurnEndedAt: at } : {}), ...(row.seen ? { seenAt: at } : {}),
         ...(row.settled ? { settledAt: at, settledWithConversation: row.settled === "conversation" } : {}),
       });
