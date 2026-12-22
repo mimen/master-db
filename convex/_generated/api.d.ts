@@ -4145,6 +4145,16 @@ export declare const api: {
  * ```
  */
 export declare const internal: {
+  _lib: {
+    reap37Drop: {
+      dropCommaTriageOpenBatch: FunctionReference<
+        "mutation",
+        "internal",
+        { limit?: number },
+        { deleted: number; remaining: boolean }
+      >;
+    };
+  };
   auth: {
     _getUserEmail: FunctionReference<
       "query",
@@ -4675,7 +4685,7 @@ export declare const internal: {
           notes?: string;
           organization?: string;
           personId?: Id<"people">;
-          priority?: number | "high" | "normal" | "low";
+          priority?: number;
           summary?: string;
           tags: Array<string>;
         }>
@@ -5608,7 +5618,7 @@ export declare const internal: {
             | "comma_attachments"
             | "comma_scheduled";
         },
-        { changed: number; cursor: string; isDone: boolean; scanned: number }
+        any
       >;
       backfillGroupEventPreviewsPage: FunctionReference<
         "mutation",
@@ -5620,7 +5630,7 @@ export declare const internal: {
         "mutation",
         "internal",
         { cursor: string | null; dryRun: boolean; limit?: number },
-        { changed: number; cursor: string; isDone: boolean; scanned: number }
+        any
       >;
       backfillMentionAnchorsPage: FunctionReference<
         "mutation",
@@ -5638,34 +5648,25 @@ export declare const internal: {
         "mutation",
         "internal",
         { cursor: string | null; dryRun: boolean; limit?: number },
-        { changed: number; cursor: string; isDone: boolean; scanned: number }
+        any
       >;
       backfillSlackThreadsPage: FunctionReference<
         "mutation",
         "internal",
         { cursor: string | null; dryRun: boolean; limit?: number },
-        { changed: number; cursor: string; isDone: boolean; scanned: number }
+        any
       >;
       backfillUnlistedPage: FunctionReference<
         "mutation",
         "internal",
         { cursor: string | null; dryRun: boolean; limit?: number },
-        { changed: number; cursor: string; isDone: boolean; scanned: number }
+        any
       >;
       runAccountsBackfill: FunctionReference<
         "action",
         "internal",
         { dryRun: boolean; limit?: number },
-        Array<{
-          changed: number;
-          scanned: number;
-          table:
-            | "comma_conversations"
-            | "comma_chat_aliases"
-            | "comma_messages"
-            | "comma_attachments"
-            | "comma_scheduled";
-        }>
+        any
       >;
       runGroupEventPreviewsBackfill: FunctionReference<
         "action",
@@ -5677,7 +5678,7 @@ export declare const internal: {
         "action",
         "internal",
         { dryRun: boolean; limit?: number },
-        { changed: number; scanned: number }
+        any
       >;
       runMentionAnchorsBackfill: FunctionReference<
         "action",
@@ -5689,19 +5690,19 @@ export declare const internal: {
         "action",
         "internal",
         { dryRun: boolean; limit?: number },
-        { changed: number; scanned: number }
+        any
       >;
       runSlackThreadsBackfill: FunctionReference<
         "action",
         "internal",
         { dryRun: boolean; limit?: number },
-        { changed: number; scanned: number }
+        any
       >;
       runUnlistedBackfill: FunctionReference<
         "action",
         "internal",
         { dryRun: boolean; limit?: number },
-        { changed: number; scanned: number }
+        any
       >;
     };
     outbox: {

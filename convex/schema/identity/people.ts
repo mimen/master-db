@@ -82,23 +82,7 @@ export const people = defineTable({
   // Priority System gotcha, where API priority 4 == UI P1). Here the raw
   // stored number IS the P-level: priority 1 in the database means P1/highest,
   // priority 5 means P5/lowest. Never flip this when rendering or comparing.
-  //
-  // TRANSITIONAL TYPE — this is `v.union(v.number(), v.literal(...))` instead
-  // of a clean `v.optional(v.number())` ONLY because Convex validates every
-  // EXISTING row against the table schema at deploy time: rows written before
-  // this change still hold the old 3-level strings ("high"|"normal"|"low"),
-  // and a strict `v.number()` deploy would be rejected until every row is
-  // migrated. `convex/identity/admin.ts`'s `migratePriorityToNumeric` (internal
-  // mutation; high→2, normal→3, low→4, idempotent) converts them once this
-  // schema is live.
-  //
-  // Status 2026-07-24: that migration ran against the live deployment and
-  // reported 1358 scanned / 0 migrated / 0 unrecognized — every row was unset,
-  // so nothing here actually needs the union any more. Narrowing it to
-  // `v.optional(v.number())` is safe whenever someone picks it up, but it also
-  // orphans migratePriorityToNumeric (which reads the string form), so it
-  // belongs in a follow-up PR that drops the migration + its tests together.
-  priority: v.optional(v.union(v.number(), v.literal("high"), v.literal("normal"), v.literal("low"))),
+  priority: v.optional(v.number()),
 
   auto_clustered: v.boolean(), // true = resolver-made, false = hand-curated
   merged_into: v.optional(v.id("people")), // tombstone if merged away

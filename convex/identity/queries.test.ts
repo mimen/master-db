@@ -442,28 +442,6 @@ describe("nameDirectory", () => {
     }
   });
 
-  test("omits a still-string (un-migrated) priority from crm rather than leaking it", async () => {
-    const t = convexTest(schema, modules);
-    await t.run((ctx) =>
-      ctx.db.insert("people", {
-        display_name: "Legacy",
-        priority: "high",
-        normalized_phones: ["+16195553333"],
-        normalized_emails: [],
-        identity_count: 0,
-        message_count: 0,
-        is_self: false,
-        auto_clustered: true,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      }),
-    );
-
-    const results = await t.query(nameDirectoryRef, { key: TEST_KEY });
-    expect(results).toHaveLength(1);
-    expect(results[0]?.crm.priority).toBeUndefined();
-  });
-
   test("rejects a wrong key", async () => {
     const t = convexTest(schema, modules);
     await expect(t.query(nameDirectoryRef, { key: "wrong" })).rejects.toThrow();

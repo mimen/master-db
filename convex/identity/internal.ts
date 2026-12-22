@@ -251,7 +251,7 @@ export function pickPrimaryNameIdentity<T extends NameIdentityFields>(identities
  * must not silently revert that. Every other aggregate still recomputes
  * normally. `organization` is Convex-native (no source has one) and is never
  * touched here — it simply isn't part of the patch. Same for the private CRM
- * layer (`is_favorite`, `priority`, and the `person_tags` table): no source
+ * layer (`is_favorite`, `priority`, and the `tags` table): no source
  * sync ever populates them, so they're absent from every patch built below
  * and untouched by definition — see crm.ts's docstring and internal.test.ts's
  * "CRM fields survive a sync" coverage.
