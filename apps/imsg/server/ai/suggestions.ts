@@ -9,7 +9,7 @@ import type {
 import type { Result } from "../bluebubbles";
 import { UNTRUSTED_NOTICE, type SuggestionContext } from "./context";
 
-export const SUGGESTION_RECIPE_VERSION = 5;
+export const SUGGESTION_RECIPE_VERSION = 6;
 export const SUGGESTION_MODELS: Record<SuggestionModel, string> = {
   opus: "claude-opus-5-6",
   terra: "gpt-5.6-terra(medium)",
@@ -121,13 +121,14 @@ export function suggestionPrompt(input: SuggestionPromptInput): string {
     "Never fabricate a fact, completed action, person, date, status, or operational commitment.",
     "A yes/no choice explicitly requested from Milad may appear as a decision option, but may not carry an extra promise.",
     `Return zero to three viable, materially different strategies${input.reactions.length > 0 ? ", including a reaction when natural" : ""}. Do not force a count.`,
-    "Milad writes dry, brief, lowercase-casual. No corporate warmth, exclamation marks, em dashes, or emoji unless the thread uses them.",
+    "Keep replies dry, brief and friendly. No corporate warmth, exclamation marks, em dashes, or emoji unless the thread uses them.",
+    "Write whole sentences with normal capitalization and full punctuation. Never use texting shorthand such as lmk, pls, u or rn, even where the examples or the conversation do.",
     "",
     input.profile ? `About Milad:\n${input.profile}` : "",
     input.globalStyle ? `Derived profile of Milad's sent messages on this platform:\n${input.globalStyle}` : "",
     input.editRules.length > 0 ? `Learned edit rules:\n${input.editRules.map((rule) => `- ${rule}`).join("\n")}` : "",
     "",
-    `Thread-specific examples of Milad's voice${input.peerName ? ` with ${input.peerName}` : ""}:`,
+    `Thread-specific examples of Milad's tone${input.peerName ? ` with ${input.peerName}` : ""}, not of his capitalization, punctuation or shorthand:`,
     examples,
     "",
     `Current local date and time: ${input.now}.`,
