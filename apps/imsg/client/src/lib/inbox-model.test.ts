@@ -15,7 +15,6 @@ import {
   includeTalkPeople,
   priorityLevel,
   talkLine,
-  talkPersonSubtitle,
   resetInboxFilters,
   tagsInUse,
   viewName,
@@ -30,6 +29,7 @@ import {
   viewShortcut,
   VIEWS,
 } from "./inbox-model";
+import { talkPersonSubtitle } from "../components/conversations/talk-person-format";
 import { computeCounts } from "@shared/chat-state";
 import type { TodayPlan } from "./today";
 

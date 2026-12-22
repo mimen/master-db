@@ -10,10 +10,8 @@ import { FlashList } from "@shopify/flash-list";
 import { disambiguators, type HandleTiebreak } from "@shared/address";
 import { TODAY_SETTLE_GROUP } from "@shared/today";
 import { ChatRow } from "./chat-row";
-import { TalkPersonRow } from "./conversations/talk-person-row";
 import { FilterChipRow, ViewNav } from "./conversation-filters";
-import { ConversationFiltersPanel } from "./lazy-surfaces";
-import { EmptyLens } from "./empty-lens";
+import { ConversationFiltersPanel, EmptyLens, TalkPersonRow } from "./lazy-surfaces";
 import { Collapse } from "./motion/collapse";
 import { SkeletonList } from "./skeleton-list";
 

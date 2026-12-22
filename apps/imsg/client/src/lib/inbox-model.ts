@@ -1,4 +1,3 @@
-import { formatAddress } from "@shared/address";
 import { agentAttention, WANTS_YOU, type AgentAttention } from "@shared/agent-attention";
 import { computeCounts, isSettled, matchesFilters } from "@shared/chat-state";
 import type Ionicons from "@expo/vector-icons/Ionicons";
@@ -84,12 +83,6 @@ export function includeTalkPeople(type: TypeFilter, refine?: RefineContext): boo
   if (!refine) return true;
   const r = refine.refinements;
   return r.service === "any" && r.time === "any" && r.priority === "any" && r.tags.length === 0 && r.only.length === 0;
-}
-
-/** Subtle contact label for a person-only talk row: phone and/or email, else "No conversation yet". */
-export function talkPersonSubtitle(person: Pick<OpenTalkPerson, "phone" | "email">): string {
-  const parts = [person.phone ? formatAddress(person.phone) : null, person.email ?? null].filter(Boolean);
-  return parts.length > 0 ? parts.join(" · ") : "No conversation yet";
 }
 
 /**

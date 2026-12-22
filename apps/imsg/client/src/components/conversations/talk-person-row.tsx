@@ -5,7 +5,8 @@ import { PersonAvatar } from "@/components/avatar";
 import { TriageGeometry } from "@/constants/triage-theme";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
 import { useTheme } from "@/hooks/use-theme";
-import { talkDue, talkLine, talkPersonSubtitle, talkWhen, type OpenTalkPerson } from "@/lib/inbox-model";
+import { talkDue, talkLine, talkWhen, type OpenTalkPerson } from "@/lib/inbox-model";
+import { talkPersonSubtitle } from "./talk-person-format";
 
 function TalkPersonRowInner({
   person,

@@ -1,6 +1,6 @@
 import { WANTS_YOU } from "@shared/agent-attention";
 import { matchesFilters, settleActionFor, settleLeavesLens } from "@shared/chat-state";
-import { useConvexAuth, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import Reanimated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import type { ChatSummary, ConversationId, StateFilter, TypeFilter } from "@shared/types";
 import { router, useGlobalSearchParams, usePathname } from "expo-router";
@@ -8,11 +8,10 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type
 import { Platform, View } from "react-native";
 
 import { ConversationListPane } from "@/components/conversation-list-pane";
-import { TalkPersonDetail } from "@/components/conversations/talk-person-detail";
 import { useDesktopShellContext, useDesktopShellState } from "@/components/desktop-shell-context";
 import { DesktopSplit } from "@/components/desktop-split";
 import { SelectionEmpty, UnavailableState } from "@/components/empty-state";
-import { EmailComposer, EmailReader, ThreadBeside, ThreadView, UnknownSenderBanner } from "@/components/lazy-surfaces";
+import { EmailReader, TalkPersonDetail, ThreadBeside, ThreadView, UnknownSenderBanner } from "@/components/lazy-surfaces";
 import { useAgentEnabled } from "@/hooks/use-agent";
 import { useConversation } from "@/hooks/use-chat-directory";
 import { useChats } from "@/hooks/use-chats";
@@ -25,7 +24,7 @@ import { traceTriage } from "@/lib/triage-trace";
 import { openAgentPane } from "@/lib/agent-pane";
 import { useActionSheet } from "@/lib/action-sheet";
 import { markChatUnread, undoLastAction } from "@/lib/chat-actions";
-import { accountsApi, talkItemsApi } from "@/lib/convex-api";
+import { talkItemsApi } from "@/lib/convex-api";
 import { openDeferMenu, skipToday } from "@/lib/later";
 import { DEFAULT_INBOX_FILTERS, desktopInboxTitle, type InboxFilters, type OpenTalkPerson } from "@/lib/inbox-model";
 import {
@@ -70,7 +69,6 @@ export function MessagesWorkspace({
   const [type, setType] = useState<TypeFilter>(DEFAULT_INBOX_FILTERS.type);
   const [selectedId, setSelectedId] = useState<ConversationId | null>(() => (wide ? shellSelection?.conversationId ?? null : null));
   const [selectedTalkPersonId, setSelectedTalkPersonId] = useState<string | null>(null);
-  const [emailComposeTarget, setEmailComposeTarget] = useState<{ readonly address: string; readonly name: string } | null>(null);
   // "reply" focuses the composer and marks read; "preview" (glide j/k) does neither.
   const [selectionIntent, setSelectionIntent] = useState<"reply" | "preview">(() => (wide && shellSelection ? shellSelection.intent : "reply"));
   const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(() => (wide ? shellSelection?.jumpTarget ?? null : null));
@@ -232,16 +230,6 @@ export function MessagesWorkspace({
       setListMode(false);
     }
   }, [wide, selectedId, dispatch]);
-
-  const startTalkChat = useCallback((person: OpenTalkPerson): void => {
-    if (!person.phone) return;
-    router.push({ pathname: "/new-chat", params: { address: person.phone } });
-  }, []);
-
-  const emailTalkPerson = useCallback((person: OpenTalkPerson): void => {
-    if (!person.email) return;
-    setEmailComposeTarget({ address: person.email, name: person.displayName });
-  }, []);
 
   // Auto-advance (round4 ux.md daily loop): in Today, To review and Unread, a reply or a settle
   // moves straight on to the next conversation in lens order with the composer focused.
@@ -457,10 +445,6 @@ export function MessagesWorkspace({
     />
   );
 
-  const emailModal = emailComposeTarget ? (
-    <TalkEmailComposer target={emailComposeTarget} onClose={() => setEmailComposeTarget(null)} />
-  ) : null;
-
   if (!wide) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.background }}>
@@ -468,98 +452,59 @@ export function MessagesWorkspace({
         {selectedTalkPerson ? (
           <TalkPersonDetail
             person={selectedTalkPerson}
-            onStartChat={startTalkChat}
-            onEmail={emailTalkPerson}
             onClose={() => setSelectedTalkPersonId(null)}
           />
         ) : list}
-        {emailModal}
       </View>
     );
   }
 
   return (
-    <>
-      <DesktopSplit
-        list={list}
-        detail={
-          selectedTalkPerson ? (
-            <TalkPersonDetail
-              key={selectedTalkPerson.personId}
-              person={selectedTalkPerson}
-              onStartChat={startTalkChat}
-              onEmail={emailTalkPerson}
-            />
-          ) : selected ? (
-            <ThreadEnter key={selected.conversationId + (jumpTarget?.guid ?? "")} animate={selected.conversationId === advanced?.conversationId}>
-              {selected.route.platform === "gmail" ? <EmailReader conversationId={selected.conversationId} /> : selected.thread?.parentId ? (
-                <ThreadBeside
-                  thread={selected}
-                  parentId={selected.thread.parentId}
-                  jumpTarget={jumpTarget}
-                  lensLabel={desktopInboxTitle({ state, type })}
-                  previewOnly={selectionIntent === "preview"}
-                  toastActive={active}
-                  onClose={openChat}
-                />
-              ) : <ThreadView
-                conversationId={selected.conversationId}
-                isGroup={selected.isGroup}
+    <DesktopSplit
+      list={list}
+      detail={
+        selectedTalkPerson ? (
+          <TalkPersonDetail
+            key={selectedTalkPerson.personId}
+            person={selectedTalkPerson}
+          />
+        ) : selected ? (
+          <ThreadEnter key={selected.conversationId + (jumpTarget?.guid ?? "")} animate={selected.conversationId === advanced?.conversationId}>
+            {selected.route.platform === "gmail" ? <EmailReader conversationId={selected.conversationId} /> : selected.thread?.parentId ? (
+              <ThreadBeside
+                thread={selected}
+                parentId={selected.thread.parentId}
                 jumpTarget={jumpTarget}
-                headerChat={selected}
                 lensLabel={desktopInboxTitle({ state, type })}
                 previewOnly={selectionIntent === "preview"}
-                advancedFrom={selected.conversationId === advanced?.conversationId ? advanced.from : undefined}
                 toastActive={active}
-              />}
-              <UnknownSenderBanner key={selected.conversationId} chat={selected} />
-            </ThreadEnter>
-          ) : selectedId && selectedChat === null ? (
-            <UnavailableState onBack={() => {
-              setSelectedId(null);
-              dispatch({ type: "messages/chat-settled" });
-              router.replace("/");
-            }} />
-          ) : (
-            <SelectionEmpty icon="chatbubble-ellipses-outline" message="Select a conversation" />
-          )
-        }
-      />
-      {emailModal}
-    </>
-  );
-}
-
-/** Mounted only while emailing a person-only talk entry, so accounts stay off the Messages boot path. */
-function TalkEmailComposer({
-  target,
-  onClose,
-}: {
-  readonly target: { readonly address: string; readonly name: string };
-  readonly onClose: () => void;
-}): JSX.Element {
-  const { isAuthenticated } = useConvexAuth();
-  const accounts = useQuery(accountsApi.listAccounts, isAuthenticated ? {} : "skip");
-  const mailboxes = useMemo(
-    () => (accounts ?? [])
-      .filter((account) => account.platform === "gmail" && account.connected)
-      .sort((a, b) => Number(a.gmailApp === "personal") - Number(b.gmailApp === "personal")),
-    [accounts],
-  );
-  return (
-    <EmailComposer
-      conversationId={null}
-      accountId={mailboxes[0]?._id ?? null}
-      mailboxes={mailboxes}
-      start={{ mode: "new", to: [{ address: target.address, name: target.name }] }}
-      subject=""
-      self={new Set()}
-      hasDraft={false}
-      onClose={onClose}
+                onClose={openChat}
+              />
+            ) : <ThreadView
+              conversationId={selected.conversationId}
+              isGroup={selected.isGroup}
+              jumpTarget={jumpTarget}
+              headerChat={selected}
+              lensLabel={desktopInboxTitle({ state, type })}
+              previewOnly={selectionIntent === "preview"}
+              advancedFrom={selected.conversationId === advanced?.conversationId ? advanced.from : undefined}
+              toastActive={active}
+            />}
+            <UnknownSenderBanner key={selected.conversationId} chat={selected} />
+          </ThreadEnter>
+        ) : selectedId && selectedChat === null ? (
+          <UnavailableState onBack={() => {
+            setSelectedId(null);
+            dispatch({ type: "messages/chat-settled" });
+            router.replace("/");
+          }} />
+        ) : (
+          <SelectionEmpty icon="chatbubble-ellipses-outline" message="Select a conversation" />
+        )
+      }
     />
   );
 }
-
 
 /** Reports the conversation the phone route shows, if any. */
 function PhoneThread({ onChange }: { readonly onChange: (conversationId: ConversationId | null) => void }): null {

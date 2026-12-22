@@ -822,6 +822,36 @@ function EmailFrame({ html, images, inline, title }: { html: string; images: boo
   });
 }
 
+/** Mounted only while emailing a person-only talk entry, so Mail accounts and EmailComposer stay off Messages boot. */
+export function TalkEmailComposer({
+  target,
+  onClose,
+}: {
+  readonly target: { readonly address: string; readonly name: string };
+  readonly onClose: () => void;
+}): JSX.Element {
+  const { isAuthenticated } = useConvexAuth();
+  const accounts = useQuery(accountsApi.listAccounts, isAuthenticated ? {} : "skip");
+  const mailboxes = useMemo(
+    () => (accounts ?? [])
+      .filter((account) => account.platform === "gmail" && account.connected)
+      .sort((a, b) => Number(a.gmailApp === "personal") - Number(b.gmailApp === "personal")),
+    [accounts],
+  );
+  return (
+    <EmailComposer
+      conversationId={null}
+      accountId={mailboxes[0]?._id ?? null}
+      mailboxes={mailboxes}
+      start={{ mode: "new", to: [{ address: target.address, name: target.name }] }}
+      subject=""
+      self={new Set()}
+      hasDraft={false}
+      onClose={onClose}
+    />
+  );
+}
+
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   loading: { paddingTop: 36 },

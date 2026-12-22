@@ -11,7 +11,7 @@ import { showToast } from "@/lib/toast";
  * around it moves. A plain state update shows it, not Suspense: a lazy boundary inside an overlay
  * portal stayed on its fallback after another lazy surface had loaded.
  */
-function deferred<P extends object>(
+export function deferred<P extends object>(
   load: () => Promise<ComponentType<P>>,
   Fallback: (props: P) => JSX.Element = () => <View style={styles.fill} />,
   onLoadError?: () => void,
@@ -58,7 +58,13 @@ export const ContactsWorkspace = deferred(() => import("@/components/contacts-wo
 export const MailWorkspace = deferred(() => import("@/components/mail-workspace").then((m) => m.MailWorkspace));
 /** The Mail reader in the Messages pane, for an email row Today ranks. Same chunk as the Mail workspace. */
 export const EmailReader = deferred(() => import("@/components/mail-workspace").then((m) => m.EmailReader));
-export const EmailComposer = deferred(() => import("@/components/email-composer").then((m) => m.EmailComposer));
+const loadTalkPerson = () => import("@/components/conversations/talk-person-detail");
+export const TalkPersonDetail = deferred(() => loadTalkPerson().then((m) => m.TalkPersonDetail));
+/** Person-only rows in the To talk to lens. Same chunk as TalkPersonDetail so first visit stays lean. */
+export const TalkPersonRow = deferred(
+  () => loadTalkPerson().then((m) => m.TalkPersonRow),
+  () => <></>,
+);
 export const ForwardContent = deferred(() => import("@/components/forward-content").then((m) => m.ForwardContent));
 export const NewChatContent = deferred(() => import("@/components/new-chat-content").then((m) => m.NewChatContent));
 export const PersonContent = deferred(() => import("@/components/person-content").then((m) => m.PersonContent));
@@ -86,6 +92,11 @@ export const RowPan = deferred(
 /** Off the first-visit path: loads on first long-press or right-click. */
 export const TapbackTray = deferred(() => import("@/components/tapback-tray").then((m) => m.TapbackTray), () => <></>);
 /** Loads on first filter open instead of on cold boot, then stays mounted so close animations finish. */
+/** Empty state for To review / Unread once cleared; never shown on the Today first paint. */
+export const EmptyLens = deferred(
+  () => import("@/components/empty-lens").then((m) => m.EmptyLens),
+  () => <></>,
+);
 export const ConversationFiltersPanel = deferred(
   () => import("@/components/conversation-filters-panel").then((m) => m.ConversationFiltersPanel),
   () => <></>,

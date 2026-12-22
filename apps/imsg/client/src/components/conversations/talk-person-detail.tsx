@@ -1,11 +1,13 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { formatAddress } from "@shared/address";
 import { todayWindow } from "@shared/today";
+import { router } from "expo-router";
 import { useState, type JSX } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { PersonAvatar } from "@/components/avatar";
 import { ContactsButton } from "@/components/contacts-ui";
+import { deferred } from "@/components/lazy-surfaces";
 import { Radius, Space } from "@/constants/tokens";
 import { TriageGeometry } from "@/constants/triage-theme";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
@@ -16,7 +18,14 @@ import { convexClient } from "@/lib/identity";
 import { talkDue, type OpenTalkPerson } from "@/lib/inbox-model";
 import { showToast } from "@/lib/toast";
 
+export { TalkPersonRow } from "./talk-person-row";
+
 type TalkItemId = OpenTalkPerson["items"][number]["_id"];
+
+const TalkEmailComposer = deferred(
+  () => import("@/components/mail-workspace").then((m) => m.TalkEmailComposer),
+  () => <></>,
+);
 
 /**
  * Detail view for a person-only talk entry (someone Milad owes a conversation to who does not have a Comma thread yet).
@@ -24,21 +33,23 @@ type TalkItemId = OpenTalkPerson["items"][number]["_id"];
  */
 export function TalkPersonDetail({
   person,
-  onStartChat,
-  onEmail,
   onClose,
 }: {
   readonly person: OpenTalkPerson;
-  readonly onStartChat: (person: OpenTalkPerson) => void;
-  readonly onEmail: (person: OpenTalkPerson) => void;
   /** Narrow/phone layouts show a back button to return to the To talk to list. */
   readonly onClose?: () => void;
 }): JSX.Element {
   const theme = useTheme();
   const { wide } = useLayoutMode();
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [composingEmail, setComposingEmail] = useState(false);
   const today = todayWindow(Date.now()).day;
   const isOverdue = (due: string | undefined) => due !== undefined && due < today;
+
+  const startChat = () => {
+    if (!person.phone) return;
+    router.push({ pathname: "/new-chat", params: { address: person.phone } });
+  };
 
   const markDone = async (ids: TalkItemId[]) => {
     if (ids.length === 0) return;
@@ -139,7 +150,7 @@ export function TalkPersonDetail({
                   label="Start chat"
                   icon="chatbubble-outline"
                   tone="primary"
-                  onPress={() => onStartChat(person)}
+                  onPress={startChat}
                 />
               ) : null}
               {person.email ? (
@@ -148,7 +159,7 @@ export function TalkPersonDetail({
                   label="Email"
                   icon="mail-outline"
                   tone={person.phone ? "secondary" : "primary"}
-                  onPress={() => onEmail(person)}
+                  onPress={() => setComposingEmail(true)}
                 />
               ) : null}
             </View>
@@ -228,6 +239,12 @@ export function TalkPersonDetail({
           </View>
         </View>
       </ScrollView>
+      {composingEmail && person.email ? (
+        <TalkEmailComposer
+          target={{ address: person.email, name: person.displayName }}
+          onClose={() => setComposingEmail(false)}
+        />
+      ) : null}
     </View>
   );
 }
