@@ -8288,6 +8288,7 @@ export declare const internal: {
           to: string;
         },
         | { error: "no_conversation" | "user_draft" }
+        | { error: "agent_draft"; existingNote?: string }
         | {
             attachments: Array<{ filename: string }>;
             baseline: { at: number | null; messageId: string | null };

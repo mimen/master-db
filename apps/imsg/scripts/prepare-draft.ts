@@ -7,8 +7,10 @@
  *     [--note "Why this reply, never sent"] [--attach ./plan.pdf ...] [--force]
  *
  * --to takes a phone number or email in any format, a chat GUID (`iMessage;-;+14155552671`), or a
- * comma_conversations id. --attach repeats. --force replaces unsent text the user typed; without
- * it an existing user draft is left alone and the script fails. An earlier agent draft is replaced.
+ * comma_conversations id. --attach repeats. --force replaces unsent text the user typed or a
+ * pending draft from another bot; without it an existing user draft or another bot's draft is left
+ * alone and the script fails. An earlier draft from the same bot (or an unowned agent draft) is
+ * replaced.
  */
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";

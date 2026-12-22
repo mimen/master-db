@@ -162,6 +162,7 @@ export const prepare = internalMutation({
   },
   returns: v.union(
     v.object({ error: v.union(v.literal("no_conversation"), v.literal("user_draft")) }),
+    v.object({ error: v.literal("agent_draft"), existingNote: v.optional(v.string()) }),
     v.object(cardFields),
   ),
   handler: async (ctx, { to, text, note, force, attachments: uploads = [] }) => {
@@ -177,7 +178,10 @@ export const prepare = internalMutation({
     }
     const attachments = await recordedAttachments(ctx, uploads.map((upload) => upload.storageId));
     const written = await writeAgentDraft(ctx, conversation._id, { text, note, attachments, force });
-    if (!written) return { error: "user_draft" as const };
+    if (!written.ok) {
+      if (written.reason === "user_draft") return { error: "user_draft" as const };
+      return { error: "agent_draft" as const, ...(written.existingNote ? { existingNote: written.existingNote } : {}) };
+    }
     const draft = (await ctx.db.get(written.draftId))!;
     const kind = conversation.platform ?? "imessage";
     const reply = kind === "gmail" ? await gmailReply(ctx, conversation) : null;
@@ -376,7 +380,7 @@ const ROUTES = {
   discard: internal.comma.t3Drafts.discard,
 } as const;
 
-const ERROR_STATUS = { draft_mismatch: 412, no_conversation: 404, user_draft: 409 } as const;
+const ERROR_STATUS = { draft_mismatch: 412, no_conversation: 404, user_draft: 409, agent_draft: 409 } as const;
 
 export const handleT3Drafts = httpAction(async (ctx, request) => {
   const denied = checkT3Auth(request);

@@ -3,9 +3,12 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { PROFILES } from "../../apps/imsg/shared/platform-profile";
 import { api, internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
 import { ALLOWED_EMAIL } from "../_lib/authed";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
+
+import { draftOwner } from "./drafts";
 
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
 afterEach(() => vi.restoreAllMocks());
@@ -221,4 +224,108 @@ test("listDrafts lists every draft newest first and the agent list and delete to
   expect(await t.run((ctx) => ctx.storage.get(storageId))).toBeNull();
   expect((await as.query(api.comma.queries.listDrafts, {})).map((d) => d.conversationId)).toEqual([conversationId]);
   await expect(t.query(api.comma.queries.listDrafts, {})).rejects.toThrow("Unauthorized");
+});
+
+test("draftOwner identifies agent chats and bot item-ID prefixes", () => {
+  const chatId = "chat_123" as Id<"comma_agent_chats">;
+  expect(draftOwner(undefined, chatId)).toBe(`agent:${chatId}`);
+  expect(draftOwner("Pluto PLUTO-12", chatId)).toBe(`agent:${chatId}`);
+  expect(draftOwner("SAV-1")).toBe("bot:SAV");
+  expect(draftOwner("Pluto PLUTO-12")).toBe("bot:PLUTO");
+  expect(draftOwner("AE-28 follow up")).toBe("bot:AE");
+  expect(draftOwner("WV-29")).toBe("bot:WV");
+  expect(draftOwner("TEAM-23")).toBe("bot:TEAM");
+  expect(draftOwner("REC-22")).toBe("bot:REC");
+  expect(draftOwner("UW27-21")).toBe("bot:UW27");
+  expect(draftOwner("Asked about Friday")).toBeNull();
+  expect(draftOwner("2026-12-22 reminder")).toBeNull();
+  expect(draftOwner(undefined)).toBeNull();
+});
+
+test("prepareDraft guards bot-owned drafts against cross-bot and unlabelled overwrites unless forced", async () => {
+  const { t, as, conversationId } = await setup();
+
+  // Bot A places a draft; Bot B cannot overwrite it without force.
+  await t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "Pluto draft", note: "Pluto PLUTO-12" });
+  await expect(
+    t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "Sav draft", note: "SAV-1" }),
+  ).rejects.toThrow("pending agent draft (Pluto PLUTO-12)");
+  expect(await as.query(api.comma.queries.getDraft, { conversationId })).toMatchObject({
+    text: "Pluto draft", note: "Pluto PLUTO-12", source: "agent",
+  });
+
+  // Same bot can update its own draft with the same or another item ID.
+  const sameItem = await t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "Pluto v2", note: "Pluto PLUTO-12" });
+  expect(sameItem.replaced).toBe(true);
+  await t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "Pluto v3", note: "PLUTO-14" });
+  expect(await as.query(api.comma.queries.getDraft, { conversationId })).toMatchObject({ text: "Pluto v3", note: "PLUTO-14" });
+
+  // Unlabelled or freeform draft cannot overwrite a bot-owned draft without force.
+  await expect(
+    t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "Unlabelled" }),
+  ).rejects.toThrow("pending agent draft (PLUTO-14)");
+  await expect(
+    t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "Freeform", note: "Quick follow up" }),
+  ).rejects.toThrow("pending agent draft (PLUTO-14)");
+
+  // Force replaces another bot's draft.
+  const forced = await t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "WV draft", note: "WV-29", force: true });
+  expect(forced.replaced).toBe(true);
+  expect(await as.query(api.comma.queries.getDraft, { conversationId })).toMatchObject({ text: "WV draft", note: "WV-29" });
+
+  // Attachment-only bot draft is also protected.
+  const { storageId } = await stored(t);
+  await t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "", note: "WV-50", attachments: [storageId] });
+  await expect(
+    t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "AE draft", note: "AE-28" }),
+  ).rejects.toThrow("pending agent draft (WV-50)");
+  await expect(
+    t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "TEAM draft", note: "TEAM-23" }),
+  ).rejects.toThrow("pending agent draft (WV-50)");
+});
+
+test("agent chat drafts reject other chats and CLI drafts without force, while the same chat updates in place", async () => {
+  const { t, as, conversationId } = await setup();
+  const chatA = await t.run((ctx) => ctx.db.insert("comma_agent_chats", {
+    conversationId, state: "idle", model: "claude-opus-5-5", effort: "high", createdAt: 1, updatedAt: 1,
+  }));
+  const chatB = await t.run((ctx) => ctx.db.insert("comma_agent_chats", {
+    conversationId, state: "idle", model: "claude-opus-5-5", effort: "high", createdAt: 2, updatedAt: 2,
+  }));
+
+  expect(await t.mutation(internal.comma.agent.agentDraft, { chatId: chatA, conversationId, itemKey: "a1", text: "From chat A" }))
+    .toEqual({ placed: "composer" });
+
+  // Same agent chat can update its own composer draft.
+  expect(await t.mutation(internal.comma.agent.agentDraft, { chatId: chatA, conversationId, itemKey: "a2", text: "From chat A v2" }))
+    .toEqual({ placed: "composer" });
+  expect(await as.query(api.comma.queries.getDraft, { conversationId })).toMatchObject({ text: "From chat A v2", agentChatId: chatA });
+
+  // Another agent chat waits in the pane and leaves chat A's draft intact.
+  expect(await t.mutation(internal.comma.agent.agentDraft, { chatId: chatB, conversationId, itemKey: "b1", text: "From chat B" }))
+    .toEqual({ placed: "pane" });
+  expect(await as.query(api.comma.queries.getDraft, { conversationId })).toMatchObject({ text: "From chat A v2", agentChatId: chatA });
+
+  // External CLI bot cannot overwrite chat A's draft without force.
+  await expect(
+    t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "From SAV", note: "SAV-1" }),
+  ).rejects.toThrow("pending agent draft.");
+  expect(await as.query(api.comma.queries.getDraft, { conversationId })).toMatchObject({ text: "From chat A v2", agentChatId: chatA });
+
+  // With force, CLI replaces it.
+  await t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "From SAV", note: "SAV-1", force: true });
+  expect(await as.query(api.comma.queries.getDraft, { conversationId })).toMatchObject({ text: "From SAV", note: "SAV-1" });
+});
+
+test("attachment-only user draft is still protected from agent overwrite unless forced", async () => {
+  const { t, as, conversationId } = await setup();
+  const { storageId } = await stored(t);
+  await t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "agent", attachments: [storageId] });
+  await as.mutation(api.comma.drafts.setDraft, { conversationId, text: "edited" });
+  await as.mutation(api.comma.drafts.setDraft, { conversationId, text: "" });
+  await expect(
+    t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "agent replacement" }),
+  ).rejects.toThrow("user wrote");
+  await t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "agent replacement", force: true });
+  expect(await as.query(api.comma.queries.getDraft, { conversationId })).toMatchObject({ text: "agent replacement", source: "agent" });
 });
