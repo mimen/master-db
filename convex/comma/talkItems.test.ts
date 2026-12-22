@@ -65,7 +65,17 @@ test("upsert is keyed by bot and item id, and upserting a closed item reopens it
   expect(Object.keys(rows[0]!).filter((key) => ["doneAt", "doneBy", "due"].includes(key))).toEqual([]);
 });
 
-test("upsert rejects a bad due, an empty why or id, an unknown target, and close an unknown item", async () => {
+test("close is idempotent on missing, open, and already-closed items", async () => {
+  const w = await world();
+  expect(await w.t.mutation(internal.comma.talkItems.close, { bot: "uw27", itemId: "nope" })).toEqual({ closed: false, missing: true });
+
+  await w.upsert("A-1", { address: ALEX });
+  expect(await w.t.mutation(internal.comma.talkItems.close, { bot: "acc", itemId: "A-1" })).toEqual({ closed: false, missing: true });
+  expect(await w.t.mutation(internal.comma.talkItems.close, { bot: "uw27", itemId: "A-1" })).toEqual({ closed: true });
+  expect(await w.t.mutation(internal.comma.talkItems.close, { bot: "uw27", itemId: "A-1" })).toEqual({ closed: false });
+});
+
+test("upsert rejects a bad due, an empty why or id, and an unknown target", async () => {
   const w = await world();
   await expect(w.upsert("A-1", { address: ALEX }, { due: "12/08/2026" })).rejects.toThrow("YYYY-MM-DD");
   await expect(w.upsert("A-1", { address: ALEX }, { due: "2026-02-31" })).rejects.toThrow("YYYY-MM-DD");
@@ -75,7 +85,6 @@ test("upsert rejects a bad due, an empty why or id, an unknown target, and close
   await expect(w.upsert(" ", { address: ALEX })).rejects.toThrow("required");
   await expect(w.t.mutation(internal.comma.talkItems.upsert, { bot: "uw27", itemId: "A-1", to: { address: ALEX }, why: " " })).rejects.toThrow("why");
   await expect(w.upsert("A-1", { address: "+15550004444" })).rejects.toThrow("No conversation");
-  await expect(w.t.mutation(internal.comma.talkItems.close, { bot: "uw27", itemId: "nope" })).rejects.toThrow("No talk item");
 });
 
 test("a one-to-one with a known person targets the person; a group or unknown handle targets the conversation", async () => {
