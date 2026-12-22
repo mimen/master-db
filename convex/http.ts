@@ -116,7 +116,7 @@ http.route({ path: "/comma/gmail/push", method: "POST", handler: handleGmailPush
 http.route({ path: "/comma/slack/events", method: "POST", handler: handleSlackEvents });
 
 /**
- * T3 Code's drafts: POST /comma/t3-drafts/<upload-url|prepare|update|send|discard>, Bearer COMMA_T3_SECRET.
+ * T3 Code's drafts: POST /comma/t3-drafts/<upload-url|read|history|status|prepare|update|send|discard>, Bearer COMMA_T3_SECRET.
  * Contracts in convex/comma/t3Drafts.ts.
  */
 http.route({ pathPrefix: "/comma/t3-drafts/", method: "POST", handler: handleT3Drafts });

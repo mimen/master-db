@@ -1,7 +1,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
 
@@ -25,7 +25,7 @@ afterEach(() => {
   else process.env.COMMA_T3_SECRET = previous;
 });
 
-const ROUTES = ["upload-url", "read", "history", "prepare", "update", "send", "discard"] as const;
+const ROUTES = ["upload-url", "read", "history", "status", "prepare", "update", "send", "discard"] as const;
 
 async function setup() {
   const t = convexTest(schema, modules);
@@ -108,7 +108,7 @@ test("read returns only the exact current agent draft without rewriting or sendi
   expect(await call("read", args)).toEqual({ status: 200, body: {
     conversationId, draftId, updatedAt, source: "agent", text: " Exact ", platform: "imessage",
     recipient: { name: args.recipientAddress, address: args.recipientAddress }, path: `/c/${conversationId}`,
-    attachments: [{ filename: "plan.txt" }],
+    attachments: [{ filename: "plan.txt" }], baseline: { messageId: null, at: null }, direct: true,
   } });
   const other = await t.run((ctx) => ctx.db.insert("comma_drafts", { conversationId, text: "other", source: "agent", updatedAt }));
   await t.run((ctx) => ctx.db.delete(other));
@@ -265,4 +265,191 @@ test("displayPhone formats a number for its region", () => {
   expect(displayPhone("4155550142")).toBe("(415) 555-0142");
   expect(displayPhone("+442079460958")).toBe("+44 20 7946 0958");
   expect(displayPhone("12345")).toBe("12345");
+});
+
+describe("what became of a draft", () => {
+  type Row = Partial<Doc<"comma_messages">>;
+  const NONE = { messageId: null, at: null };
+
+  async function drafted(text = "See you at 8") {
+    const base = await setup();
+    const { t, call, conversationId } = base;
+    let guid = 0;
+    const message = (dateCreated: number, row: Row = {}) => t.run((ctx) => ctx.db.insert("comma_messages", {
+      platform: "imessage", guid: `m${++guid}`, conversationId, dateCreated, isFromMe: true, text: "x", edited: false, retracted: false, isGroupEvent: false,
+      mentions: [], attachmentGuids: [], sourceVersion: 0, imessage: { chatGuid: "iMessage;-;+14155550142", service: "iMessage", error: 0, isAssociatedMessage: false }, ...row,
+    }));
+    await message(100, { isFromMe: false });
+    const card = (await call("prepare", { to: conversationId, text })).body as unknown as Prepared & { baseline: { messageId: string; at: number } };
+    const ids = { conversationId, draftId: card.draftId };
+    const send = async (extra: Record<string, unknown> = {}) =>
+      (await call("send", { ...ids, text, baseUpdatedAt: card.updatedAt, clientKey: "k", baseline: card.baseline, ...extra })).body as Record<string, unknown>;
+    const status = async (extra: Record<string, unknown> = {}) =>
+      ((await call("status", { items: [{ key: "c", ...ids, updatedAt: card.updatedAt, clientKey: "k", baseline: card.baseline, ...extra }] })).body.items as Record<string, unknown>[])[0]!;
+    const settle = (clientKey: string, fields: Partial<Doc<"comma_outbox">>, sendState?: "failed" | "notSent") => t.run(async (ctx) => {
+      const row = (await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", clientKey)).unique())!;
+      await ctx.db.patch(row._id, fields);
+      const bubble = await ctx.db.query("comma_messages").withIndex("by_clientKey", (q) => q.eq("clientKey", clientKey)).unique();
+      if (!bubble) return;
+      if (sendState) await ctx.db.patch(bubble._id, { sendState });
+      else if (fields.status === "sent") await ctx.db.delete(bubble._id);
+    });
+    return { ...base, message, card, ids, send, status, settle };
+  }
+
+  test("a card made before this change gets exactly the answers it got before", async () => {
+    const { card, send, call, ids, message, settle } = await drafted();
+    await message(200);
+    expect(card.baseline).toMatchObject({ at: 100 });
+    expect(await send({ baseline: undefined })).toEqual({ status: "queued" });
+    await settle("k", { status: "failed", error: "refused" }, "failed");
+    expect(await send({ baseline: undefined })).toEqual({ status: "queued" });
+    expect((await call("update", { ...ids, text: "late" })).body).toEqual({ status: "gone" });
+    expect((await call("discard", ids)).body).toEqual({ status: "gone" });
+  });
+
+  test("a send is only sent once the platform took it, and delivered once Messages says so", async () => {
+    const { t, send, status, settle, message, call, ids } = await drafted();
+    expect(await status()).toMatchObject({ draft: "current", delivery: null, mine: null, theirs: null, direct: true });
+    expect(await send()).toEqual({ status: "queued" });
+    expect(await status()).toMatchObject({ draft: "gone", delivery: { state: "sending", attempt: 1 }, mine: null });
+    expect(await send()).toMatchObject({ status: "existing", delivery: { state: "sending" } });
+    await settle("k", { status: "sent", resultGuid: "real" });
+    expect(await status()).toMatchObject({ delivery: { state: "sent" } });
+    // Its own copy in the conversation is not the user replying, whether or not Messages kept the key.
+    const row = await message(300, { guid: "real" });
+    expect(await status()).toMatchObject({ delivery: { state: "sent" }, mine: null });
+    await t.run((ctx) => ctx.db.patch(row, { dateDelivered: 400 }));
+    expect(await status()).toMatchObject({ delivery: { state: "delivered", at: 400 } });
+    for (const route of ["update", "discard"]) {
+      expect((await call(route, { ...ids, ...(route === "update" ? { text: "late" } : {}), clientKey: "k" })).body).toMatchObject({ status: "existing", delivery: { state: "delivered" } });
+    }
+  });
+
+  test("a failed send can be tried again once per attempt, with new words, and an uncertain one never", async () => {
+    const { t, send, status, settle, outbox, message } = await drafted();
+    await send();
+    await settle("k", { status: "failed", error: "not sent: nothing picked it up in time" }, "notSent");
+    expect(await status()).toMatchObject({ delivery: { state: "failed", attempt: 1, reason: "Nothing picked it up in time" }, mine: null });
+    expect(await send()).toMatchObject({ status: "existing", delivery: { state: "failed" } });
+    expect(await send({ attempt: 3 })).toMatchObject({ status: "existing" });
+    expect(await send({ attempt: 2, text: "See you at 9" })).toEqual({ status: "queued" });
+    expect(await send({ attempt: 2, text: "See you at 9" })).toMatchObject({ status: "existing", delivery: { state: "sending", attempt: 2 } });
+    expect((await outbox()).map((row) => [row.clientKey, row.payload])).toEqual([
+      ["k", { kind: "send", text: "See you at 8" }], ["k:retry:2", { kind: "send", text: "See you at 9" }],
+    ]);
+    // One bubble: the retry's, in the stranded one's place.
+    expect((await t.run((ctx) => ctx.db.query("comma_messages").collect())).filter((row) => row.sendState).map((row) => row.text)).toEqual(["See you at 9"]);
+    await settle("k:retry:2", { status: "unknown", error: "timed out" }, "failed");
+    expect(await status()).toMatchObject({ delivery: { state: "unknown", attempt: 2 } });
+    expect(await send({ attempt: 3 })).toMatchObject({ status: "existing", delivery: { state: "unknown" } });
+    expect(await outbox()).toHaveLength(2);
+    // Its copy turning up settles it.
+    await message(Date.now(), { text: "See you at 9" });
+    expect(await status()).toMatchObject({ delivery: { state: "sent" } });
+  });
+
+  test("Messages failing a send it had accepted is a failure", async () => {
+    const { send, status, settle, message } = await drafted();
+    await send();
+    await settle("k", { status: "sent", resultGuid: "real" });
+    await message(300, { guid: "real", imessage: { chatGuid: "iMessage;-;+14155550142", service: "iMessage", error: 22, isAssociatedMessage: false } });
+    expect(await status()).toMatchObject({ delivery: { state: "failed", attempt: 1 }, mine: null });
+    expect(await send({ attempt: 2 })).toEqual({ status: "queued" });
+  });
+
+  test("a send already retried in Comma is not sent again from T3", async () => {
+    const { t, send, status, settle, outbox } = await drafted();
+    await send();
+    await settle("k", { status: "failed", error: "refused" }, "failed");
+    await t.run(async (ctx) => {
+      const bubble = await ctx.db.query("comma_messages").withIndex("by_clientKey", (q) => q.eq("clientKey", "k")).unique();
+      await ctx.db.delete(bubble!._id);
+    });
+    expect(await status()).toMatchObject({ delivery: { state: "unknown", reason: "Already retried in Comma" } });
+    expect(await send({ attempt: 2 })).toMatchObject({ status: "existing", delivery: { state: "unknown" } });
+    expect(await outbox()).toHaveLength(1);
+  });
+
+  test("only the files that failed go again", async () => {
+    const { call, conversationId, store, outbox, t } = await setup();
+    const files = await Promise.all(["a", "b"].map(async (name) => ({ storageId: await store(name), filename: `${name}.txt`, mimeType: "text/plain" })));
+    const card = (await call("prepare", { to: conversationId, text: "here", attachments: files })).body as unknown as Prepared;
+    const args = { conversationId, draftId: card.draftId, text: "here", baseUpdatedAt: card.updatedAt, clientKey: "f", baseline: NONE };
+    await call("send", args);
+    await t.run(async (ctx) => {
+      const [a, b] = await ctx.db.query("comma_outbox").collect();
+      await ctx.db.patch(a!._id, { status: "sent" });
+      await ctx.db.patch(b!._id, { status: "failed", error: "refused" });
+    });
+    expect((await call("send", { ...args, attempt: 2 })).body).toEqual({ status: "queued" });
+    expect((await outbox()).map((row) => row.clientKey)).toEqual(["f", "f:1", "f:1:retry:2"]);
+    expect((await call("send", { ...args, attempt: 2 })).body).toMatchObject({ status: "existing", delivery: { state: "sending", attempt: 2 } });
+  });
+
+  test("nothing goes into a conversation that moved on until the card says so", async () => {
+    const { send, status, message, drafts, outbox } = await drafted();
+    await message(200, { isFromMe: false, sender: { address: "+14155550142", name: "Alex" } });
+    expect(await status()).toMatchObject({ draft: "current", mine: null, theirs: { at: 200, senderName: "Alex" } });
+    expect(await send()).toEqual({ status: "conversation_changed", by: "them", at: 200, senderName: "Alex" });
+    await message(300);
+    expect(await status()).toMatchObject({ mine: { at: 300 }, theirs: { at: 200 } });
+    expect(await send()).toEqual({ status: "conversation_changed", by: "me", at: 300 });
+    expect(await outbox()).toEqual([]);
+    expect(await drafts()).toHaveLength(1);
+    expect(await send({ allowChanged: true })).toEqual({ status: "queued" });
+  });
+
+  test.each<[string, number, Row]>([
+    ["an old message that synced late", 50, {}],
+    ["a reaction Comma could not fold", 200, { imessage: { chatGuid: "c", service: "iMessage", error: 0, isAssociatedMessage: true } }],
+    ["an unsent message", 200, { retracted: true }],
+    ["a group event", 200, { isGroupEvent: true }],
+    ["a message that failed", 200, { imessage: { chatGuid: "c", service: "iMessage", error: 22, isAssociatedMessage: false } }],
+    ["a send stuck in Comma", 200, { sendState: "failed" }],
+    ["a scheduled message firing", 200, { clientKey: "scheduled-1" }],
+  ])("%s is not a reply", async (_, at, row) => {
+    const { send, status, message } = await drafted();
+    await message(at, row);
+    expect(await status()).toMatchObject({ mine: null, theirs: null });
+    expect(await send()).toEqual({ status: "queued" });
+  });
+
+  test("the draft going out from Comma's own composer counts as the user's reply at once", async () => {
+    const { t, card, status, message } = await drafted();
+    await message(200, { sendState: "queued", clientKey: "composer" });
+    expect(await status()).toMatchObject({ draft: "current", mine: null });
+    await t.run((ctx) => ctx.db.delete(card.draftId));
+    expect(await status()).toMatchObject({ draft: "gone", mine: { at: 200 }, delivery: null });
+  });
+
+  test("a newer agent draft replaces the card; the user's edit in Comma only marks it edited", async () => {
+    const { t, card, status, call, conversationId } = await drafted();
+    await t.run((ctx) => ctx.db.patch(card.draftId, { text: "mine", source: "user", updatedAt: card.updatedAt + 5 }));
+    expect(await status()).toMatchObject({ draft: "current", edited: true });
+    vi.spyOn(Date, "now").mockReturnValue(card.updatedAt + 10);
+    await call("prepare", { to: conversationId, text: "another bot's", force: true });
+    expect(await status()).toMatchObject({ draft: "replaced", edited: false });
+  });
+
+  test("read counts what came in after the draft was written, and a channel is never direct", async () => {
+    const { t, card, call, ids, message, conversationId, status } = await drafted();
+    await message(card.updatedAt + 1_000, { isFromMe: false });
+    const read = (await call("read", { ...ids, updatedAt: card.updatedAt, recipientAddress: "(415) 555-0142" })).body;
+    expect(read.baseline).toEqual(card.baseline);
+    await t.run((ctx) => ctx.db.patch(conversationId, { kind: "channel" }));
+    expect((await status()).direct).toBe(false);
+  });
+
+  test("status answers a full batch in order, and one unknown card fails no other", async () => {
+    const { call, ids, card } = await drafted();
+    const items = Array.from({ length: 200 }, (_, i) => ({ key: String(i), ...ids, ...(i === 7 ? { conversationId: "nope" } : {}), baseline: card.baseline }));
+    const { status, body } = await call("status", { items });
+    expect(status).toBe(200);
+    const answers = body.items as { key: string; draft: string }[];
+    expect(answers.map((item) => item.key)).toEqual(items.map((item) => item.key));
+    expect(answers.filter((item) => item.draft === "gone").map((item) => item.key)).toEqual(["7"]);
+    expect((await call("status", { items: [...items, items[0]] })).status).toBe(400);
+    expect((await call("status", {})).status).toBe(400);
+  });
 });

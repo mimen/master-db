@@ -8059,10 +8059,18 @@ export declare const internal: {
         "mutation",
         "internal",
         {
+          clientKey?: string;
           conversationId: Id<"comma_conversations">;
           draftId: Id<"comma_drafts">;
         },
-        { status: "gone" } | { status: "discarded" }
+        | { status: "gone" }
+        | { delivery: {
+              at: number;
+              attempt: number;
+              reason?: string;
+              state: "sending" | "sent" | "delivered" | "failed" | "unknown";
+            }; status: "existing" }
+        | { status: "discarded" }
       >;
       history: FunctionReference<
         "query",
@@ -8103,7 +8111,9 @@ export declare const internal: {
         | { error: "no_conversation" | "user_draft" }
         | {
             attachments: Array<{ filename: string }>;
+            baseline: { at: number | null; messageId: string | null };
             conversationId: Id<"comma_conversations">;
+            direct: boolean;
             draftId: Id<"comma_drafts">;
             path: string;
             platform: "imessage" | "slack" | "gmail";
@@ -8124,7 +8134,9 @@ export declare const internal: {
         | { error: "draft_mismatch" }
         | {
             attachments: Array<{ filename: string }>;
+            baseline: { at: number | null; messageId: string | null };
             conversationId: Id<"comma_conversations">;
+            direct: boolean;
             draftId: Id<"comma_drafts">;
             path: string;
             platform: "imessage" | "slack" | "gmail";
@@ -8139,7 +8151,10 @@ export declare const internal: {
         "mutation",
         "internal",
         {
+          allowChanged?: boolean;
+          attempt?: number;
           baseUpdatedAt: number;
+          baseline?: { at: number | null; messageId: string | null };
           clientKey: string;
           conversationId: Id<"comma_conversations">;
           draftId: Id<"comma_drafts">;
@@ -8147,18 +8162,68 @@ export declare const internal: {
           text: string;
         },
         | { status: "gone" }
+        | { delivery: {
+              at: number;
+              attempt: number;
+              reason?: string;
+              state: "sending" | "sent" | "delivered" | "failed" | "unknown";
+            }; status: "existing" }
         | { status: "queued" }
         | { status: "changed"; text: string; updatedAt: number }
+        | {
+            at: number;
+            by: "me" | "them";
+            senderName?: string;
+            status: "conversation_changed";
+          }
+      >;
+      status: FunctionReference<
+        "query",
+        "internal",
+        {
+          items: Array<{
+            baseline?: { at: number | null; messageId: string | null };
+            clientKey?: string;
+            conversationId: string;
+            draftId: string;
+            key: string;
+            updatedAt?: number;
+          }>;
+        },
+        {
+          items: Array<{
+            delivery: {
+              at: number;
+              attempt: number;
+              reason?: string;
+              state: "sending" | "sent" | "delivered" | "failed" | "unknown";
+            } | null;
+            direct: boolean;
+            draft: "current" | "replaced" | "gone";
+            edited: boolean;
+            key: string;
+            mine: { at: number } | null;
+            theirs: { at: number; senderName: string } | null;
+          }>;
+        }
       >;
       update: FunctionReference<
         "mutation",
         "internal",
         {
+          clientKey?: string;
           conversationId: Id<"comma_conversations">;
           draftId: Id<"comma_drafts">;
           text: string;
         },
-        { status: "gone" } | { status: "saved"; updatedAt: number }
+        | { status: "gone" }
+        | { delivery: {
+              at: number;
+              attempt: number;
+              reason?: string;
+              state: "sending" | "sent" | "delivered" | "failed" | "unknown";
+            }; status: "existing" }
+        | { status: "saved"; updatedAt: number }
       >;
     };
     talkItems: {

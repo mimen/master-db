@@ -4,9 +4,10 @@ import { parsePhoneNumberFromString } from "libphonenumber-js";
 import { formatPhone, normalizePhone, parseHandle } from "../../apps/imsg/shared/address";
 import { parseTarget } from "../../apps/imsg/shared/draft-target";
 import { mailboxSelf, mailboxText, replyRecipients, replySubject, replyTargetOf } from "../../apps/imsg/shared/email-reply";
+import { pendingGuid } from "../../apps/imsg/shared/pending-send";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { httpAction, internalMutation, internalQuery, type QueryCtx } from "../_generated/server";
+import { httpAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { constantTimeEqual } from "../_lib/constantTimeEqual";
 import { jsonResponse } from "../_lib/http";
 import { personName } from "../identity/names";
@@ -14,17 +15,20 @@ import { emailAttachment, platform, type CommaOutboxPayload } from "../schema/co
 
 import { settleDraftChat } from "./agent";
 import { conversationPeople } from "./conversationInfo";
-import { findConversation } from "./conversationLookup";
+import { findConversation, findMessage } from "./conversationLookup";
 import { recordedAttachments, recordUploadRow, writeAgentDraft } from "./drafts";
 import { enqueueCommand } from "./enqueue";
+import { scopeOf } from "./messageShape";
 import { resolveConversationNames } from "./names";
 import { listReader, messagePage } from "./queries";
 import { slackNames } from "./slackPeople";
+import { baseline, baselineOf, delivery, isDirect, messagesSince, overall, partKey, partsOf, type Part } from "./t3DraftState";
 
 /**
  * T3 Code's window onto Comma drafts: an agent there places a draft, and the user edits, sends or discards it from a
- * card in T3. POST /comma/t3-drafts/<upload-url|read|history|prepare|update|send|discard>, Bearer COMMA_T3_SECRET. Each write is
- * one internal mutation, and a send queues exactly what Comma's composer would.
+ * card in T3. POST /comma/t3-drafts/<upload-url|read|history|status|prepare|update|send|discard>, Bearer COMMA_T3_SECRET. Each write is
+ * one internal mutation, and a send queues exactly what Comma's composer would. T3 and Comma update separately, so a
+ * request without the newer fields gets the answers it got before them.
  */
 
 type Conversation = Doc<"comma_conversations">;
@@ -72,11 +76,12 @@ async function currentDraft(ctx: QueryCtx, conversationId: Id<"comma_conversatio
 }
 
 const GONE = v.object({ status: v.literal("gone") });
+const EXISTING = v.object({ status: v.literal("existing"), delivery });
 
 const cardFields = {
   conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), updatedAt: v.number(), platform,
   recipient: v.object({ name: v.string(), address: v.string() }), subject: v.optional(v.string()),
-  attachments: v.array(v.object({ filename: v.string() })), path: v.string(),
+  attachments: v.array(v.object({ filename: v.string() })), path: v.string(), baseline, direct: v.boolean(),
 };
 
 export const read = internalQuery({
@@ -103,7 +108,7 @@ export const read = internalQuery({
       platform: conversation.platform ?? "imessage", recipient,
       ...(reply ? { subject: reply.subject } : {}),
       attachments: (draft.attachments ?? []).map(({ filename }) => ({ filename })),
-      path: `/c/${conversationId}`,
+      path: `/c/${conversationId}`, baseline: await baselineOf(ctx, conversationId, draft.updatedAt), direct: isDirect(conversation),
     };
   },
 });
@@ -180,18 +185,24 @@ export const prepare = internalMutation({
       recipient: await recipientOf(ctx, conversation, reply?.to[0]?.address),
       ...(reply ? { subject: reply.subject } : {}),
       attachments: attachments.map(({ filename }) => ({ filename })),
-      path: `/c/${conversation._id}`,
+      path: `/c/${conversation._id}`, baseline: await baselineOf(ctx, conversation._id), direct: isDirect(conversation),
     };
   },
 });
 
+/** A draft that is missing because it was sent: what became of the send. */
+async function sentAlready(ctx: QueryCtx, clientKey: string | undefined) {
+  const state = clientKey ? overall(await partsOf(ctx, clientKey)) : null;
+  return state ? { status: "existing" as const, delivery: state } : { status: "gone" as const };
+}
+
 /** An edit in T3 is the user's, as the composer's setDraft is. Clearing the text keeps the row, so the card stays live. */
 export const update = internalMutation({
-  args: { conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), text: v.string() },
-  returns: v.union(GONE, v.object({ status: v.literal("saved"), updatedAt: v.number() })),
-  handler: async (ctx, { conversationId, draftId, text }) => {
+  args: { conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), text: v.string(), clientKey: v.optional(v.string()) },
+  returns: v.union(GONE, EXISTING, v.object({ status: v.literal("saved"), updatedAt: v.number() })),
+  handler: async (ctx, { conversationId, draftId, text, clientKey }) => {
     const draft = await currentDraft(ctx, conversationId, draftId);
-    if (!draft) return { status: "gone" as const };
+    if (!draft) return await sentAlready(ctx, clientKey);
     if (draft.text === text) return { status: "saved" as const, updatedAt: draft.updatedAt };
     const updatedAt = Date.now();
     await ctx.db.patch(draft._id, { text, updatedAt, source: "user" });
@@ -223,28 +234,66 @@ async function composerPayloads(ctx: QueryCtx, conversation: Conversation, draft
   }));
 }
 
+/** Queues each part that failed again under its next key, with the card's current words. */
+async function retryFailed(ctx: MutationCtx, conversationId: Id<"comma_conversations">, clientKey: string, parts: Part[], text: string, subject?: string): Promise<void> {
+  const words = text.trim();
+  for (const { row, part, delivery: { state, attempt } } of parts) {
+    if (state !== "failed") continue;
+    let payload = row.payload;
+    if (payload.kind === "send") {
+      if (!words) throw new ConvexError("A send needs text or an attachment");
+      const { email } = payload;
+      payload = { ...payload, text: email ? text : words, ...(email ? { email: { ...email, subject: (subject ?? email.subject).trim() } } : {}) };
+    } else if (payload.kind === "sendAttachment" && part === 0) {
+      payload = { ...payload, caption: words || undefined };
+    }
+    // The new send's bubble takes the stranded one's place, as Comma's own retry does.
+    const stranded = await findMessage(ctx, scopeOf(row.route ?? {}), pendingGuid(row.clientKey));
+    if (stranded) await ctx.db.delete(stranded._id);
+    await enqueueCommand(ctx, { clientKey: partKey(clientKey, part, attempt + 1), conversationId, payload });
+  }
+}
+
 /**
  * Sends the draft as the composer would, then takes it away and settles the agent chat that wrote it, as the
- * composer's send does. Idempotent on clientKey: a retry of a send that went answers "queued" and sends nothing.
+ * composer's send does. Idempotent on clientKey: a repeat sends nothing. A caller that passes the draft's `baseline`
+ * learns what became of the earlier send, may retry a failed one as the next `attempt`, and is refused when somebody
+ * wrote in the conversation since, unless it says `allowChanged`.
  */
 export const send = internalMutation({
   args: {
     conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), text: v.string(), subject: v.optional(v.string()),
     baseUpdatedAt: v.number(), clientKey: v.string(),
+    baseline: v.optional(baseline), allowChanged: v.optional(v.boolean()), attempt: v.optional(v.number()),
   },
   returns: v.union(
-    GONE, v.object({ status: v.literal("queued") }), v.object({ status: v.literal("changed"), text: v.string(), updatedAt: v.number() }),
+    GONE, EXISTING, v.object({ status: v.literal("queued") }), v.object({ status: v.literal("changed"), text: v.string(), updatedAt: v.number() }),
+    v.object({ status: v.literal("conversation_changed"), by: v.union(v.literal("me"), v.literal("them")), at: v.number(), senderName: v.optional(v.string()) }),
   ),
-  handler: async (ctx, { conversationId, draftId, text, subject, baseUpdatedAt, clientKey }) => {
-    const sent = await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", clientKey)).unique();
-    if (sent) return { status: "queued" as const };
-    const draft = await currentDraft(ctx, conversationId, draftId);
-    if (!draft) return { status: "gone" as const };
-    if (draft.updatedAt > baseUpdatedAt) return { status: "changed" as const, text: draft.text, updatedAt: draft.updatedAt };
+  handler: async (ctx, { conversationId, draftId, text, subject, baseUpdatedAt, clientKey, baseline: from, allowChanged, attempt = 1 }) => {
+    const parts = await partsOf(ctx, clientKey);
+    const earlier = overall(parts);
+    if (earlier && !from) return { status: "queued" as const };
+    const retrying = earlier?.state === "failed" && attempt === earlier.attempt + 1;
+    if (earlier && !retrying) return { status: "existing" as const, delivery: earlier };
+    const draft = retrying ? null : await currentDraft(ctx, conversationId, draftId);
+    if (!retrying) {
+      if (!draft) return { status: "gone" as const };
+      if (draft.updatedAt > baseUpdatedAt) return { status: "changed" as const, text: draft.text, updatedAt: draft.updatedAt };
+    }
+    if (from && !allowChanged) {
+      const { mine, theirs } = await messagesSince(ctx, conversationId, from, { clientKey, inFlight: true, address: displayAddress });
+      if (mine) return { status: "conversation_changed" as const, by: "me" as const, at: mine.at };
+      if (theirs) return { status: "conversation_changed" as const, by: "them" as const, ...theirs };
+    }
+    if (!draft) {
+      await retryFailed(ctx, conversationId, clientKey, parts, text, subject);
+      return { status: "queued" as const };
+    }
     const conversation = (await ctx.db.get(conversationId))!;
     const payloads = await composerPayloads(ctx, conversation, draft, text, subject);
     for (const [index, payload] of payloads.entries()) {
-      await enqueueCommand(ctx, { clientKey: index === 0 ? clientKey : `${clientKey}:${index}`, conversationId, payload });
+      await enqueueCommand(ctx, { clientKey: partKey(clientKey, index), conversationId, payload });
     }
     await settleDraftChat(ctx, draft);
     await ctx.db.delete(draft._id);
@@ -254,15 +303,49 @@ export const send = internalMutation({
 
 /** The composer's discard: the draft goes, and nothing else changes. */
 export const discard = internalMutation({
-  args: { conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts") },
-  returns: v.union(GONE, v.object({ status: v.literal("discarded") })),
-  handler: async (ctx, { conversationId, draftId }) => {
+  args: { conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), clientKey: v.optional(v.string()) },
+  returns: v.union(GONE, EXISTING, v.object({ status: v.literal("discarded") })),
+  handler: async (ctx, { conversationId, draftId, clientKey }) => {
     const draft = await currentDraft(ctx, conversationId, draftId);
-    if (!draft) return { status: "gone" as const };
+    if (!draft) return await sentAlready(ctx, clientKey);
     await ctx.db.delete(draft._id);
     return { status: "discarded" as const };
   },
 });
+
+const statusItem = v.object({
+  key: v.string(), conversationId: v.string(), draftId: v.string(), updatedAt: v.optional(v.number()),
+  clientKey: v.optional(v.string()), baseline: v.optional(baseline),
+});
+
+/** Where each card's draft, send and conversation stand. A card Comma knows nothing about answers as gone and fails no other. */
+export const status = internalQuery({
+  args: { items: v.array(statusItem) },
+  returns: v.object({ items: v.array(v.object({
+    key: v.string(), draft: v.union(v.literal("current"), v.literal("replaced"), v.literal("gone")), edited: v.boolean(), direct: v.boolean(),
+    delivery: v.union(delivery, v.null()), mine: v.union(v.object({ at: v.number() }), v.null()),
+    theirs: v.union(v.object({ at: v.number(), senderName: v.string() }), v.null()),
+  })) }),
+  handler: async (ctx, { items }) => ({ items: await Promise.all(items.map(async ({ key, updatedAt, clientKey, baseline: from, ...ids }) => {
+    const conversationId = ctx.db.normalizeId("comma_conversations", ids.conversationId);
+    const conversation = conversationId ? await ctx.db.get(conversationId) : null;
+    if (!conversation) return { key, draft: "gone" as const, edited: false, direct: false, delivery: null, mine: null, theirs: null };
+    const now = await ctx.db.query("comma_drafts").withIndex("by_conversationId", (q) => q.eq("conversationId", conversation._id)).unique();
+    const moved = now !== null && updatedAt !== undefined && now.updatedAt > updatedAt;
+    // An agent's new draft reuses the row, so a newer version by an agent is another draft; by the user, an edit.
+    const draft = !now ? "gone" as const : now._id !== ids.draftId || (moved && now.source === "agent") ? "replaced" as const : "current" as const;
+    return {
+      key, draft, edited: draft === "current" && moved, direct: isDirect(conversation),
+      delivery: clientKey ? overall(await partsOf(ctx, clientKey)) : null,
+      // Comma's composer takes the draft as it sends, before the message lands.
+      ...(from ? await messagesSince(ctx, conversation._id, from, { clientKey, inFlight: draft !== "current", address: displayAddress }) : { mine: null, theirs: null }),
+    };
+  })) }),
+});
+
+/** Emails carry their HTML, so a full batch is read a few cards at a time to stay under one query's read limit. */
+const STATUS_ITEMS = 200;
+const STATUS_ITEMS_PER_QUERY = 10;
 
 export function checkT3Auth(request: Request): Response | null {
   const expected = process.env.COMMA_T3_SECRET;
@@ -286,7 +369,7 @@ export const handleT3Drafts = httpAction(async (ctx, request) => {
   if (denied) return denied;
   const route = new URL(request.url).pathname.replace(/^\/comma\/t3-drafts\//, "");
   if (route === "upload-url") return jsonResponse({ uploadUrl: await ctx.runMutation(internal.comma.drafts.generateUploadUrl, {}) });
-  if (route !== "read" && route !== "history" && !Object.prototype.hasOwnProperty.call(ROUTES, route)) return jsonResponse({ error: "not_found" }, 404);
+  if (route !== "read" && route !== "history" && route !== "status" && !Object.prototype.hasOwnProperty.call(ROUTES, route)) return jsonResponse({ error: "not_found" }, 404);
   let body: unknown;
   try {
     body = await request.json();
@@ -297,7 +380,13 @@ export const handleT3Drafts = httpAction(async (ctx, request) => {
   try {
     // Each function's arg validator is the schema check for `body`.
     if (route === "history") result = await ctx.runQuery(internal.comma.t3Drafts.history, body as never);
-    else if (route === "read") result = await ctx.runQuery(internal.comma.t3Drafts.read, body as never);
+    else if (route === "status") {
+      const { items } = body as { items: { key: string }[] };
+      if (!Array.isArray(items) || items.length > STATUS_ITEMS) return jsonResponse({ error: `items must be a list of at most ${STATUS_ITEMS}` }, 400);
+      const batches = Array.from({ length: Math.ceil(items.length / STATUS_ITEMS_PER_QUERY) }, (_, i) => items.slice(i * STATUS_ITEMS_PER_QUERY, (i + 1) * STATUS_ITEMS_PER_QUERY));
+      const answers = await Promise.all(batches.map((batch) => ctx.runQuery(internal.comma.t3Drafts.status, { items: batch as never })));
+      result = { items: answers.flatMap((answer) => answer.items) };
+    } else if (route === "read") result = await ctx.runQuery(internal.comma.t3Drafts.read, body as never);
     else result = await ctx.runMutation(ROUTES[route as keyof typeof ROUTES], body as never);
   } catch (error) {
     // A ConvexError is the platform refusing the send, as the composer would show it; anything else is a bad body.
