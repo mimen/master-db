@@ -24,14 +24,10 @@ export function deriveGlobalStyle(messages: string[]): string {
   if (messages.length === 0) return "";
   const lengths = messages.map((message) => message.length).sort((a, b) => a - b);
   const median = lengths[Math.floor(lengths.length / 2)] ?? 0;
-  const lowercase = ratio(messages, (message) => message === message.toLowerCase());
-  const noTerminal = ratio(messages, (message) => !/[.!?]$/.test(message.trim()));
   const exclamations = ratio(messages, (message) => message.includes("!"));
   const emoji = ratio(messages, containsEmoji);
   return [
     `Typical sent message length is about ${median} characters.`,
-    `${percent(lowercase)} are entirely lowercase.`,
-    `${percent(noTerminal)} omit terminal punctuation.`,
     `Exclamation marks appear in ${percent(exclamations)}; emoji appear in ${percent(emoji)}.`,
     "Match these aggregate tendencies without copying content from other conversations.",
   ].join(" ");
@@ -46,7 +42,6 @@ export function deriveEditRules(rows: SuggestionFeedbackRow[]): string[] {
     if (final.length <= suggested.length * 0.75) bump(counts, "Prefer drafts roughly 25% shorter.");
     if (suggested.includes("!") && !final.includes("!")) bump(counts, "Avoid exclamation marks.");
     if (containsEmoji(suggested) && !containsEmoji(final)) bump(counts, "Do not add emoji unless the thread makes it necessary.");
-    if (final === final.toLowerCase() && suggested !== suggested.toLowerCase()) bump(counts, "Keep text lowercase-casual.");
   }
   return [...counts.entries()]
     .filter(([, count]) => count >= 3)

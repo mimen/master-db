@@ -17,6 +17,12 @@ describe("voice profile", () => {
     expect(profile).not.toContain("send it over");
   });
 
+  test("never learns his lowercase or missing punctuation", () => {
+    expect(deriveGlobalStyle(["yeah i'm down", "what time"])).not.toMatch(/lowercase|punctuation/);
+    const rows = ["1", "2", "3"].map((id) => row(id, "What time works?", "what time works"));
+    expect(deriveEditRules(rows)).toEqual([]);
+  });
+
   test("learns only recurring edit tendencies", () => {
     const rows = [
       row("1", "yeah what time works?", "what time works?"),
