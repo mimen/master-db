@@ -790,7 +790,12 @@ export declare const api: {
             | { kind: "markRead"; messageGuid?: string }
             | { kind: "rename"; name: string }
             | { kind: "schedule"; sendAt: number; text: string }
-            | { addresses: Array<string>; kind: "createChat"; text: string }
+            | {
+                addresses: Array<string>;
+                kind: "createChat";
+                service?: "iMessage" | "SMS";
+                text: string;
+              }
             | {
                 caption?: string;
                 filename: string;
@@ -1271,7 +1276,7 @@ export declare const api: {
                   text: string;
                 };
                 participants: Array<string>;
-                service: "iMessage";
+                service: "iMessage" | "SMS";
               }
             | {
                 kind: "schedule";
@@ -1466,7 +1471,12 @@ export declare const api: {
             | { kind: "markRead"; messageGuid?: string }
             | { kind: "rename"; name: string }
             | { kind: "schedule"; sendAt: number; text: string }
-            | { addresses: Array<string>; kind: "createChat"; text: string }
+            | {
+                addresses: Array<string>;
+                kind: "createChat";
+                service?: "iMessage" | "SMS";
+                text: string;
+              }
             | {
                 caption?: string;
                 filename: string;
@@ -1936,7 +1946,7 @@ export declare const api: {
                   text: string;
                 };
                 participants: Array<string>;
-                service: "iMessage";
+                service: "iMessage" | "SMS";
               }
             | {
                 kind: "schedule";
@@ -5767,7 +5777,12 @@ export declare const internal: {
             | { kind: "markRead"; messageGuid?: string }
             | { kind: "rename"; name: string }
             | { kind: "schedule"; sendAt: number; text: string }
-            | { addresses: Array<string>; kind: "createChat"; text: string }
+            | {
+                addresses: Array<string>;
+                kind: "createChat";
+                service?: "iMessage" | "SMS";
+                text: string;
+              }
             | {
                 caption?: string;
                 filename: string;
@@ -6237,7 +6252,7 @@ export declare const internal: {
                   text: string;
                 };
                 participants: Array<string>;
-                service: "iMessage";
+                service: "iMessage" | "SMS";
               }
             | {
                 kind: "schedule";
@@ -6765,7 +6780,7 @@ export declare const internal: {
                   text: string;
                 };
                 participants: Array<string>;
-                service: "iMessage";
+                service: "iMessage" | "SMS";
               }
             | {
                 kind: "schedule";
@@ -6954,7 +6969,12 @@ export declare const internal: {
             | { kind: "markRead"; messageGuid?: string }
             | { kind: "rename"; name: string }
             | { kind: "schedule"; sendAt: number; text: string }
-            | { addresses: Array<string>; kind: "createChat"; text: string }
+            | {
+                addresses: Array<string>;
+                kind: "createChat";
+                service?: "iMessage" | "SMS";
+                text: string;
+              }
             | {
                 caption?: string;
                 filename: string;
@@ -7424,7 +7444,7 @@ export declare const internal: {
                   text: string;
                 };
                 participants: Array<string>;
-                service: "iMessage";
+                service: "iMessage" | "SMS";
               }
             | {
                 kind: "schedule";

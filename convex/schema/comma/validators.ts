@@ -543,7 +543,7 @@ export const coreMessagingPayload = v.union(
   flagPayload("markRead"),
   renamePayload,
   schedulePayload,
-  v.object({ kind: v.literal("createChat"), addresses: v.array(v.string()), text: v.string() }),
+  v.object({ kind: v.literal("createChat"), addresses: v.array(v.string()), text: v.string(), service: v.optional(v.union(v.literal("iMessage"), v.literal("SMS"))) }),
   v.object({ kind: v.literal("sendAttachment"), storageId: v.id("_storage"), filename: v.string(), mimeType: v.string(), caption: v.optional(v.string()), isAudioMessage: v.boolean() }),
   v.object({ kind: v.literal("typing"), active: v.boolean(), expiresAt: v.number() }),
 );
@@ -693,7 +693,7 @@ export const commandResult = v.union(
   messageResult("send"), v.object({ kind: v.literal("send"), guid: v.string(), slack: slackMessage }),
   v.object({ kind: v.literal("send"), guid: v.string(), gmail: gmailMessageValue }),
   v.object({ kind: v.literal("sendEmail"), guid: v.string(), gmail: gmailMessageValue }), messageResult("sendContact"), messageResult("sendAttachment"), messageResult("createFaceTimeLink"),
-  v.object({ kind: v.literal("createChat"), conversationId: v.optional(v.id("comma_conversations")), chatGuid: v.string(), service: v.literal("iMessage"), isGroup: v.boolean(), participants: v.array(v.string()), message: commandMessage }),
+  v.object({ kind: v.literal("createChat"), conversationId: v.optional(v.id("comma_conversations")), chatGuid: v.string(), service: v.union(v.literal("iMessage"), v.literal("SMS")), isGroup: v.boolean(), participants: v.array(v.string()), message: commandMessage }),
   v.object({ kind: v.literal("schedule"), scheduled: commandScheduled }),
   v.object({ kind: v.literal("editScheduled"), scheduled: commandScheduled }),
   v.object({ kind: v.literal("transcribe"), transcript: transcriptState }),

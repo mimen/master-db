@@ -367,6 +367,113 @@ test("global/new-chat commands enqueue without a conversation; other kinds requi
   await expect(as.mutation(api.comma.outbox.enqueue, { clientKey: "missing", conversationId: c, payload: send })).rejects.toThrow("Conversation not found");
 });
 
+describe("createChat service", () => {
+  const createChatMessage = (chatGuid: string, service: "iMessage" | "SMS") => ({
+    guid: `msg-${service}`,
+    chatGuid,
+    text: "hello",
+    dateCreated: 1000,
+    dateRead: null,
+    dateDelivered: null,
+    isFromMe: true,
+    service,
+    sender: null,
+    attachments: [],
+    special: null,
+    sendEffect: null,
+    reactions: [],
+    replyToGuid: null,
+    replyToPreview: null,
+    replyToFromMe: null,
+    isGroupEvent: false,
+    error: 0,
+    edited: false,
+    retracted: false,
+  });
+
+  test("enqueue accepts createChat with SMS, iMessage, and omitted service", async () => {
+    const { t, as } = await setup();
+    const cases = [
+      { key: "create-sms", payload: { kind: "createChat" as const, addresses: ["+15550002222"], text: "hi", service: "SMS" as const }, expected: "SMS" },
+      { key: "create-imessage", payload: { kind: "createChat" as const, addresses: ["+15550002222"], text: "hi", service: "iMessage" as const }, expected: "iMessage" },
+      { key: "create-default", payload: { kind: "createChat" as const, addresses: ["+15550002222"], text: "hi" }, expected: undefined },
+    ];
+    for (const { key, payload, expected } of cases) {
+      const id = await as.mutation(api.comma.outbox.enqueue, { clientKey: key, payload });
+      const row = await t.run((ctx) => ctx.db.get(id));
+      expect(row?.lane).toBe("imessage");
+      expect(row?.conversationId).toBeUndefined();
+      expect(row?.payload).toEqual(payload);
+      expect(row?.payload.kind === "createChat" ? row.payload.service : "wrong").toBe(expected);
+    }
+    await expect(
+      as.mutation(api.comma.outbox.enqueue, {
+        clientKey: "create-invalid",
+        payload: { kind: "createChat", addresses: ["+15550002222"], text: "hi", service: "RCS" } as never,
+      }),
+    ).rejects.toThrow();
+  });
+
+  test.each(["SMS", "iMessage"] as const)("completeOutbox accepts a createChat result with service %s", async (service) => {
+    const { t, as } = await setup();
+    const clientKey = `create-result-${service}`;
+    const commandId = await as.mutation(api.comma.outbox.enqueue, {
+      clientKey,
+      payload: { kind: "createChat", addresses: ["+15550002222"], text: "hello", service },
+    });
+    const [claim] = await t.mutation(internal.comma.outbox.claimOutbox, { now: 1000, leaseMs: 1000, limit: 1, lane: "imessage" });
+    const chatGuid = `${service};-;+15550002222`;
+    const result = {
+      kind: "createChat" as const,
+      chatGuid,
+      service,
+      isGroup: false,
+      participants: ["+15550002222"],
+      message: createChatMessage(chatGuid, service),
+    };
+    expect(
+      await t.mutation(internal.comma.outbox.completeOutbox, {
+        clientKey,
+        claimToken: claim!.claimToken!,
+        status: "sent",
+        resultGuid: result.message.guid,
+        result,
+      }),
+    ).toBe(true);
+    expect(await as.query(api.comma.outbox.getCommand, { commandId })).toMatchObject({
+      commandId,
+      clientKey,
+      status: "sent",
+      result: { kind: "createChat", chatGuid, service },
+    });
+  });
+
+  test("completeOutbox rejects a createChat result with an invalid service", async () => {
+    const { t, as } = await setup();
+    const clientKey = "create-result-invalid";
+    await as.mutation(api.comma.outbox.enqueue, {
+      clientKey,
+      payload: { kind: "createChat", addresses: ["+15550002222"], text: "hello" },
+    });
+    const [claim] = await t.mutation(internal.comma.outbox.claimOutbox, { now: 1000, leaseMs: 1000, limit: 1, lane: "imessage" });
+    await expect(
+      t.mutation(internal.comma.outbox.completeOutbox, {
+        clientKey,
+        claimToken: claim!.claimToken!,
+        status: "sent",
+        result: {
+          kind: "createChat",
+          chatGuid: "RCS;-;+15550002222",
+          service: "RCS",
+          isGroup: false,
+          participants: ["+15550002222"],
+          message: createChatMessage("RCS;-;+15550002222", "SMS"),
+        } as never,
+      }),
+    ).rejects.toThrow();
+  });
+});
+
 test("getCommand authenticates and returns only the receipt, including validated typed results", async () => {
   const { t, as, c } = await setup();
   const commandId = await as.mutation(api.comma.outbox.enqueue, { clientKey: "typed", conversationId: c, payload: { kind: "markRead" } });
