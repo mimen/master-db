@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
+import { personName } from "../identity/names";
 
 import { findConversation } from "./conversationLookup";
 import { personDms } from "./personContext";
@@ -11,7 +12,8 @@ import { personForAddress } from "./photos";
 /**
  * Talk items: things a bot tracks that Milad owes a conversation with a person. The bot that wrote a row is its only
  * writer; Milad closes rows from Comma. A row names a person, shown on every one-to-one with them and listed on their
- * newest iMessage one-to-one, or a group, channel or thread conversation, shown there only.
+ * newest iMessage one-to-one (or in listOpenPeople when they have no conversation yet), or a group, channel or thread
+ * conversation, shown there only.
  */
 
 type Item = Doc<"comma_talk_items">;
@@ -59,7 +61,18 @@ async function hasAgentDraft(ctx: QueryCtx, conversationId: Id<"comma_conversati
   return draft?.source === "agent";
 }
 
-const target = v.object({ address: v.optional(v.string()), chatGuid: v.optional(v.string()), conversationId: v.optional(v.id("comma_conversations")) });
+async function newestDmId(ctx: QueryCtx, person: Doc<"people"> | null): Promise<Id<"comma_conversations"> | null> {
+  if (!person) return null;
+  const dms = await personDms(ctx, person);
+  return dms.reduce<Doc<"comma_conversations"> | null>((a, b) => (a && a.lastMessageAt >= b.lastMessageAt ? a : b), null)?._id ?? null;
+}
+
+const target = v.object({
+  address: v.optional(v.string()),
+  chatGuid: v.optional(v.string()),
+  conversationId: v.optional(v.id("comma_conversations")),
+  personId: v.optional(v.id("people")),
+});
 
 /** The bot's write path (Convex CLI, admin key). Upserting a closed item reopens it. */
 export const upsert = internalMutation({
@@ -72,15 +85,44 @@ export const upsert = internalMutation({
     if (!bot.trim() || !itemId.trim()) throw new Error("bot and itemId are required");
     if (!why.trim()) throw new Error("why is required");
     if (due !== undefined && !isDay(due)) throw new Error(`due must be YYYY-MM-DD, got ${due}`);
-    const conversation = await findConversation(ctx, to);
-    if (!conversation) throw new Error(`No conversation for ${to.conversationId ?? to.chatGuid ?? to.address}`);
-    const person = await personOf(ctx, conversation);
-    const keyed = person ? { personId: person._id, conversationId: undefined } : { personId: undefined, conversationId: conversation._id };
-    const fields = { ...keyed, writtenTo: conversation._id, why, points: points?.length ? points : undefined, due, doneAt: undefined, doneBy: undefined, updatedAt: Date.now() };
+    if ([to.personId, to.conversationId, to.chatGuid, to.address].filter((x) => x !== undefined).length !== 1) {
+      throw new Error("Pass exactly one of personId, conversationId, chatGuid, address");
+    }
+
+    let keyed: { personId: Id<"people">; conversationId: undefined } | { personId: undefined; conversationId: Id<"comma_conversations"> };
+    let writtenTo: Id<"comma_conversations"> | undefined;
+
+    if (to.personId !== undefined) {
+      const person = await livePerson(ctx, await ctx.db.get(to.personId));
+      if (!person) throw new Error(`No person for ${to.personId}`);
+      writtenTo = (await newestDmId(ctx, person)) ?? undefined;
+      keyed = { personId: person._id, conversationId: undefined };
+    } else {
+      const conversation = await findConversation(ctx, to);
+      if (conversation) {
+        const person = await personOf(ctx, conversation);
+        keyed = person
+          ? { personId: person._id, conversationId: undefined }
+          : { personId: undefined, conversationId: conversation._id };
+        writtenTo = conversation._id;
+      } else if (to.address) {
+        const person = await livePerson(ctx, await personForAddress(ctx, to.address));
+        if (!person) throw new Error(`No conversation or person for ${to.address}`);
+        keyed = { personId: person._id, conversationId: undefined };
+      } else {
+        throw new Error(`No conversation or person for ${to.conversationId ?? to.chatGuid ?? to.address}`);
+      }
+    }
+
+    const fields = { ...keyed, writtenTo, why, points: points?.length ? points : undefined, due, doneAt: undefined, doneBy: undefined, updatedAt: Date.now() };
     const existing = await ctx.db.query("comma_talk_items").withIndex("by_bot_itemId", (q) => q.eq("bot", bot).eq("itemId", itemId)).unique();
     if (existing) await ctx.db.patch(existing._id, fields);
     const id = existing?._id ?? await ctx.db.insert("comma_talk_items", { bot, itemId, ...fields });
-    return { id, created: !existing, ...person ? { personId: person._id } : { conversationId: conversation._id } };
+    return {
+      id,
+      created: !existing,
+      ...(keyed.personId !== undefined ? { personId: keyed.personId } : { conversationId: keyed.conversationId }),
+    };
   },
 });
 
@@ -127,15 +169,30 @@ export const markDone = mutation({
   },
 });
 
+const talkItemSummary = v.object({
+  _id: v.id("comma_talk_items"),
+  bot: v.string(),
+  itemId: v.string(),
+  why: v.string(),
+  points: v.optional(v.array(v.string())),
+  due: v.optional(v.string()),
+});
+
+type TalkItemSummary = {
+  _id: Id<"comma_talk_items">;
+  bot: string;
+  itemId: string;
+  why: string;
+  points?: string[];
+  due?: string;
+};
+
 /** The strip under a conversation's header: its own open items and, for a one-to-one, the person's. */
 export const forConversation = query({
   args: { conversationId: v.id("comma_conversations") },
   returns: v.object({
     hasAgentDraft: v.boolean(),
-    items: v.array(v.object({
-      _id: v.id("comma_talk_items"), bot: v.string(), itemId: v.string(), why: v.string(),
-      points: v.optional(v.array(v.string())), due: v.optional(v.string()),
-    })),
+    items: v.array(talkItemSummary),
   }),
   handler: async (ctx, { conversationId }) => {
     await assertAllowed(ctx);
@@ -167,10 +224,9 @@ export const listOpen = query({
     const homeOf = async (personId: Id<"people">) => {
       if (!homes.has(personId)) {
         const person = await livePerson(ctx, await ctx.db.get(personId));
-        const dms = person ? await personDms(ctx, person) : [];
-        homes.set(personId, dms.reduce<Doc<"comma_conversations"> | null>((a, b) => (a && a.lastMessageAt >= b.lastMessageAt ? a : b), null)?._id ?? null);
+        homes.set(personId, await newestDmId(ctx, person));
       }
-      return homes.get(personId)!;
+      return homes.get(personId) ?? null;
     };
     const entries = new Map<Id<"comma_conversations">, { count: number; due?: string; why: string; bots: string[] }>();
     for (const row of rows) {
@@ -184,5 +240,97 @@ export const listOpen = query({
       }
     }
     return [...entries].map(([conversationId, entry]) => ({ conversationId, ...entry }));
+  },
+});
+
+const listOpenPersonEntry = v.object({
+  personId: v.id("people"),
+  displayName: v.string(),
+  phone: v.optional(v.string()),
+  email: v.optional(v.string()),
+  count: v.number(),
+  due: v.optional(v.string()),
+  why: v.string(),
+  bots: v.array(v.string()),
+  items: v.array(talkItemSummary),
+});
+
+function contactDetails(person: Doc<"people">) {
+  const primary = person.primary_handle?.trim() || undefined;
+  const primaryIsEmail = primary !== undefined && primary.includes("@");
+  const primaryIsPhone = primary !== undefined && !primary.includes("@") && /^[+\d]/.test(primary);
+  const phone = primaryIsPhone ? primary : person.normalized_phones[0];
+  const email = primaryIsEmail ? primary : person.normalized_emails[0];
+  const displayName = personName(person) ?? primary ?? person.normalized_phones[0] ?? person.normalized_emails[0] ?? "Unknown";
+  return {
+    displayName,
+    ...(phone ? { phone } : {}),
+    ...(email ? { email } : {}),
+  };
+}
+
+/** Open talk items for people who do not have any Comma conversation yet, grouped by canonical person. */
+export const listOpenPeople = query({
+  args: {},
+  returns: v.array(listOpenPersonEntry),
+  handler: async (ctx) => {
+    await assertAllowed(ctx);
+    // ponytail: the first 500 open items; paginate if a larger backlog ever matters.
+    const rows = (await ctx.db.query("comma_talk_items").withIndex("by_doneAt", (q) => q.eq("doneAt", undefined)).take(500)).sort(byDue);
+    const people = new Map<Id<"people">, Doc<"people"> | null>();
+    const homes = new Map<Id<"people">, Id<"comma_conversations"> | null>();
+    const resolvePerson = async (personId: Id<"people">) => {
+      if (!people.has(personId)) {
+        people.set(personId, await livePerson(ctx, await ctx.db.get(personId)));
+      }
+      return people.get(personId) ?? null;
+    };
+    const homeOf = async (person: Doc<"people">) => {
+      if (!homes.has(person._id)) {
+        homes.set(person._id, await newestDmId(ctx, person));
+      }
+      return homes.get(person._id) ?? null;
+    };
+    type Entry = {
+      displayName: string;
+      phone?: string;
+      email?: string;
+      count: number;
+      due?: string;
+      why: string;
+      bots: string[];
+      items: TalkItemSummary[];
+    };
+    const entries = new Map<Id<"people">, Entry>();
+    for (const row of rows) {
+      if (row.conversationId !== undefined || row.personId === undefined || row.writtenTo !== undefined) continue;
+      const person = await resolvePerson(row.personId);
+      if (!person) continue;
+      if (await homeOf(person)) continue;
+      const item: TalkItemSummary = {
+        _id: row._id,
+        bot: row.bot,
+        itemId: row.itemId,
+        why: row.why,
+        ...(row.points !== undefined ? { points: row.points } : {}),
+        ...(row.due !== undefined ? { due: row.due } : {}),
+      };
+      const entry = entries.get(person._id);
+      if (!entry) {
+        entries.set(person._id, {
+          ...contactDetails(person),
+          count: 1,
+          ...(row.due ? { due: row.due } : {}),
+          why: row.why,
+          bots: [row.bot],
+          items: [item],
+        });
+      } else {
+        entry.count++;
+        if (!entry.bots.includes(row.bot)) entry.bots.push(row.bot);
+        entry.items.push(item);
+      }
+    }
+    return [...entries].map(([personId, entry]) => ({ personId, ...entry }));
   },
 });

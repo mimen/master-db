@@ -40,7 +40,11 @@ async function world() {
     group: map["iMessage;+;chat1"]!, stranger: map[`iMessage;-;${STRANGER}`]!,
   };
   const as = t.withIdentity({ email: ALLOWED_EMAIL });
-  const upsert = (itemId: string, to: { conversationId?: Id<"comma_conversations">; address?: string; chatGuid?: string }, extra: { due?: string; points?: string[]; bot?: string } = {}) =>
+  const upsert = (
+    itemId: string,
+    to: { conversationId?: Id<"comma_conversations">; address?: string; chatGuid?: string; personId?: Id<"people"> },
+    extra: { due?: string; points?: string[]; bot?: string } = {},
+  ) =>
     t.mutation(internal.comma.talkItems.upsert, { bot: extra.bot ?? "uw27", itemId, to, why: `why ${itemId}`, ...extra });
   return { t, as, personId, ids, upsert };
 }
@@ -177,6 +181,185 @@ test("markDone closes the items as Milad, and listForBot shows them for 14 days"
 test("the public functions reject callers who are not Milad", async () => {
   const w = await world();
   await expect(w.t.query(api.comma.talkItems.listOpen, {})).rejects.toThrow("Unauthorized");
+  await expect(w.t.query(api.comma.talkItems.listOpenPeople, {})).rejects.toThrow("Unauthorized");
   await expect(w.t.query(api.comma.talkItems.forConversation, { conversationId: w.ids.group })).rejects.toThrow("Unauthorized");
   await expect(w.t.mutation(api.comma.talkItems.markDone, { ids: [] })).rejects.toThrow("Unauthorized");
+});
+
+test("upsert by address falls back to a person with no conversation and lists them in listOpenPeople only", async () => {
+  const w = await world();
+  const SAM = "+15550002222";
+  const SAM_EMAIL = "sam@example.com";
+  const samId = await w.t.run(async (ctx) => {
+    const id = await namePerson(ctx, SAM, "Sam Park");
+    await ctx.db.patch(id, { normalized_emails: [SAM_EMAIL] });
+    await ctx.db.insert("identities", {
+      person_id: id, kind: "email", value: SAM_EMAIL, normalized: SAM_EMAIL, source: "manual",
+      is_self: false, message_count: 0, chat_count: 0, created_at: "x", updated_at: "x",
+    });
+    return id;
+  });
+
+  const result = await w.upsert("S-1", { address: SAM }, { due: "2026-12-28", points: ["Intro"] });
+  expect(result).toMatchObject({ created: true, personId: samId });
+  expect(result.conversationId).toBeUndefined();
+
+  const row = await w.t.run((ctx) => ctx.db.get(result.id));
+  expect(row?.writtenTo).toBeUndefined();
+  expect(row?.personId).toBe(samId);
+
+  expect(await w.as.query(api.comma.talkItems.listOpen, {})).toEqual([]);
+  expect(await w.as.query(api.comma.talkItems.listOpenPeople, {})).toEqual([
+    {
+      personId: samId,
+      displayName: "Sam Park",
+      phone: SAM,
+      email: SAM_EMAIL,
+      count: 1,
+      due: "2026-12-28",
+      why: "why S-1",
+      bots: ["uw27"],
+      items: [{ _id: result.id, bot: "uw27", itemId: "S-1", why: "why S-1", points: ["Intro"], due: "2026-12-28" }],
+    },
+  ]);
+});
+
+test("upsert by personId works for a contact with no conversation and uses primary_handle fallbacks", async () => {
+  const w = await world();
+  const patId = await w.t.run(async (ctx) => {
+    return await ctx.db.insert("people", {
+      primary_handle: "pat@example.com",
+      normalized_phones: ["+15550003333"],
+      normalized_emails: ["other@example.com", "pat@example.com"],
+      identity_count: 2, message_count: 0, is_self: false, auto_clustered: false, created_at: "x", updated_at: "x",
+    });
+  });
+
+  const res = await w.upsert("P-1", { personId: patId });
+  expect(res).toMatchObject({ created: true, personId: patId });
+  const row = await w.t.run((ctx) => ctx.db.get(res.id));
+  expect(row?.writtenTo).toBeUndefined();
+
+  expect(await w.as.query(api.comma.talkItems.listOpen, {})).toEqual([]);
+  expect(await w.as.query(api.comma.talkItems.listOpenPeople, {})).toEqual([
+    {
+      personId: patId,
+      displayName: "pat@example.com",
+      phone: "+15550003333",
+      email: "pat@example.com",
+      count: 1,
+      why: "why P-1",
+      bots: ["uw27"],
+      items: [{ _id: res.id, bot: "uw27", itemId: "P-1", why: "why P-1" }],
+    },
+  ]);
+});
+
+test("upsert by personId for a person with a DM sets writtenTo to their newest DM and lists in listOpen only", async () => {
+  const w = await world();
+  const res = await w.upsert("A-DM", { personId: w.personId }, { due: "2026-12-24" });
+  expect(res).toMatchObject({ created: true, personId: w.personId });
+
+  const row = await w.t.run((ctx) => ctx.db.get(res.id));
+  expect(row?.writtenTo).toBe(w.ids.alexEmail);
+
+  expect(await w.as.query(api.comma.talkItems.listOpen, {})).toEqual([
+    { conversationId: w.ids.alexEmail, count: 1, due: "2026-12-24", why: "why A-DM", bots: ["uw27"] },
+  ]);
+  expect(await w.as.query(api.comma.talkItems.listOpenPeople, {})).toEqual([]);
+});
+
+test("creating a DM conversation later moves a person-only talk item from listOpenPeople to listOpen and forConversation", async () => {
+  const w = await world();
+  const JORDAN = "+15550005555";
+  const jordanId = await w.t.run((ctx) => namePerson(ctx, JORDAN, "Jordan Lee"));
+  const res = await w.upsert("J-1", { personId: jordanId }, { due: "2026-12-26" });
+
+  expect(await w.as.query(api.comma.talkItems.listOpenPeople, {})).toEqual([
+    expect.objectContaining({ personId: jordanId, displayName: "Jordan Lee", phone: JORDAN, count: 1 }),
+  ]);
+  expect(await w.as.query(api.comma.talkItems.listOpen, {})).toEqual([]);
+
+  const map = await w.t.mutation(internal.comma.internal.upsertConversations, {
+    conversations: [conversation(`dm:${JORDAN}`, `iMessage;-;${JORDAN}`, [JORDAN], 100)],
+  });
+  const jordanDmId = map[`iMessage;-;${JORDAN}`]!;
+
+  expect(await w.as.query(api.comma.talkItems.listOpenPeople, {})).toEqual([]);
+  expect(await w.as.query(api.comma.talkItems.listOpen, {})).toEqual([
+    { conversationId: jordanDmId, count: 1, due: "2026-12-26", why: "why J-1", bots: ["uw27"] },
+  ]);
+  expect(await w.as.query(api.comma.talkItems.forConversation, { conversationId: jordanDmId })).toEqual({
+    hasAgentDraft: false,
+    items: [{ _id: res.id, bot: "uw27", itemId: "J-1", why: "why J-1", due: "2026-12-26" }],
+  });
+});
+
+test("markDone on a person-only talk item removes it from listOpenPeople and records doneBy milad in listForBot", async () => {
+  const w = await world();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(2_000_000_000);
+  const caseyId = await w.t.run((ctx) => namePerson(ctx, "+15550006666", "Casey Kim"));
+  const res = await w.upsert("C-1", { personId: caseyId });
+
+  expect(await w.as.query(api.comma.talkItems.listOpenPeople, {})).toHaveLength(1);
+  await w.as.mutation(api.comma.talkItems.markDone, { ids: [res.id] });
+
+  expect(await w.as.query(api.comma.talkItems.listOpenPeople, {})).toEqual([]);
+  expect(await w.t.query(internal.comma.talkItems.listForBot, { bot: "uw27" })).toEqual([
+    expect.objectContaining({ itemId: "C-1", personId: caseyId, doneBy: "milad", doneAt: 2_000_000_000 }),
+  ]);
+  clock.mockRestore();
+});
+
+test("merged person-only talk items resolve to the canonical live person and combine cleanly in listOpenPeople", async () => {
+  const w = await world();
+  const OLD_PHONE = "+15550007777";
+  const NEW_PHONE = "+15550007778";
+  const oldId = await w.t.run((ctx) => namePerson(ctx, OLD_PHONE, "Taylor Old"));
+  const first = await w.upsert("T-1", { personId: oldId }, { due: "2026-12-30", bot: "uw27" });
+
+  const survivorId = await w.t.run(async (ctx) => {
+    const id = await ctx.db.insert("people", {
+      display_name: "Taylor Survivor",
+      primary_handle: NEW_PHONE,
+      normalized_phones: [OLD_PHONE, NEW_PHONE],
+      normalized_emails: ["taylor@example.com"],
+      identity_count: 2, message_count: 0, is_self: false, auto_clustered: false, created_at: "x", updated_at: "x",
+    });
+    await ctx.db.patch(oldId, { merged_into: id });
+    return id;
+  });
+
+  const second = await w.upsert("T-2", { personId: oldId }, { due: "2026-12-23", bot: "acc" });
+  expect(second).toMatchObject({ created: true, personId: survivorId });
+
+  expect(await w.as.query(api.comma.talkItems.listOpenPeople, {})).toEqual([
+    {
+      personId: survivorId,
+      displayName: "Taylor Survivor",
+      phone: NEW_PHONE,
+      email: "taylor@example.com",
+      count: 2,
+      due: "2026-12-23",
+      why: "why T-2",
+      bots: ["acc", "uw27"],
+      items: [
+        { _id: second.id, bot: "acc", itemId: "T-2", why: "why T-2", due: "2026-12-23" },
+        { _id: first.id, bot: "uw27", itemId: "T-1", why: "why T-1", due: "2026-12-30" },
+      ],
+    },
+  ]);
+});
+
+test("upsert rejects unknown address, unknown personId, or multiple target fields clearly", async () => {
+  const w = await world();
+  const deletedId = await w.t.run(async (ctx) => {
+    const id = await namePerson(ctx, "+15550008888", "Ghost");
+    await ctx.db.delete(id);
+    return id;
+  });
+
+  await expect(w.upsert("U-1", { address: "+15550004444" })).rejects.toThrow("No conversation or person");
+  await expect(w.upsert("U-2", { personId: deletedId })).rejects.toThrow(`No person for ${deletedId}`);
+  await expect(w.upsert("U-3", { address: ALEX, personId: w.personId })).rejects.toThrow("exactly one");
 });

@@ -3002,6 +3002,29 @@ export declare const api: {
           why: string;
         }>
       >;
+      listOpenPeople: FunctionReference<
+        "query",
+        "public",
+        {},
+        Array<{
+          bots: Array<string>;
+          count: number;
+          displayName: string;
+          due?: string;
+          email?: string;
+          items: Array<{
+            _id: Id<"comma_talk_items">;
+            bot: string;
+            due?: string;
+            itemId: string;
+            points?: Array<string>;
+            why: string;
+          }>;
+          personId: Id<"people">;
+          phone?: string;
+          why: string;
+        }>
+      >;
       markDone: FunctionReference<
         "mutation",
         "public",
@@ -8261,6 +8284,7 @@ export declare const internal: {
             address?: string;
             chatGuid?: string;
             conversationId?: Id<"comma_conversations">;
+            personId?: Id<"people">;
           };
           why: string;
         },
