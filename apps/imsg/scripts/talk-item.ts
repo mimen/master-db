@@ -3,7 +3,7 @@
  * shows them in a strip under that conversation's header, the To talk to view, and Today when due.
  * Runs `bunx convex run` from the repo root, so it needs the Convex CLI's deployment access.
  *
- *   bun scripts/talk-item.ts --bot uw27 --id UW27-21 --to <address|chatGuid|conversationId> --why "…"
+ *   bun scripts/talk-item.ts --bot uw27 --id UW27-21 (--to <address|chatGuid|conversationId> | --person <personId>) --why "…"
  *     [--point "…" ...] [--due YYYY-MM-DD]
  *   bun scripts/talk-item.ts --bot uw27 --id UW27-21 --done
  *   bun scripts/talk-item.ts --bot uw27 --list
@@ -24,6 +24,7 @@ export function parseCli(argv: string[]) {
       bot: { type: "string" },
       id: { type: "string" },
       to: { type: "string" },
+      person: { type: "string" },
       why: { type: "string" },
       point: { type: "string", multiple: true, default: [] },
       due: { type: "string" },
@@ -36,9 +37,16 @@ export function parseCli(argv: string[]) {
   if (values.list) return { kind: "list" as const, bot };
   if (!itemId) throw new Error("--id is required");
   if (values.done) return { kind: "done" as const, bot, itemId };
-  if (!values.to || !values.why) throw new Error("--to and --why are required");
+  if (values.to !== undefined && values.person !== undefined) {
+    throw new Error("Pass either --to or --person, not both");
+  }
+  const toValue = values.to?.trim();
+  const personValue = values.person?.trim();
+  if (!toValue && !personValue) throw new Error("--to or --person is required");
+  if (!values.why) throw new Error("--why is required");
+  const to = personValue ? { personId: personValue } : parseTarget(toValue!);
   return {
-    kind: "upsert" as const, bot, itemId, to: parseTarget(values.to), why: values.why,
+    kind: "upsert" as const, bot, itemId, to, why: values.why,
     ...(values.point.length ? { points: values.point } : {}), ...(values.due ? { due: values.due } : {}),
   };
 }
