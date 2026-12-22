@@ -1,9 +1,12 @@
+import { formatAddress } from "@shared/address";
 import { agentAttention, WANTS_YOU, type AgentAttention } from "@shared/agent-attention";
 import { computeCounts, isSettled, matchesFilters } from "@shared/chat-state";
 import type Ionicons from "@expo/vector-icons/Ionicons";
+import type { FunctionReturnType } from "convex/server";
 import type { ComponentProps } from "react";
 import { liveThoughtLine } from "@/components/agent/vendor/live-thought-line";
 import type { AgentChatSummary } from "./agent-api";
+import type { talkItemsApi } from "./convex-api";
 import { chunkToday, type TodayPlan, type TodaySectionKey } from "./today";
 import { todayWindow } from "@shared/today";
 import { conversationRoute } from "@shared/imessage";
@@ -73,11 +76,33 @@ export function viewShortcut(id: StateFilter): string | undefined {
   return index >= 0 && index < 9 ? `⌘${index + 1}` : undefined;
 }
 
+export type OpenTalkPerson = FunctionReturnType<typeof talkItemsApi.listOpenPeople>[number];
+
+/** Person-only talk items belong to known 1:1 contacts without a conversation yet. */
+export function includeTalkPeople(type: TypeFilter, refine?: RefineContext): boolean {
+  if (type === "group" || type === "unknown") return false;
+  if (!refine) return true;
+  const r = refine.refinements;
+  return r.service === "any" && r.time === "any" && r.priority === "any" && r.tags.length === 0 && r.only.length === 0;
+}
+
+/** Subtle contact label for a person-only talk row: phone and/or email, else "No conversation yet". */
+export function talkPersonSubtitle(person: Pick<OpenTalkPerson, "phone" | "email">): string {
+  const parts = [person.phone ? formatAddress(person.phone) : null, person.email ?? null].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : "No conversation yet";
+}
+
 /**
  * Every view's count, each under its own People filter (`typeOf`), the one opening the view restores, so a count
  * never depends on which view is on screen. Today counts its plan's `toGo`.
  */
-export function viewCounts(chats: readonly ChatSummary[], base: StateCounts, toGo: number, typeOf: (id: StateFilter) => TypeFilter): StateCounts {
+export function viewCounts(
+  chats: readonly ChatSummary[],
+  base: StateCounts,
+  toGo: number,
+  typeOf: (id: StateFilter) => TypeFilter,
+  talkPeopleCount = 0,
+): StateCounts {
   const byType = new Map<TypeFilter, StateCounts>();
   const counts: StateCounts = { ...base, today: toGo };
   for (const { id } of VIEWS) {
@@ -85,7 +110,7 @@ export function viewCounts(chats: readonly ChatSummary[], base: StateCounts, toG
     const type = typeOf(id);
     const typed = byType.get(type) ?? computeCounts([...chats], type);
     byType.set(type, typed);
-    counts[id] = typed[id];
+    counts[id] = typed[id] + (id === "talk" && includeTalkPeople(type) ? talkPeopleCount : 0);
   }
   return counts;
 }
@@ -333,7 +358,8 @@ export type InboxRow =
       /** Who is inside a folded New since. */
       preview?: string;
     }
-  | { kind: "chat"; key: string; chat: ChatSummary; today?: { rank: number | null; reason: string | null } };
+  | { kind: "chat"; key: string; chat: ChatSummary; today?: { rank: number | null; reason: string | null } }
+  | { kind: "talk-person"; key: string; person: OpenTalkPerson };
 
 export interface InboxNavigationEntry {
   chat: ChatSummary;
@@ -494,21 +520,43 @@ export function talkWhen(due: string | undefined, now: number): "Overdue" | "Tod
 const TALK_GROUPS = ["Overdue", "Today", "This week", "Later", "No date"] as const;
 
 /** A To talk to row's line: the first item's why, how many more, and how many bots when more than one. */
-export function talkLine(talk: Talk): string {
+export function talkLine(talk: Pick<Talk, "why" | "count" | "bots">): string {
   return [talk.why, talk.count > 1 ? `+${talk.count - 1}` : null, talk.bots.length > 1 ? `${talk.bots.length} bots` : talk.bots[0]]
     .filter(Boolean).join(" · ");
 }
 
 /** To talk to lens: a group per due bucket, earliest due first within each, then the newest conversation first. */
-function groupByTalk(chats: readonly ChatSummary[], now: number, oldestFirst = false): InboxRow[] {
+function groupByTalk(
+  chats: readonly ChatSummary[],
+  now: number,
+  oldestFirst = false,
+  talkPeople: readonly OpenTalkPerson[] = [],
+): InboxRow[] {
   const direction = oldestFirst ? -1 : 1;
-  const order = (a: ChatSummary, b: ChatSummary) =>
-    direction * ((a.talk?.due ?? "").localeCompare(b.talk?.due ?? "") || (b.lastMessage?.dateCreated ?? 0) - (a.lastMessage?.dateCreated ?? 0));
+  type TalkRowEntry = { due: string; sortTime: number; name: string; row: InboxRow };
+  const order = (a: TalkRowEntry, b: TalkRowEntry) =>
+    direction * (a.due.localeCompare(b.due) || (b.sortTime - a.sortTime) || a.name.localeCompare(b.name));
   const groups = TALK_GROUPS.flatMap((label): InboxRow[] => {
-    const group = chats.filter((chat) => chat.talk && talkWhen(chat.talk.due, now) === label).sort(order);
+    const chatEntries: TalkRowEntry[] = chats
+      .filter((chat) => chat.talk && talkWhen(chat.talk.due, now) === label)
+      .map((chat) => ({
+        due: chat.talk?.due ?? "",
+        sortTime: chat.lastMessage?.dateCreated ?? 0,
+        name: chat.displayName,
+        row: { kind: "chat", key: chat.conversationId, chat },
+      }));
+    const personEntries: TalkRowEntry[] = talkPeople
+      .filter((person) => talkWhen(person.due, now) === label)
+      .map((person) => ({
+        due: person.due ?? "",
+        sortTime: 0,
+        name: person.displayName,
+        row: { kind: "talk-person", key: `talk-person:${person.personId}`, person },
+      }));
+    const group = [...chatEntries, ...personEntries].sort(order);
     return group.length === 0 ? [] : [
       { kind: "section", key: `section-talk-${label}`, label, count: group.length },
-      ...group.map((chat): InboxRow => ({ kind: "chat", key: chat.conversationId, chat })),
+      ...group.map((entry) => entry.row),
     ];
   });
   // Also include can widen the lens with conversations that have no talk item.
@@ -585,18 +633,22 @@ export function deriveInboxModel(
   browseIds?: ReadonlySet<ConversationId>,
   refine?: RefineContext,
   today?: { plan: TodayPlan; openFolds: ReadonlySet<TodaySectionKey> },
+  talkPeople?: readonly OpenTalkPerson[],
 ): InboxModel {
   const now = refine?.now ?? Date.now();
   const searching = searchQuery.trim().length > 0;
   const filtered = !searching && filters.state === "today" ? [] : filterInbox(chats, filters, searchQuery, deepMatches, browseIds, refine);
   const oldestFirst = refine?.refinements.oldestFirst;
+  const visibleTalkPeople = !searching && filters.state === "talk" && includeTalkPeople(filters.type, refine)
+    ? (talkPeople ?? [])
+    : [];
   const rows = searching ? groupBySearchMatch(filtered, searchQuery, deepMatches)
     : filters.state === "today" ? (today ? todayRows(today.plan, today.openFolds) : [])
     // Drafts read as one queue of prepared replies, ordered by when the draft was written, not by message age.
     : filters.state === "drafts" ? [...filtered].sort((a, b) => (oldestFirst ? -1 : 1) * ((b.draft?.updatedAt ?? 0) - (a.draft?.updatedAt ?? 0)))
       .map((chat): InboxRow => ({ kind: "chat", key: chat.conversationId, chat }))
     : filters.state === "agents" ? groupByAttention(filtered, now, oldestFirst)
-    : filters.state === "talk" ? groupByTalk(filtered, now, oldestFirst)
+    : filters.state === "talk" ? groupByTalk(filtered, now, oldestFirst, visibleTalkPeople)
     : groupByAge(filtered, now, oldestFirst);
   const kept = rows.map(keepRow);
   const navigationEntries = kept.flatMap((row, index) => (row.kind === "chat" ? [{ chat: row.chat, index }] : []));

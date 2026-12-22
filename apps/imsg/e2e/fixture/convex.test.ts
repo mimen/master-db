@@ -375,3 +375,67 @@ test("a fixture identity rename renames the conversation, its senders and its se
   reset();
   expect(await query("resolveChat", { chatGuid: CHAT_GUIDS.needs })).toMatchObject({ displayName: "Alex Rivera" });
 });
+
+test("fixture talk items support person-only upserts, listOpenPeople grouping, and markDone", async () => {
+  await call("comma/talkItems:upsert", {
+    personId: "person-erin",
+    displayName: "Erin Williams",
+    phone: "+15550109999",
+    email: "erin@example.com",
+    bot: "finance",
+    itemId: "w9",
+    why: "Confirm W-9 and payout method",
+    points: ["Collect signed W-9", "Confirm ACH vs Zelle"],
+    due: "2026-08-22",
+  });
+  await call("comma/talkItems:upsert", {
+    personId: "person-erin",
+    displayName: "Erin Williams",
+    bot: "ops",
+    itemId: "arrival",
+    why: "Share load-in details",
+    due: "2026-09-01",
+  });
+  await call("comma/talkItems:upsert", {
+    chatGuid: CHAT_GUIDS.needs,
+    bot: "ops",
+    itemId: "alex-follow",
+    why: "Confirm doors",
+  });
+
+  const openChats = await call<Array<{ conversationId: string }>>("comma/talkItems:listOpen");
+  expect(openChats).toHaveLength(1);
+  expect(openChats[0]?.conversationId).toBe(fixtureConversationId(CHAT_GUIDS.needs));
+
+  const people = await call<Array<{
+    personId: string;
+    displayName: string;
+    phone?: string;
+    email?: string;
+    count: number;
+    due?: string;
+    why: string;
+    bots: string[];
+    items: Array<{ _id: string; bot: string; itemId: string; why: string; points?: string[]; due?: string }>;
+  }>>("comma/talkItems:listOpenPeople");
+  expect(people).toHaveLength(1);
+  expect(people[0]).toMatchObject({
+    personId: "person-erin",
+    displayName: "Erin Williams",
+    phone: "+15550109999",
+    email: "erin@example.com",
+    count: 2,
+    due: "2026-08-22",
+    why: "Confirm W-9 and payout method",
+    bots: ["finance", "ops"],
+  });
+  expect(people[0]!.items.map((item) => item.itemId)).toEqual(["w9", "arrival"]);
+
+  await call("comma/talkItems:markDone", { ids: [people[0]!.items[0]!._id] });
+  const afterOne = await call<typeof people>("comma/talkItems:listOpenPeople");
+  expect(afterOne).toHaveLength(1);
+  expect(afterOne[0]).toMatchObject({ count: 1, why: "Share load-in details", due: "2026-09-01" });
+
+  await call("comma/talkItems:markDone", { ids: [afterOne[0]!.items[0]!._id] });
+  expect(await call("comma/talkItems:listOpenPeople")).toEqual([]);
+});

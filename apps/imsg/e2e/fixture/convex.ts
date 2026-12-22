@@ -173,10 +173,31 @@ export async function fixtureMessageWindow(bb: FixtureBlueBubbles, names: Fixtur
 
 export function registerConvexFixture(app: Hono, controls: FixtureRouteControls & { ai?: AiServiceLike }, bb: FixtureBlueBubbles, db: OverlayDb, names: FixtureIdentity, additionalHandlers: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {}) {
   const drafts = new Map<string, Infer<typeof draftView>>();
-  /** Talk items keyed by bot and item id, each on one chat guid; production keys a person's on their newest one-to-one. */
-  const talkItems = new Map<string, { _id: string; chatGuid: string; bot: string; itemId: string; why: string; points?: string[]; due?: string; updatedAt: number; done: boolean }>();
-  const openTalk = (chatGuid?: string) => [...talkItems.values()].filter((item) => !item.done && (chatGuid === undefined || item.chatGuid === chatGuid))
-    .sort((a, b) => a.due && b.due ? a.due.localeCompare(b.due) : a.due ? -1 : b.due ? 1 : a.updatedAt - b.updatedAt);
+  /** Talk items keyed by bot and item id, each on one chat guid or on a person without a conversation yet. */
+  type FixtureTalkItem = {
+    _id: string;
+    chatGuid?: string;
+    personId?: string;
+    displayName?: string;
+    phone?: string;
+    email?: string;
+    bot: string;
+    itemId: string;
+    why: string;
+    points?: string[];
+    due?: string;
+    updatedAt: number;
+    done: boolean;
+  };
+  const talkItems = new Map<string, FixtureTalkItem>();
+  const byTalkDue = (a: FixtureTalkItem, b: FixtureTalkItem) =>
+    a.due && b.due ? a.due.localeCompare(b.due) || a.updatedAt - b.updatedAt : a.due ? -1 : b.due ? 1 : a.updatedAt - b.updatedAt;
+  const openTalk = (chatGuid?: string) => [...talkItems.values()]
+    .filter((item) => !item.done && item.chatGuid !== undefined && (chatGuid === undefined || item.chatGuid === chatGuid))
+    .sort(byTalkDue);
+  const openTalkPeople = () => [...talkItems.values()]
+    .filter((item) => !item.done && item.chatGuid === undefined && item.personId !== undefined)
+    .sort(byTalkDue);
   const receipts = new Map<string, { id: string; status: "pending" | "sent" | "failed" | "unknown"; clientKey: string; updatedAt: number; error?: string; result?: CommandResult; resultGuid?: string }>();
   const slackWorld = createSlackFixture(receipts);
   const mailWorld = createMailFixture(receipts);
@@ -818,24 +839,84 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
       });
       return null;
     },
-    // Production's bot path is the internal comma/talkItems:upsert by address; the fixture takes a chat guid.
+    // Production's bot path is the internal comma/talkItems:upsert by address/personId; the fixture takes chatGuid or personId.
     "comma/talkItems:upsert": async (args) => {
       const key = `${String(args.bot)}/${String(args.itemId)}`;
+      const chatGuid = typeof args.chatGuid === "string" && args.chatGuid ? args.chatGuid : undefined;
+      const personId = typeof args.personId === "string" && args.personId ? args.personId : undefined;
+      if (!chatGuid && !personId) throw new FixtureError("Pass chatGuid or personId", 400);
       talkItems.set(key, {
-        _id: talkItems.get(key)?._id ?? `talk-${talkItems.size + 1}`, chatGuid: String(args.chatGuid), bot: String(args.bot), itemId: String(args.itemId),
-        why: String(args.why), updatedAt: Date.now(), done: false,
-        ...(Array.isArray(args.points) ? { points: args.points.map(String) } : {}), ...(typeof args.due === "string" ? { due: args.due } : {}),
+        _id: talkItems.get(key)?._id ?? `talk-${talkItems.size + 1}`,
+        ...(chatGuid ? { chatGuid } : {}),
+        ...(personId ? { personId } : {}),
+        ...(typeof args.displayName === "string" ? { displayName: args.displayName } : {}),
+        ...(typeof args.phone === "string" ? { phone: args.phone } : {}),
+        ...(typeof args.email === "string" ? { email: args.email } : {}),
+        bot: String(args.bot),
+        itemId: String(args.itemId),
+        why: String(args.why),
+        updatedAt: Date.now(),
+        done: false,
+        ...(Array.isArray(args.points) ? { points: args.points.map(String) } : {}),
+        ...(typeof args.due === "string" ? { due: args.due } : {}),
       });
       return null;
     },
     "comma/talkItems:listOpen": async () => {
       const entries = new Map<string, { conversationId: string; count: number; due?: string; why: string; bots: string[] }>();
       for (const item of openTalk()) {
-        const entry = entries.get(item.chatGuid);
-        if (!entry) entries.set(item.chatGuid, { conversationId: item.chatGuid, count: 1, ...(item.due ? { due: item.due } : {}), why: item.why, bots: [item.bot] });
+        const chatGuid = item.chatGuid!;
+        const entry = entries.get(chatGuid);
+        if (!entry) entries.set(chatGuid, { conversationId: chatGuid, count: 1, ...(item.due ? { due: item.due } : {}), why: item.why, bots: [item.bot] });
         else {
           entry.count++;
           if (!entry.bots.includes(item.bot)) entry.bots.push(item.bot);
+        }
+      }
+      return [...entries.values()];
+    },
+    "comma/talkItems:listOpenPeople": async () => {
+      type PersonEntry = {
+        personId: string;
+        displayName: string;
+        phone?: string;
+        email?: string;
+        count: number;
+        due?: string;
+        why: string;
+        bots: string[];
+        items: Array<{ _id: string; bot: string; itemId: string; why: string; points?: string[]; due?: string }>;
+      };
+      const entries = new Map<string, PersonEntry>();
+      for (const item of openTalkPeople()) {
+        const personId = item.personId!;
+        const summary = {
+          _id: item._id,
+          bot: item.bot,
+          itemId: item.itemId,
+          why: item.why,
+          ...(item.points ? { points: item.points } : {}),
+          ...(item.due ? { due: item.due } : {}),
+        };
+        const entry = entries.get(personId);
+        if (!entry) {
+          entries.set(personId, {
+            personId,
+            displayName: item.displayName ?? item.phone ?? item.email ?? "Unknown",
+            ...(item.phone ? { phone: item.phone } : {}),
+            ...(item.email ? { email: item.email } : {}),
+            count: 1,
+            ...(item.due ? { due: item.due } : {}),
+            why: item.why,
+            bots: [item.bot],
+            items: [summary],
+          });
+        } else {
+          entry.count++;
+          if (!entry.bots.includes(item.bot)) entry.bots.push(item.bot);
+          if (!entry.phone && item.phone) entry.phone = item.phone;
+          if (!entry.email && item.email) entry.email = item.email;
+          entry.items.push(summary);
         }
       }
       return [...entries.values()];

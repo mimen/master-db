@@ -12,11 +12,15 @@ import {
   deriveInboxModel,
   draftPreview,
   groupByAge,
+  includeTalkPeople,
   priorityLevel,
   talkLine,
+  talkPersonSubtitle,
   resetInboxFilters,
   tagsInUse,
   viewName,
+  type InboxRow,
+  type OpenTalkPerson,
   type RefineContext,
   type Refinements,
   narrowToday,
@@ -32,6 +36,29 @@ import type { TodayPlan } from "./today";
 const NOW = new Date(2026, 9, 4, 15, 0).getTime();
 const HOUR = 3_600_000;
 const cid = (id: string) => id as ConversationId;
+const rowLabel = (row: InboxRow, withCount = false): string =>
+  row.kind === "chat" ? row.chat.conversationId : row.kind === "talk-person" ? `person:${row.person.personId}` : withCount ? `${row.label}:${row.count}` : row.label;
+
+function makeTalkPerson(overrides: Partial<OpenTalkPerson> = {}): OpenTalkPerson {
+  return {
+    personId: "person-1" as OpenTalkPerson["personId"],
+    displayName: "Erin Williams",
+    phone: "+15550109999",
+    email: "erin@example.com",
+    count: 1,
+    why: "Confirm W-9 and payout method",
+    bots: ["finance"],
+    items: [
+      {
+        _id: "talk-1" as OpenTalkPerson["items"][number]["_id"],
+        bot: "finance",
+        itemId: "w9-payout",
+        why: "Confirm W-9 and payout method",
+      },
+    ],
+    ...overrides,
+  };
+}
 
 function makeChat(overrides: Partial<ChatSummary> = {}): ChatSummary {
   return {
@@ -135,7 +162,7 @@ describe("deriveInboxModel", () => {
     const deep = makeChat({ conversationId: cid("deep"), displayName: "Taylah Luna", lastMessage: { ...makeChat().lastMessage!, dateCreated: 2 } });
     const nick = makeChat({ conversationId: cid("nick"), displayName: "Nick Chase", lastMessage: { ...makeChat().lastMessage!, dateCreated: 1 } });
     const model = deriveInboxModel([mentions, deep, nick], DEFAULT_INBOX_FILTERS, "nick chase", new Set(["mentions", "deep"].map(cid)));
-    expect(model.rows.map((r) => (r.kind === "section" ? `${r.label}:${r.count}` : r.chat.conversationId))).toEqual([
+    expect(model.rows.map((r) => rowLabel(r, true))).toEqual([
       "Conversations:1", "nick", "Messages:2", "mentions", "deep",
     ]);
   });
@@ -238,7 +265,7 @@ const replyFlags = { ...makeChat().flags, unresponded: true };
 describe("groupByAge", () => {
   test("sections Today, This week and Older with counts, skipping empty ones", () => {
     const rows = groupByAge([chatAt("a", 1), chatAt("b", 30), chatAt("c", 50), chatAt("d", 24 * 20)], NOW);
-    expect(rows.map((r) => (r.kind === "section" ? `${r.label}:${r.count}` : r.chat.conversationId))).toEqual([
+    expect(rows.map((r) => rowLabel(r, true))).toEqual([
       "Today:1", "a", "This week:2", "b", "c", "Older:1", "d",
     ]);
   });
@@ -247,14 +274,14 @@ describe("groupByAge", () => {
     const pinned = chatAt("pinned", 40, { flags: { ...makeChat().flags, pinned: true } });
     const priority = chatAt("priority", 35, { crm: { priority: 2 } as ChatSummary["crm"] });
     const rows = groupByAge([chatAt("today", 1), chatAt("newer", 30), priority, pinned], NOW);
-    expect(rows.map((r) => (r.kind === "section" ? r.label : r.chat.conversationId))).toEqual([
+    expect(rows.map((r) => rowLabel(r))).toEqual([
       "Today", "today", "This week", "pinned", "priority", "newer",
     ]);
   });
 
   test("oldest first runs Older to Today and oldest to newest inside each group", () => {
     const rows = groupByAge([chatAt("a", 1), chatAt("b", 30), chatAt("c", 50), chatAt("d", 24 * 20)], NOW, true);
-    expect(rows.map((r) => (r.kind === "section" ? r.label : r.chat.conversationId))).toEqual([
+    expect(rows.map((r) => rowLabel(r))).toEqual([
       "Older", "d", "This week", "c", "b", "Today", "a",
     ]);
   });
@@ -347,7 +374,7 @@ describe("Drafts lens", () => {
       makeChat({ conversationId: cid("new-draft"), draft: draft(20, { source: "agent" }) }),
     ];
     const model = deriveInboxModel(chats, { state: "drafts", type: "all" }, "", undefined, undefined, { refinements: DEFAULT_REFINEMENTS, scheduled: new Set(), now: NOW });
-    expect(model.rows.map((row) => row.kind === "chat" ? row.chat.conversationId : row.label)).toEqual(["new-draft", "old-draft"]);
+    expect(model.rows.map((row) => rowLabel(row))).toEqual(["new-draft", "old-draft"]);
     const oldest = deriveInboxModel(chats, { state: "drafts", type: "all" }, "", undefined, undefined, { refinements: { ...DEFAULT_REFINEMENTS, oldestFirst: true }, scheduled: new Set(), now: NOW });
     expect(oldest.listChats.map((chat) => chat.conversationId as string)).toEqual(["old-draft", "new-draft"]);
   });
@@ -375,7 +402,7 @@ describe("To talk to lens", () => {
       makeChat({ conversationId: cid("none") }),
     ];
     const rows = (oldestFirst: boolean) => deriveInboxModel(chats, { state: "talk", type: "all" }, "", undefined, undefined,
-      { refinements: { ...DEFAULT_REFINEMENTS, oldestFirst }, scheduled: new Set(), now: NOW }).rows.map((row) => row.kind === "chat" ? row.chat.conversationId : row.label);
+      { refinements: { ...DEFAULT_REFINEMENTS, oldestFirst }, scheduled: new Set(), now: NOW }).rows.map((row) => rowLabel(row));
     expect(rows(false)).toEqual(["Overdue", "late-1", "late-2", "This week", "week", "Later", "later", "No date", "undated"]);
     expect(rows(true).slice(0, 3)).toEqual(["Overdue", "late-2", "late-1"]);
   });
@@ -383,6 +410,56 @@ describe("To talk to lens", () => {
   test("a row's line is the first why, how many more, and the bot or the bot count", () => {
     expect(talkLine({ count: 1, why: "Paid role", bots: ["uw27"] })).toBe("Paid role · uw27");
     expect(talkLine({ count: 3, why: "Share 10% to 8%", bots: ["uw27", "acc"] })).toBe("Share 10% to 8% · +2 · 2 bots");
+  });
+
+  test("merges person-only entries into due buckets alongside conversation-backed talk rows", () => {
+    const chats = [
+      makeChat({ conversationId: cid("chat-late"), talk: talk("2026-09-20") }),
+      makeChat({ conversationId: cid("chat-undated"), talk: talk(undefined) }),
+    ];
+    const people = [
+      makeTalkPerson({ personId: "erin" as OpenTalkPerson["personId"], displayName: "Erin Williams", due: "2026-09-10" }),
+      makeTalkPerson({ personId: "nora" as OpenTalkPerson["personId"], displayName: "Nora Park", due: "2026-10-08" }),
+      makeTalkPerson({ personId: "sam" as OpenTalkPerson["personId"], displayName: "Sam Ortiz", due: undefined }),
+    ];
+    const model = deriveInboxModel(
+      chats,
+      { state: "talk", type: "known" },
+      "",
+      undefined,
+      undefined,
+      { refinements: DEFAULT_REFINEMENTS, scheduled: new Set(), now: NOW },
+      undefined,
+      people,
+    );
+    expect(model.rows.map((row) => rowLabel(row, true))).toEqual([
+      "Overdue:2", "person:erin", "chat-late",
+      "This week:1", "person:nora",
+      "No date:2", "chat-undated", "person:sam",
+    ]);
+    // Person-only rows never enter conversation navigationEntries (so j/k never loads a nonexistent conversation).
+    expect(model.navigationEntries.map((entry) => entry.chat.conversationId as string)).toEqual(["chat-late", "chat-undated"]);
+  });
+
+  test("excludes person-only entries under group/unknown people filters or conversation-only refinements", () => {
+    const people = [makeTalkPerson({ personId: "erin" as OpenTalkPerson["personId"], due: "2026-09-10" })];
+    const run = (type: "known" | "all" | "dm" | "group" | "unknown", r: Partial<Refinements> = {}) =>
+      deriveInboxModel([], { state: "talk", type }, "", undefined, undefined, ctx(r), undefined, people).rows.map((row) => rowLabel(row));
+    expect(run("known")).toEqual(["Overdue", "person:erin"]);
+    expect(run("all")).toEqual(["Overdue", "person:erin"]);
+    expect(run("dm")).toEqual(["Overdue", "person:erin"]);
+    expect(run("group")).toEqual([]);
+    expect(run("unknown")).toEqual([]);
+    expect(run("known", { service: "imessage:SMS" })).toEqual([]);
+    expect(includeTalkPeople("known")).toBe(true);
+    expect(includeTalkPeople("group")).toBe(false);
+  });
+
+  test("talkPersonSubtitle formats phone and email or falls back to No conversation yet", () => {
+    expect(talkPersonSubtitle({ phone: "+15550109999", email: "erin@example.com" })).toBe("(555) 010-9999 · erin@example.com");
+    expect(talkPersonSubtitle({ phone: "+15550109999" })).toBe("(555) 010-9999");
+    expect(talkPersonSubtitle({ email: "erin@example.com" })).toBe("erin@example.com");
+    expect(talkPersonSubtitle({})).toBe("No conversation yet");
   });
 });
 
@@ -403,7 +480,7 @@ describe("Agents lens", () => {
       makeChat({ conversationId: cid("asking"), agent: agent("needs_you", 1) }),
     ];
     const model = deriveInboxModel(chats, { state: "agents", type: "all" }, "", undefined, undefined, refine);
-    expect(model.rows.map((row) => row.kind === "chat" ? row.chat.conversationId : `${row.label} ${row.count}`)).toEqual([
+    expect(model.rows.map((row) => row.kind === "section" ? `${row.label} ${row.count}` : rowLabel(row))).toEqual([
       "Asking you 1", "asking", "Failed 1", "failed", "Ready 2", "ready-new", "ready-old", "Working 1", "working", "Open 1", "open",
     ]);
     expect(model.listChats.map((chat) => chat.conversationId as string)).toEqual(["asking", "failed", "ready-new", "ready-old", "working", "open"]);
@@ -412,7 +489,7 @@ describe("Agents lens", () => {
   test("search still spans every conversation and groups by match, not attention", () => {
     const chats = [makeChat({ conversationId: cid("riley"), displayName: "Riley Chen", agent: agent("ready", 1) }), makeChat({ conversationId: cid("rita"), displayName: "Rita" })];
     const model = deriveInboxModel(chats, { state: "agents", type: "all" }, "ri", undefined, undefined, refine);
-    expect(model.rows.map((row) => row.kind === "chat" ? row.chat.conversationId : row.label)).toEqual(["Conversations", "riley", "rita"]);
+    expect(model.rows.map((row) => rowLabel(row))).toEqual(["Conversations", "riley", "rita"]);
   });
 
   test("the status line names the state, says Draft ready for a draft, and keeps a working chat to its first thought", () => {
@@ -470,7 +547,7 @@ describe("Today lens", () => {
 
   test("keeps rank order against pins and CRM priority", () => {
     const model = deriveInboxModel([pinned, low], { state: "today", type: "known" }, "", undefined, undefined, refine, { plan, openFolds: new Set() });
-    expect(model.rows.map((r) => (r.kind === "chat" ? `${r.chat.conversationId}#${r.today?.rank}` : r.label))).toEqual(["Friday", "low#1", "pinned#2", "Below the line"]);
+    expect(model.rows.map((r) => (r.kind === "chat" ? `${r.chat.conversationId}#${r.today?.rank}` : rowLabel(r)))).toEqual(["Friday", "low#1", "pinned#2", "Below the line"]);
     expect(model.rows[0]).toMatchObject({ detail: "Tonight.", fold: null });
   });
 
@@ -506,7 +583,7 @@ describe("Today lens", () => {
 
   test("search supersedes the plan", () => {
     const model = deriveInboxModel([pinned, low], { state: "today", type: "known" }, "low", undefined, undefined, refine, { plan, openFolds: new Set() });
-    expect(model.rows.map((r) => (r.kind === "chat" ? r.chat.conversationId : r.label))).toEqual(["Conversations", "low"]);
+    expect(model.rows.map((r) => rowLabel(r))).toEqual(["Conversations", "low"]);
   });
 });
 
@@ -561,6 +638,14 @@ describe("viewCounts", () => {
     expect(tabs.unresponded, "To review remembers Everyone").toBe(2);
     expect(tabs.all, "All keeps Known").toBe(1);
     expect(tabs.today).toBe(7);
+  });
+
+  test("adds person-only open talk entries to the To talk to lens count when the People filter allows them", () => {
+    const talked = makeChat({ conversationId: cid("talked"), talk: { count: 1, why: "Check in", bots: ["bot"] } });
+    const onScreen = computeCounts([talked], "known");
+    expect(viewCounts([talked], onScreen, 0, () => "known", 2).talk).toBe(3);
+    expect(viewCounts([talked], onScreen, 0, () => "all", 2).talk).toBe(3);
+    expect(viewCounts([talked], onScreen, 0, () => "group", 2).talk).toBe(0);
   });
 });
 
