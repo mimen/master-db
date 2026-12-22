@@ -13,6 +13,7 @@ import {
   draftPreview,
   groupByAge,
   priorityLevel,
+  rowPreview,
   talkLine,
   resetInboxFilters,
   tagsInUse,
@@ -352,11 +353,52 @@ describe("Drafts lens", () => {
     expect(oldest.listChats.map((chat) => chat.conversationId as string)).toEqual(["old-draft", "new-draft"]);
   });
 
-  test("an agent draft previews the note's first non-empty line, a user draft its text", () => {
-    expect(draftPreview({ source: "agent", text: "Sounds good!", note: "\nThey asked about Friday\nmore", attachmentCount: 1, updatedAt: 1 }))
-      .toEqual({ label: "Agent draft", body: "They asked about Friday" });
-    expect(draftPreview({ source: "agent", text: "", attachmentCount: 1, updatedAt: 1 })).toEqual({ label: "Agent draft", body: "Attachment" });
+  test("a user draft previews as Draft + text; an agent draft does not override the last message", () => {
     expect(draftPreview({ source: "user", text: "half typed", note: "ignored", attachmentCount: 0, updatedAt: 1 })).toEqual({ label: "Draft", body: "half typed" });
+    expect(draftPreview({ source: "user", text: "", attachmentCount: 1, updatedAt: 1 })).toEqual({ label: "Draft", body: "Attachment" });
+    expect(draftPreview({ source: "agent", text: "Sounds good!", note: "Whoville WV-105", attachmentCount: 1, updatedAt: 1 })).toBeNull();
+  });
+
+  test("rowPreview keeps the last message for an agent draft, falls back cleanly without lastMessage, and formats user drafts", () => {
+    const withAgentDraft = makeChat({
+      lastMessage: { ...makeChat().lastMessage!, text: "Can you send the final arrival time?" },
+      draft: { source: "agent", text: "Doors at 7, we're on at 9:30.", note: "Whoville WV-105", attachmentCount: 1, updatedAt: 1 },
+    });
+    expect(rowPreview(withAgentDraft)).toEqual({
+      agentDraft: true,
+      userDraft: null,
+      snippet: "Can you send the final arrival time?",
+    });
+
+    const userDrafted = makeChat({
+      lastMessage: { ...makeChat().lastMessage!, text: "Can you send the final arrival time?" },
+      draft: { source: "user", text: "Half typed reply", note: "ignored", attachmentCount: 0, updatedAt: 1 },
+    });
+    expect(rowPreview(userDrafted)).toEqual({
+      agentDraft: false,
+      userDraft: { label: "Draft", body: "Half typed reply" },
+      snippet: "Draft: Half typed reply",
+    });
+
+    const agentDraftNoLastText = makeChat({
+      lastMessage: null,
+      draft: { source: "agent", text: "Doors at 7, we're on at 9:30.", note: "Whoville WV-105", attachmentCount: 0, updatedAt: 1 },
+    });
+    expect(rowPreview(agentDraftNoLastText)).toEqual({
+      agentDraft: true,
+      userDraft: null,
+      snippet: "Doors at 7, we're on at 9:30.",
+    });
+
+    const agentDraftNoLastAttachment = makeChat({
+      lastMessage: null,
+      draft: { source: "agent", text: "", note: "Whoville WV-105", attachmentCount: 1, updatedAt: 1 },
+    });
+    expect(rowPreview(agentDraftNoLastAttachment)).toEqual({
+      agentDraft: true,
+      userDraft: null,
+      snippet: "Attachment",
+    });
   });
 });
 

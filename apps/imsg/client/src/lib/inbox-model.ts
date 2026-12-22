@@ -624,11 +624,42 @@ export function checkboxCounts(
   };
 }
 
-/** A row's draft line: who prepared it, then the agent's note (its first line) or the draft text. */
-export function draftPreview(draft: NonNullable<ChatSummary["draft"]>): { label: string; body: string } {
-  const fallback = draft.text || (draft.attachmentCount > 0 ? "Attachment" : "");
-  if (draft.source === "user") return { label: "Draft", body: fallback };
-  return { label: "Agent draft", body: draft.note?.split("\n").find((line) => line.trim())?.trim() || fallback };
+/** A draft's body fallback when no message preview sits ahead of it: its text, else "Attachment". */
+function draftBody(draft: NonNullable<ChatSummary["draft"]>): string {
+  return draft.text || (draft.attachmentCount > 0 ? "Attachment" : "");
+}
+
+/** A user draft's preview line. Agent drafts keep the last-message preview and signal themselves with an icon. */
+export function draftPreview(draft: NonNullable<ChatSummary["draft"]>): { label: string; body: string } | null {
+  if (draft.source !== "user") return null;
+  return { label: "Draft", body: draftBody(draft) };
+}
+
+export interface RowPreview {
+  /** A user-typed draft replaces the preview line with a tinted "Draft" prefix. */
+  readonly userDraft: { readonly label: string; readonly body: string } | null;
+  /** An agent-prepared draft keeps the last message visible and signals itself with a header icon. */
+  readonly agentDraft: boolean;
+  /** Plain-text preview line (also spoken by screen readers). */
+  readonly snippet: string;
+}
+
+/** What a conversation row shows in its preview slot and header badge for drafts vs. the last message. */
+export function rowPreview(chat: Pick<ChatSummary, "displayName" | "isGroup" | "subject" | "thread" | "lastMessage" | "draft">): RowPreview {
+  const agentDraft = chat.draft?.source === "agent";
+  const userDraft = chat.draft?.source === "user" ? draftPreview(chat.draft) : null;
+  const last = chat.lastMessage;
+  const replies = chat.thread ? `Thread, ${chat.thread.replyCount} ${chat.thread.replyCount === 1 ? "reply" : "replies"} · ` : "";
+  const messageSnippet = last
+    ? `${replies}${last.isFromMe ? "You: " : chat.isGroup && last.senderName && last.senderName !== chat.displayName ? `${last.senderName.split(" ")[0]}: ` : ""}${
+        // An email's line breaks would spend its one preview line on "Hi Sam,".
+        (chat.subject ? last.text.replace(/\s+/g, " ").trim() : last.text) || (last.hasAttachments ? "Attachment" : "")
+      }`
+    : "";
+  const snippet = userDraft
+    ? `${userDraft.label}: ${userDraft.body}`
+    : messageSnippet || (agentDraft && chat.draft ? draftBody(chat.draft) : "");
+  return { userDraft, agentDraft, snippet };
 }
 
 type AgentSummary = NonNullable<ChatSummary["agent"]>;
