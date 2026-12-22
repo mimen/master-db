@@ -11,3 +11,10 @@ export function retiredByReap35(path: string): never {
   console.error(message);
   throw new Error(message);
 }
+
+// REAP-39 stage 1: finished one-time migrations keep their names and arg validators so stray callers fail loudly; delete stage 2 on/after 2026-12-29 if this never fires.
+export function retiredByReap39(path: string): never {
+  const message = `retiredByReap39: ${path}`;
+  console.error(message);
+  throw new Error(message);
+}

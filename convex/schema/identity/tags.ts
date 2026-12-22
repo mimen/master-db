@@ -2,10 +2,9 @@ import { defineTable } from "convex/server";
 import { v } from "convex/values";
 
 /**
- * A tag ↔ (person | chat) attachment, many-to-many. Generalizes the earlier
- * `person_tags` table (see person_tags.ts) to cover GROUP CHATS too, so
- * "browse everything tagged X" is one index lookup across both kinds of
- * entity instead of two separate tables/queries. Part of the private CRM
+ * A tag ↔ (person | chat) attachment, many-to-many. Covers people and GROUP
+ * CHATS in one table, so "browse everything tagged X" is one index lookup
+ * across both kinds of entity instead of two separate tables/queries. Part of the private CRM
  * layer (see docs/plans/structured-names.html's "THE RULE: three owners" and
  * field matrix) — Convex-native, app-only, never synced to Apple or Airtable.
  *
@@ -19,7 +18,7 @@ import { v } from "convex/values";
  * surface (`listTags`, counting across people AND chats) an index lookup
  * instead of a full scan. Deliberately distinct from Airtable's ORGANIZATIONAL
  * tags (UW Team, departments) — those are a separate, still-deferred
- * read-only pass-through; see person_tags.ts's docstring for that seam.
+ * read-only pass-through.
  */
 export const tags = defineTable({
   person_id: v.optional(v.id("people")),

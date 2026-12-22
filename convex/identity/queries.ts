@@ -76,17 +76,6 @@ async function personCrmMaps(ctx: QueryCtx): Promise<{
   return { tagsByPerson, eventsByPerson };
 }
 
-/** Reads a (possibly still-transitional-string) priority as the numeric P1–P5
- * form only — see schema/identity/people.ts's docstring on the transitional
- * union type. A row that hasn't been through `migratePriorityToNumeric` yet
- * still holds "high"/"normal"/"low"; every CLIENT-facing projection should
- * see that as "no numeric priority yet" rather than leak the string through,
- * so downstream (imsg's ChatSummary.crm.priority: number) never has to
- * special-case a non-numeric value. */
-function numericPriority(p: Doc<"people">["priority"]): number | undefined {
-  return typeof p === "number" ? p : undefined;
-}
-
 /**
  * Resolve a raw phone / email / handle to the person it belongs to, with all of
  * that person's known identities. This is the "who is this number, and where
@@ -252,7 +241,7 @@ export const listPeople = query({
         normalized_emails: p.normalized_emails,
         airtable_human_id: p.airtable_human_id,
         is_favorite: p.is_favorite,
-        priority: numericPriority(p.priority),
+        priority: p.priority,
         tags: tagsByPerson.get(p._id) ?? [],
         events: eventsByPerson.get(p._id) ?? [],
         message_count: p.message_count,
@@ -304,7 +293,7 @@ export const nameDirectory = query({
       const terms = nameTerms(p);
       const crm = {
         is_favorite: p.is_favorite,
-        priority: numericPriority(p.priority),
+        priority: p.priority,
         tags: tagsByPerson.get(p._id) ?? [],
         events: eventsByPerson.get(p._id) ?? [],
       };
@@ -322,8 +311,7 @@ export const nameDirectory = query({
  * and chat rows, so counting is a single pass with no kind-branching needed.
  * Personal/chat tags only (the private CRM layer, convex/identity/crm.ts);
  * Airtable's organizational tags (UW Team, departments) are a separate,
- * deferred read-only pass-through that doesn't exist yet — see
- * person_tags.ts's docstring.
+ * deferred read-only pass-through that doesn't exist yet.
  */
 export const listTags = query({
   args: { key: v.optional(v.string()) },

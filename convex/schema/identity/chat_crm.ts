@@ -25,8 +25,7 @@ import { v } from "convex/values";
  *
  * Priority is P1–P5, ONE = HIGHEST — same numeric convention as
  * `people.priority` (see that field's docstring for the non-inverted,
- * NOT-like-Todoist warning). No migration concern here: this table is new,
- * so it starts numeric-only, unlike people.priority's transitional union.
+ * NOT-like-Todoist warning).
  */
 export const chat_crm = defineTable({
   chat_guid: v.string(),

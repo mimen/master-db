@@ -160,25 +160,3 @@ export function attachmentRead<T extends StoredAttachment>(row: T): T {
   const imessage = attachmentImessage(row);
   return imessage ? { ...row, platform: row.platform ?? "imessage", imessage, ...imessage } : row;
 }
-
-/** The accounts backfill's patch for a message row, or null when it is already current. */
-export function messageBackfill(row: StoredMessage & { accountId?: GenericId<"comma_accounts"> }, accountId: GenericId<"comma_accounts">) {
-  const imessage = row.platform === undefined || row.platform === "imessage" ? messageImessage(row) : undefined;
-  if (row.platform !== undefined && row.accountId !== undefined && (row.imessage || !imessage)) return null;
-  return {
-    platform: row.platform ?? "imessage" as const,
-    accountId: row.accountId ?? accountId,
-    ...(imessage ? { imessage, ...FLAT_MESSAGE_UNSET } : {}),
-  };
-}
-
-/** The accounts backfill's patch for an attachment row, or null when it is already current. */
-export function attachmentBackfill(row: StoredAttachment & { accountId?: GenericId<"comma_accounts"> }, accountId: GenericId<"comma_accounts">) {
-  const imessage = attachmentImessage(row);
-  if (row.platform !== undefined && row.accountId !== undefined && (row.imessage || !imessage)) return null;
-  return {
-    platform: row.platform ?? "imessage" as const,
-    accountId: row.accountId ?? accountId,
-    ...(imessage ? { imessage, ...FLAT_ATTACHMENT_UNSET } : {}),
-  };
-}

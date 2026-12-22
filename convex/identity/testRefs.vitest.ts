@@ -205,17 +205,17 @@ export const addToGuestListRef = makeFunctionReference<
   GuestAddResult
 >("identity/guestList:addToGuestList");
 
-export const migratePriorityToNumericRef = makeFunctionReference<
-  "mutation",
-  Record<string, never>,
-  { scanned: number; migrated: number; alreadyNumeric: number; unset: number; unrecognized: number }
->("identity/admin:migratePriorityToNumeric");
+export const migratePriorityToNumericRef = makeFunctionReference<"mutation", Record<string, never>, never>(
+  "identity/admin:migratePriorityToNumeric",
+);
 
-export const migratePersonTagsRef = makeFunctionReference<
-  "mutation",
-  Record<string, never>,
-  { scanned: number; migrated: number; alreadyPresent: number }
->("identity/admin:migratePersonTags");
+export const migratePersonTagsRef = makeFunctionReference<"mutation", Record<string, never>, never>(
+  "identity/admin:migratePersonTags",
+);
+
+export const rederiveLockedStructuredNamesRef = makeFunctionReference<"mutation", Record<string, never>, never>(
+  "identity/admin:rederiveLockedStructuredNames",
+);
 
 export const ingestContactsBatchRef = makeFunctionReference<
   "mutation",
