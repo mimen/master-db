@@ -418,6 +418,8 @@ describe("the device copy ends where the server is", () => {
     await tick(600);
     expect(stored.data.size).toBe(0);
     expect(await copy.ask({ ask: "conversations" })).toEqual({ value: [], complete: false });
+    // Nothing is on its way while the server refuses, so this must not wait for it.
+    expect(await Promise.race([copy.idle().then(() => "idle"), tick(1_500).then(() => "stuck")])).toBe("idle");
 
     net.denied = false;
     await net.push();

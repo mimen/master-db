@@ -138,7 +138,7 @@ class Copy implements DeviceCopy {
   private generation = 0;
 
   private queue: Promise<void> = Promise.resolve();
-  /** Steps waiting to try again. */
+  /** Steps waiting to try again after a failure. One the server refuses isn't counted: it may never succeed. */
   private retrying = 0;
   private stopWatch: (() => void) | null = null;
   private readonly cleanups: (() => void)[] = [];
@@ -297,9 +297,10 @@ class Copy implements DeviceCopy {
               if (error instanceof Replaced) repair = () => this.readAgain();
               else if (error instanceof Damaged) repair = () => this.startOver();
               else {
-                this.retrying++;
-                this.cleanups.push(this.deps.after(isRefusal(error) ? DENIED_EVERY_MS : RETRY_MS, () => {
-                  this.retrying--;
+                const refused = isRefusal(error);
+                if (!refused) this.retrying++;
+                this.cleanups.push(this.deps.after(refused ? DENIED_EVERY_MS : RETRY_MS, () => {
+                  if (!refused) this.retrying--;
                   attempt();
                 }));
                 return;
