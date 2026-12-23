@@ -294,6 +294,24 @@ describe("gmail", () => {
     });
   });
 
+  test("a follow-up on the user's own email to several people names everyone the send goes to", async () => {
+    const { t, call, conversationId, outbox } = await gmailThread();
+    const DANA = "dana@agency.test";
+    await t.run(async (ctx) => {
+      const thread = (await ctx.db.get(conversationId))!;
+      await ctx.db.insert("comma_messages", {
+        platform: "gmail", accountId: thread.accountId, guid: "m2", conversationId, dateCreated: 3, isFromMe: true, text: "x", subject: "Doors",
+        edited: false, retracted: false, isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 0,
+        gmail: { from: { address: MAILBOX, name: "Milad" }, to: [{ address: SAM, name: "Sam Lee" }, { address: DANA, name: null }], cc: [], bulk: false },
+      });
+    });
+    const { body } = await call("prepare", { to: conversationId, text: "Any news?" });
+    const prepared = body as unknown as Prepared;
+    await call("send", { conversationId, draftId: prepared.draftId, text: "Any news?", baseUpdatedAt: prepared.updatedAt, clientKey: "g" });
+    expect((await outbox())[0]?.payload).toMatchObject({ email: { to: ["Sam Lee <sam@venue.test>", DANA], cc: [] } });
+    expect(body.recipient).toMatchObject({ address: `${SAM}, ${DANA}` });
+  });
+
   test("without an override the reply subject is Comma's", async () => {
     const { call, conversationId, outbox } = await gmailThread();
     const prepared = (await call("prepare", { to: conversationId, text: "ok" })).body as unknown as Prepared;

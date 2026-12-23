@@ -3,7 +3,7 @@ import { parsePhoneNumberFromString } from "libphonenumber-js";
 
 import { formatPhone, normalizePhone, parseHandle } from "../../apps/imsg/shared/address";
 import { parseTarget } from "../../apps/imsg/shared/draft-target";
-import { mailboxSelf, mailboxText, replyRecipients, replySubject, replyTargetOf } from "../../apps/imsg/shared/email-reply";
+import { mailboxSelf, mailboxText, replyRecipients, replySubject, replyTargetOf, type MailAddress } from "../../apps/imsg/shared/email-reply";
 import { pendingGuid } from "../../apps/imsg/shared/pending-send";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
@@ -55,11 +55,11 @@ async function gmailReply(ctx: QueryCtx, conversation: Conversation) {
   return { replyToGuid: target.guid, subject, to, cc };
 }
 
-/** Who the draft goes to, as Comma names them, and the address beside the name. */
-async function recipientOf(ctx: QueryCtx, conversation: Conversation, replyTo?: string) {
+/** Who the draft goes to, as Comma names them, and the address beside the name: every one the send goes to. */
+async function recipientOf(ctx: QueryCtx, conversation: Conversation, replyTo: readonly MailAddress[] = []) {
   const people = (await conversationPeople(ctx, conversation)).map(({ person }) => person);
   const name = resolveConversationNames(conversation, people).displayName;
-  if (conversation.platform === "gmail") return { name, address: replyTo ?? conversation.participants[0]?.address ?? "" };
+  if (conversation.platform === "gmail") return { name, address: replyTo.map(({ address }) => address).join(", ") || (conversation.participants[0]?.address ?? "") };
   if (conversation.platform === "slack") {
     // A channel, or a thread in one, goes by the channel's #name.
     if (conversation.kind === "channel" || conversation.slack?.inChannel) return { name, address: conversation.rawDisplayName || name };
@@ -101,7 +101,7 @@ export const read = internalQuery({
     if (!conversation || !recipientAddress.trim()) return mismatch;
     const reply = conversation.platform === "gmail" ? await gmailReply(ctx, conversation) : null;
     if (reply && (!reply.replyToGuid || reply.to.length !== 1 || reply.cc.length)) return mismatch;
-    const recipient = await recipientOf(ctx, conversation, reply?.to[0]?.address);
+    const recipient = await recipientOf(ctx, conversation, reply?.to);
     if (recipient.address !== recipientAddress) return mismatch;
     return {
       conversationId, draftId, updatedAt, source: "agent" as const, text: draft.text,
@@ -187,7 +187,7 @@ export const prepare = internalMutation({
     const reply = kind === "gmail" ? await gmailReply(ctx, conversation) : null;
     return {
       conversationId: conversation._id, draftId: draft._id, updatedAt: draft.updatedAt, platform: kind,
-      recipient: await recipientOf(ctx, conversation, reply?.to[0]?.address),
+      recipient: await recipientOf(ctx, conversation, reply?.to),
       ...(reply ? { subject: reply.subject } : {}),
       attachments: attachments.map(({ filename }) => ({ filename })),
       path: `/c/${conversation._id}`, baseline: await baselineOf(ctx, conversation._id), direct: isDirect(conversation),
