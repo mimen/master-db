@@ -59,11 +59,38 @@ describe("createdChatError", () => {
     }, ["+15550001111", "+1 (555) 000-1111"], sent)).toContain("invalid recipients");
   });
 
+  test("accepts an exact SMS or RCS chat when SMS is requested", () => {
+    expect(createdChatError({
+      guid: "SMS;-;+15550001111",
+      participants: [{ address: "+1 (555) 000-1111" }],
+    }, ["+15550001111"], sent, "SMS")).toBeNull();
+    expect(createdChatError({
+      guid: "RCS;-;+15550001111",
+      participants: [{ address: "+15550001111" }],
+    }, ["+15550001111"], sent, "SMS")).toBeNull();
+    expect(createdChatError({
+      guid: "SMS;+;group-1",
+      participants: [{ address: "+15550001111" }, { address: "+15550002222" }],
+    }, ["+15550001111", "+15550002222"], sent, "SMS")).toBeNull();
+    expect(createdChatError({
+      guid: "RCS;+;group-1",
+      participants: [{ address: "+15550001111" }, { address: "+15550002222" }],
+    }, ["+15550001111", "+15550002222"], sent, "SMS")).toBeNull();
+  });
+
   test("rejects wrong service, chat shape, and participants", () => {
     expect(createdChatError({
       guid: "SMS;-;+15550001111",
       participants: [{ address: "+15550001111" }],
     }, ["+15550001111"], sent)).toContain("not a one-to-one iMessage chat");
+    expect(createdChatError({
+      guid: "iMessage;-;+15550001111",
+      participants: [{ address: "+15550001111" }],
+    }, ["+15550001111"], sent, "SMS")).toContain("not a one-to-one SMS chat");
+    expect(createdChatError({
+      guid: "SMS;+;group-1",
+      participants: [{ address: "+15550001111" }, { address: "+15550002222" }],
+    }, ["+15550001111"], sent, "SMS")).toContain("not a one-to-one SMS chat");
     expect(createdChatError({
       guid: "iMessage;+;group-1",
       participants: [{ address: "+15550001111" }, { address: "+15550002222" }],

@@ -92,7 +92,7 @@ test("createChat is global, verifies recipients and exact text, and mirrors befo
   const h = harness();
   const context = { ...h.context, chatGuid: null };
   const result = await messagingHandlers.createChat.execute(context, { kind: "createChat", addresses: ["+15550002222"], text: "hello" });
-  expect(result).toMatchObject({ kind: "createChat", conversationId: expect.any(String), chatGuid: "iMessage;-;+15550002222", service: "iMessage", isGroup: false, participants: ["+15550002222"], message: { text: "hello" } });
+  expect(result).toMatchObject({ kind: "createChat", conversationId: expect.any(String), chatGuid: "iMessage;-;+15550002222", service: "iMessage", isGroup: false, participants: ["+15550002222"], message: { text: "hello", service: "iMessage" } });
   expect(h.ingest.calls.map((call) => call.kind)).toEqual(["conversations", "messages"]);
   expect(h.ingest.calls.at(-1)?.body).toMatchObject({ messages: [{ guid: result.message.guid, imessage: { chatGuid: result.chatGuid } }] });
   for (const body of [{ addresses: [], text: "hi" }, { addresses: ["+15550001111", "+1 (555) 000-1111"], text: "hi" }, { addresses: ["x"], text: " hi " }]) {
@@ -100,12 +100,38 @@ test("createChat is global, verifies recipients and exact text, and mirrors befo
   }
   await expect(messagingHandlers.createChat.execute(h.context, { kind: "createChat", addresses: ["x"], text: "hi" })).rejects.toThrow("global");
   const original = h.bb.createChat.bind(h.bb);
-  spyOn(h.bb, "createChat").mockImplementation(async (addresses, text) => {
-    const chat = await original(addresses, text);
+  spyOn(h.bb, "createChat").mockImplementation(async (addresses, text, service) => {
+    const chat = await original(addresses, text, service);
     if (!chat.ok) return chat;
     return { ok: true, value: { ...chat.value, lastMessage: { ...chat.value.lastMessage!, text: "wrong" } } };
   });
   await expect(messagingHandlers.createChat.execute(context, { kind: "createChat", addresses: ["new"], text: "exact" })).rejects.toThrow("invalid sent message");
+});
+
+test("createChat forwards explicit SMS service and returns SMS in the result", async () => {
+  const h = harness();
+  const context = { ...h.context, chatGuid: null };
+  const create = spyOn(h.bb, "createChat");
+  const result = await messagingHandlers.createChat.execute(context, {
+    kind: "createChat",
+    addresses: ["+15550003333"],
+    text: "hello sms",
+    service: "SMS",
+  });
+  expect(create).toHaveBeenCalledWith(["+15550003333"], "hello sms", "SMS");
+  expect(result).toMatchObject({
+    kind: "createChat",
+    conversationId: expect.any(String),
+    chatGuid: "SMS;-;+15550003333",
+    service: "SMS",
+    isGroup: false,
+    participants: ["+15550003333"],
+    message: { text: "hello sms", service: "SMS" },
+  });
+  expect(h.ingest.calls.map((call) => call.kind)).toEqual(["conversations", "messages"]);
+  expect(h.ingest.calls.at(-1)?.body).toMatchObject({
+    messages: [{ guid: result.message.guid, imessage: { chatGuid: "SMS;-;+15550003333", service: "SMS" } }],
+  });
 });
 
 test("createChat rejects an incorrect recipient set and reports mirror failure as unknown", async () => {

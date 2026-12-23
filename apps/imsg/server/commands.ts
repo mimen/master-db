@@ -76,19 +76,20 @@ export class ChatCommands {
     return { ok: true as const, value: mapMessage(result.value, chatGuid, this.names) };
   }
 
-  async createChat(body: { addresses: string[]; text: string }) {
+  async createChat(body: { addresses: string[]; text: string; service?: "iMessage" | "SMS" }) {
     const textError = outboundTextError(body.text);
     const addressesError = outboundAddressesError(body.addresses);
     if (textError || addressesError) return failure(textError ?? addressesError!, 400);
-    const result = await this.sideEffect(() => this.bb.createChat(body.addresses, body.text));
+    const service = body.service ?? "iMessage";
+    const result = await this.sideEffect(() => this.bb.createChat(body.addresses, body.text, service));
     if (!result.ok) return failure(result.error);
     const chat = result.value;
     const sent = chat.lastMessage;
     if (!sent) return failure("created chat has no sent message");
-    const chatError = createdChatError(chat, body.addresses, sent);
+    const chatError = createdChatError(chat, body.addresses, sent, service);
     if (chatError) return failure(chatError);
     const message = mapMessage(sent, chat.guid, this.names, chat.participants ?? []);
-    if (!message.isFromMe || message.text !== body.text || message.service !== "iMessage" || message.error !== 0) {
+    if (!message.isFromMe || message.text !== body.text || message.service !== service || message.error !== 0) {
       return failure("created chat returned an invalid sent message");
     }
     return { ok: true as const, value: { chat, message } };

@@ -291,13 +291,17 @@ export class FakeBlueBubbles implements BlueBubbles {
     return Promise.resolve({ ok: false, error: "not implemented in fake" });
   }
 
-  async createChat(addresses: string[], message: string): Promise<Result<BBChat>> {
+  async createChat(
+    addresses: string[],
+    message: string,
+    service: "iMessage" | "SMS" = "iMessage",
+  ): Promise<Result<BBChat>> {
     if (addresses.length === 0) return { ok: false, error: "no addresses" };
     const guid =
       addresses.length === 1
-        ? `iMessage;-;${addresses[0]}`
-        : `iMessage;+;fake-group-${++this.seq}`;
-    const participants = addresses.map((address) => ({ address, service: "iMessage" }));
+        ? `${service};-;${addresses[0]}`
+        : `${service};+;fake-group-${++this.seq}`;
+    const participants = addresses.map((address) => ({ address, service }));
     this.chatMeta.set(guid, { displayName: null, participants });
     const sent = await this.sendText(guid, message);
     if (!sent.ok) return sent;

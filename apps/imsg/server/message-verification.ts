@@ -32,12 +32,16 @@ export function createdChatError(
   chat: BBChat,
   requestedAddresses: readonly string[],
   sent: BBMessage,
+  service: "iMessage" | "SMS" = "iMessage",
 ): string | null {
-  const expectedGuidShape = requestedAddresses.length === 1 ? /^iMessage;-;/i : /^iMessage;\+;/i;
+  const expectedGuidShape =
+    service === "SMS"
+      ? requestedAddresses.length === 1 ? /^(?:SMS|RCS);-;/i : /^(?:SMS|RCS);\+;/i
+      : requestedAddresses.length === 1 ? /^iMessage;-;/i : /^iMessage;\+;/i;
   if (!expectedGuidShape.test(chat.guid)) {
     return requestedAddresses.length === 1
-      ? "created chat is not a one-to-one iMessage chat"
-      : "created chat is not a group iMessage chat";
+      ? `created chat is not a one-to-one ${service} chat`
+      : `created chat is not a group ${service} chat`;
   }
   const participants = (chat.participants ?? []).map((participant) => participant.address);
   const requestedError = outboundAddressesError(requestedAddresses);

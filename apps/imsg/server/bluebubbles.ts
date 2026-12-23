@@ -92,7 +92,7 @@ export interface BlueBubbles {
   setTyping(chatGuid: string, active: boolean): Promise<Result<unknown>>;
   unsend(messageGuid: string, partIndex?: number): Promise<Result<unknown>>;
   edit(messageGuid: string, editedMessage: string, partIndex?: number): Promise<Result<BBMessage>>;
-  createChat(addresses: string[], message: string): Promise<Result<BBChat>>;
+  createChat(addresses: string[], message: string, service?: "iMessage" | "SMS"): Promise<Result<BBChat>>;
   sendAudio(chatGuid: string, filename: string, bytes: Uint8Array): Promise<Result<BBMessage>>;
   sendAttachmentWithCaption(
     chatGuid: string,
@@ -422,7 +422,11 @@ export class BlueBubblesClient implements BlueBubbles {
     });
   }
 
-  async createChat(addresses: string[], message: string): Promise<Result<BBChat>> {
+  async createChat(
+    addresses: string[],
+    message: string,
+    service: "iMessage" | "SMS" = "iMessage",
+  ): Promise<Result<BBChat>> {
     const addressesError = outboundAddressesError(addresses);
     if (addressesError) return { ok: false, error: addressesError };
     const clientGuid = tempGuid();
@@ -433,12 +437,12 @@ export class BlueBubblesClient implements BlueBubbles {
       // AppleScript can only create 1:1 chats on modern macOS — group
       // creation requires the private API. Use it whenever available.
       method: this.sendMethod(),
-      service: "iMessage",
+      service,
     });
     if (!result.ok) return result;
     const sent = selectCreatedChatMessage(result.value, clientGuid, message);
     if (!sent) return { ok: false, error: "create-chat response did not include the exact sent message" };
-    const validationError = createdChatError(result.value, addresses, sent);
+    const validationError = createdChatError(result.value, addresses, sent, service);
     if (validationError) return { ok: false, error: validationError };
     return { ok: true, value: { ...result.value, lastMessage: sent } };
   }

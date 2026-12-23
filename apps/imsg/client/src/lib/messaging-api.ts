@@ -30,7 +30,8 @@ export function createMessagingApi(run: typeof runCommand) {
     },
     sendContactCard: async (conversationId: ConversationId, contact: Contact, caption?: string) =>
       fromBridgeMessage((await run(conversationId, { kind: "sendContact", name: contact.name, address: contact.address, ...(caption !== undefined ? { caption } : {}) })).message),
-    newChat: async (body: { addresses: string[]; text: string }) => run(null, { kind: "createChat", ...body }),
+    newChat: async (body: { addresses: string[]; text: string; service?: "iMessage" | "SMS" }) =>
+      run(null, { kind: "createChat", addresses: body.addresses, text: body.text, ...(body.service !== undefined ? { service: body.service } : {}) }),
     participant: async (conversationId: ConversationId, address: string, action: "add" | "remove") => run(conversationId, { kind: "participant", address, action }),
     leaveGroup: async (conversationId: ConversationId) => run(conversationId, { kind: "leaveGroup" }),
     deleteChat: async (chat: Pick<ChatSummary, "conversationId" | "route">) => {

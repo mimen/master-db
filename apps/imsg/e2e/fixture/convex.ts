@@ -500,7 +500,7 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
       case "createChat": {
         const result = await commands.createChat(payload);
         accept(result);
-        if (result.ok) return { kind: "createChat", chatGuid: result.value.chat.guid, service: "iMessage",
+        if (result.ok) return { kind: "createChat", chatGuid: result.value.chat.guid, service: result.value.message.service,
           isGroup: payload.addresses.length > 1, participants: (result.value.chat.participants ?? []).map((p) => p.address), message: result.value.message };
         break;
       }

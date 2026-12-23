@@ -56,8 +56,32 @@ describe("FakeBlueBubbles parity behavior", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.guid).toBe("iMessage;-;+15550001111");
+    expect(result.value.participants).toEqual([{ address: "+15550001111", service: "iMessage" }]);
     expect(result.value.lastMessage?.text).toBe("New thread");
     expect(result.value.lastMessage?.isFromMe).toBe(true);
+    expect(result.value.lastMessage?.chats).toEqual([{ guid: "iMessage;-;+15550001111" }]);
+  });
+
+  test("creates 1:1 and group SMS chats with matching guid, participants, and sent message chat", async () => {
+    const bb = new FakeBlueBubbles({ chats: [] });
+
+    const dm = await bb.createChat(["+15550001111"], "SMS thread", "SMS");
+    expect(dm.ok).toBe(true);
+    if (!dm.ok) return;
+    expect(dm.value.guid).toBe("SMS;-;+15550001111");
+    expect(dm.value.participants).toEqual([{ address: "+15550001111", service: "SMS" }]);
+    expect(dm.value.lastMessage?.text).toBe("SMS thread");
+    expect(dm.value.lastMessage?.chats).toEqual([{ guid: "SMS;-;+15550001111" }]);
+
+    const group = await bb.createChat(["+15550001111", "+15550002222"], "SMS group", "SMS");
+    expect(group.ok).toBe(true);
+    if (!group.ok) return;
+    expect(group.value.guid).toMatch(/^SMS;\+;fake-group-/);
+    expect(group.value.participants).toEqual([
+      { address: "+15550001111", service: "SMS" },
+      { address: "+15550002222", service: "SMS" },
+    ]);
+    expect(group.value.lastMessage?.chats).toEqual([{ guid: group.value.guid }]);
   });
 
   test("supports schedule create, update, list, and delete", async () => {
