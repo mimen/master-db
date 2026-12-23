@@ -123,7 +123,7 @@ test("send-recovery: a reply with a file sends the file, then the text as the re
     .toEqual([["sendAttachment", null, null, null], ["send", null, "7:30 at the side door", "needs-2"]]);
 });
 
-test("send-recovery: Slack turns away dropped files with its reason instead of staging them", async ({ desk }) => {
+test("send-recovery: Slack stages dropped files for sending", async ({ desk }) => {
   const page = desk.page;
   await desk.request.post("/__fixture/slack", { data: { seed: true } });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -132,8 +132,8 @@ test("send-recovery: Slack turns away dropped files with its reason instead of s
   await page.getByTestId("conversation-row").filter({ hasText: "Are we still on for the load-in at 4?" }).click();
   await expect(page.getByPlaceholder("Message Sam Lee")).toBeVisible();
   await drop(page.getByTestId("thread-view"), ["rider.txt"]);
-  await expect(page.getByText(/Slack yet/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Remove attachment" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Remove attachment" })).toHaveCount(1);
+  await expect(page.getByText(/Slack yet/)).toHaveCount(0);
 });
 
 test("send-recovery: the alternates stand aside while the field holds text, so a pick never overwrites it", async ({ desk }) => {
