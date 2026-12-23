@@ -213,13 +213,14 @@ const KEY_TIMEOUT_MS = 5_000;
 const KEY_BYTES = 32;
 
 /**
- * The key this Mac's copy of the messages is sealed with. The shell keeps it in the login keychain. Null in a browser,
- * under an older shell, and when the keychain is locked or doesn't answer: then nothing private is kept on disk, and
- * the app reads from the server as before.
+ * The key this Mac's copy of the messages is sealed with. The shell keeps it in the login keychain.
+ * - "none": a browser, or a shell from before it kept one. Nothing here can be sealed.
+ * - "failed": the keychain is locked or doesn't answer. Nothing private may be written until it does.
+ * Either way the app reads from the server as before.
  */
-export async function messageCopyKey(win: DesktopShellWindow | undefined = defaultWindow(), timeoutMs = KEY_TIMEOUT_MS): Promise<Uint8Array | null> {
+export async function messageCopyKey(win: DesktopShellWindow | undefined = defaultWindow(), timeoutMs = KEY_TIMEOUT_MS): Promise<Uint8Array | "none" | "failed"> {
   const invoke = tauriGlobal(win)?.core?.invoke;
-  if (!invoke) return null;
+  if (!invoke) return "none";
   try {
     const encoded = await Promise.race([
       invoke<string>(MESSAGE_COPY_KEY_COMMAND),
@@ -229,9 +230,10 @@ export async function messageCopyKey(win: DesktopShellWindow | undefined = defau
     if (key.length !== KEY_BYTES) throw new Error("the shell sent something that isn't a key");
     return key;
   } catch (error) {
-    // Never the answer itself: only why there is none.
-    console.warn(`[comma] no key for the device copy: ${error instanceof Error ? error.message : String(error)}`);
-    return null;
+    // Tauri rejects with a string. Never the answer itself: only why there is none.
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`[comma] no key for the device copy: ${reason}`);
+    return /command \S+ not found/i.test(reason) ? "none" : "failed";
   }
 }
 

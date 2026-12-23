@@ -17,6 +17,11 @@ import { FOLLOWED, SHARDS, type FollowedTable } from "./followed";
  */
 
 const FILL_PAGE = 200;
+/** Convex refuses an answer over 8 MiB, and one email can hold 300 KB of HTML. */
+const ANSWER_BYTES = 3 * 1024 * 1024;
+/** Rows read together before their size is counted. A row is at most 1 MiB, so an answer stays under 7. */
+const READ_TOGETHER = 4;
+const encoder = new TextEncoder();
 /** Rows one answer carries at most; with `more`, the device asks again before it applies anything. */
 const FOLLOW_ROWS = 400;
 const TRIM_LINES = 500;
@@ -57,23 +62,30 @@ async function version(ctx: QueryCtx): Promise<number> {
   return (await ctx.db.query("comma_copy_control").first())?.version ?? 0;
 }
 
+/** The first `rows` rows of a shard's next line. */
+const within = v.object({ shard: v.number(), rows: v.number() });
+
 const followed = v.object({
   version: v.number(),
   /** The device's place once it has applied `rows`. */
   place,
   rows: v.array(row),
   urls,
-  /** There is more than one answer holds. */
+  /** There is more than one answer holds. If it was cut inside a line, `within` says how much of that line was given. */
+  within: v.optional(within),
   more: v.boolean(),
   /** The log no longer reaches back to the device's place, so it must fill again. */
   refill: v.boolean(),
 });
 
-/** Everything that changed since `after`. Without `after`, only the current place, to note before a fill. */
+/**
+ * Everything that changed since `after`. Without `after`, only the current place, to note before a fill. An answer is
+ * cut by size, even inside one line. With `more`, ask again from its `place` and `within` before applying any of it.
+ */
 export const follow = query({
-  args: { after: v.optional(place) },
+  args: { after: v.optional(place), within: v.optional(within) },
   returns: followed,
-  handler: async (ctx, { after }): Promise<Infer<typeof followed>> => {
+  handler: async (ctx, { after, within: started }): Promise<Infer<typeof followed>> => {
     await assertAllowed(ctx);
     const heads = new Map((await ctx.db.query("comma_copy_heads").collect()).map((head) => [head.shard, head]));
     const now = Array.from({ length: SHARDS }, (_, shard) => heads.get(shard)?.seq ?? 0);
@@ -84,27 +96,37 @@ export const follow = query({
       return { ...answer, refill: true };
     }
     const reached = [...after];
-    const changed = new Map<string, FollowedTable>();
-    let more = false;
-    for (let shard = 0; shard < SHARDS; shard++) {
-      if (reached[shard] === now[shard]) continue;
-      if (changed.size >= FOLLOW_ROWS) {
-        more = true;
-        break;
-      }
-      for await (const line of ctx.db.query("comma_copy_log").withIndex("by_shard_seq", (q) => q.eq("shard", shard).gt("seq", after[shard]!))) {
-        for (const change of line.changes) changed.set(change.id, change.table as FollowedTable);
-        reached[shard] = line.seq;
-        if (changed.size >= FOLLOW_ROWS) break;
-      }
-      if (reached[shard] !== now[shard]) more = true;
-    }
     // The rows as they are now: a line says which row changed, never what it held.
-    const rows = await Promise.all([...changed].map(async ([id, table]): Promise<Row> => {
-      const doc = await ctx.db.get(id as Id<FollowedTable>);
-      return { table, id, row: doc && shared(table, doc) };
-    }));
-    return { ...answer, place: reached, rows, urls: await fileUrls(ctx, rows.map((entry) => entry.row ?? {})), more };
+    const rows = new Map<string, Row>();
+    let bytes = 0;
+    let cut: { shard: number; rows: number } | undefined;
+    let more = false;
+    for (let shard = 0; shard < SHARDS && !more; shard++) {
+      if (reached[shard] === now[shard]) continue;
+      for await (const line of ctx.db.query("comma_copy_log").withIndex("by_shard_seq", (q) => q.eq("shard", shard).gt("seq", after[shard]!))) {
+        const changes = line.changes as { table: FollowedTable; id: string }[];
+        const given = started?.shard === shard && reached[shard] === after[shard] ? started.rows : 0;
+        for (let i = given; i < changes.length && !cut; i += READ_TOGETHER) {
+          const batch = changes.slice(i, i + READ_TOGETHER).filter(({ id }) => !rows.has(id));
+          const read = await Promise.all(batch.map(async ({ table, id }): Promise<Row> => {
+            const doc = await ctx.db.get(id as Id<FollowedTable>);
+            return { table, id, row: doc && shared(table, doc) };
+          }));
+          for (const row of read) {
+            rows.set(row.id, row);
+            bytes += encoder.encode(JSON.stringify(row)).length;
+          }
+          if ((bytes >= ANSWER_BYTES || rows.size >= FOLLOW_ROWS) && i + READ_TOGETHER < changes.length) cut = { shard, rows: i + READ_TOGETHER };
+        }
+        if (!cut) reached[shard] = line.seq;
+        if (cut || bytes >= ANSWER_BYTES || rows.size >= FOLLOW_ROWS) {
+          more = cut !== undefined || reached.some((seq, at) => seq !== now[at]);
+          break;
+        }
+      }
+    }
+    const given = [...rows.values()];
+    return { ...answer, place: reached, rows: given, urls: await fileUrls(ctx, given.map((entry) => entry.row ?? {})), more, ...(cut ? { within: cut } : {}) };
   },
 });
 
@@ -114,7 +136,7 @@ export const fill = query({
   returns: v.object({ rows: v.array(v.any()), urls, cursor: v.string(), done: v.boolean() }),
   handler: async (ctx, { table, cursor }) => {
     await assertAllowed(ctx);
-    const page = await ctx.db.query(table).paginate({ cursor, numItems: FILL_PAGE });
+    const page = await ctx.db.query(table).paginate({ cursor, numItems: FILL_PAGE, maximumBytesRead: ANSWER_BYTES });
     const rows = page.page.map((doc) => shared(table, doc));
     return { rows, urls: await fileUrls(ctx, rows), cursor: page.continueCursor, done: page.isDone };
   },

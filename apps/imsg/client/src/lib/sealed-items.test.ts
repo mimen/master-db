@@ -12,9 +12,12 @@ const memory = (initial: Record<string, string> = {}) => {
   };
 };
 
-test("a login an earlier version left readable is moved once and removed", async () => {
+const KEY = new Uint8Array(32);
+const withKey = (plain: ReturnType<typeof memory>, sealed: ReturnType<typeof memory>) => sealedItems(plain, async () => KEY, async () => sealed);
+
+test("under the Mac shell, a login an earlier version left readable is moved once and removed", async () => {
   const [plain, sealed] = [memory({ session: "login" }), memory()];
-  const items = sealedItems(plain, async () => sealed);
+  const items = withKey(plain, sealed);
   expect(await items.getItem("session")).toBe("login");
   expect(plain.data.size).toBe(0);
   expect(sealed.data.get("session")).toBe("login");
@@ -23,16 +26,32 @@ test("a login an earlier version left readable is moved once and removed", async
 
 test("a newer sealed login wins over a readable leftover", async () => {
   const [plain, sealed] = [memory({ session: "old" }), memory({ session: "new" })];
-  expect(await sealedItems(plain, async () => sealed).getItem("session")).toBe("new");
+  expect(await withKey(plain, sealed).getItem("session")).toBe("new");
   expect(plain.data.size).toBe(0);
 });
 
-test("nothing is ever written where it can be read", async () => {
+test("under the shell nothing is ever written where it can be read, even if sealing fails", async () => {
   const [plain, sealed] = [memory(), memory()];
-  const items = sealedItems(plain, async () => sealed);
-  await items.setItem("session", "login");
-  expect(plain.data.size).toBe(0);
-  const refused = sealedItems(plain, async () => { throw new Error("no storage"); });
+  await withKey(plain, sealed).setItem("session", "login");
+  expect([plain.data.size, sealed.data.get("session")]).toEqual([0, "login"]);
+  const refused = sealedItems(plain, async () => KEY, async () => { throw new Error("no storage"); });
   await expect(refused.setItem("session", "login")).rejects.toThrow("no storage");
   expect(plain.data.size).toBe(0);
+});
+
+test("a browser and an older shell keep their login across page loads, as before", async () => {
+  const plain = memory({ session: "login" });
+  const load = () => sealedItems(plain, async () => "none");
+  expect(await load().getItem("session")).toBe("login");
+  await load().setItem("session", "renewed");
+  expect(await load().getItem("session")).toBe("renewed");
+});
+
+test("while the keychain won't answer, the stored login is left alone and nothing new is written", async () => {
+  const plain = memory({ session: "login" });
+  const items = sealedItems(plain, async () => "failed");
+  expect(await items.getItem("session")).toBeNull();
+  await items.setItem("session", "minted");
+  expect(await items.getItem("session")).toBe("minted");
+  expect([...plain.data]).toEqual([["session", "login"]]);
 });

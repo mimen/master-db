@@ -59,6 +59,8 @@ interface Followed {
   place: Place;
   rows: { table: LocalTable; id: string; row: Row | null }[];
   urls: Record<string, string>;
+  /** With `more`: how much of the next line this part already gave. */
+  within?: { shard: number; rows: number };
   more: boolean;
   refill: boolean;
 }
@@ -378,7 +380,7 @@ class Copy implements DeviceCopy {
       for (const change of answer.rows) changes.set(change.id, change);
       Object.assign(urls, answer.urls);
       if (!answer.more) return { changes: [...changes.values()], urls, place: answer.place };
-      answer = await this.deps.server.query(FOLLOW, { after: answer.place }) as Followed;
+      answer = await this.deps.server.query(FOLLOW, { after: answer.place, ...(answer.within ? { within: answer.within } : {}) }) as Followed;
     }
   }
 

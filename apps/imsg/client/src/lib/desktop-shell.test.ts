@@ -295,14 +295,14 @@ describe("the key for the device copy", () => {
     const asked: string[] = [];
     const got = await messageCopyKey(shell(async (command) => { asked.push(command); return key; }));
     expect(asked).toEqual(["message_copy_key"]);
-    expect([...got!]).toEqual(Array.from({ length: 32 }, (_, i) => i));
+    expect([...got]).toEqual(Array.from({ length: 32 }, (_, i) => i));
   });
 
-  test("is absent in a browser, under an older shell, with a locked keychain, a wrong answer, or no answer at all", async () => {
-    expect(await messageCopyKey(undefined)).toBeNull();
-    expect(await messageCopyKey(shell(async () => { throw new Error("command message_copy_key not found"); }))).toBeNull();
-    expect(await messageCopyKey(shell(async () => { throw new Error("the keychain is locked"); }))).toBeNull();
-    expect(await messageCopyKey(shell(async () => btoa("short")))).toBeNull();
-    expect(await messageCopyKey(shell(() => new Promise(() => {})), 20)).toBeNull();
+  test("a browser and an older shell have none; a locked, wrong or silent keychain is a failure", async () => {
+    expect(await messageCopyKey(undefined)).toBe("none");
+    expect(await messageCopyKey(shell(() => Promise.reject("Command message_copy_key not found")))).toBe("none");
+    expect(await messageCopyKey(shell(() => Promise.reject("the keychain is locked")))).toBe("failed");
+    expect(await messageCopyKey(shell(async () => btoa("short")))).toBe("failed");
+    expect(await messageCopyKey(shell(() => new Promise(() => {})), 20)).toBe("failed");
   });
 });

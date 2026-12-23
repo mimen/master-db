@@ -44,17 +44,22 @@ const conversation = (key: string) => ({
 
 const zero = () => Array.from({ length: SHARDS }, () => 0);
 
-/** What a device does with `follow`: apply everything, then ask again from the new place. */
-async function catchUp(me: ReturnType<typeof setup>["me"], copy: Map<string, unknown>, place: number[]): Promise<number[]> {
+const LIMIT = 5 * 1024 * 1024;
+
+/** What a device does with `follow`: gather every part, apply all of it, then ask again from the new place. */
+async function catchUp(me: ReturnType<typeof setup>["me"], copy: Map<string, unknown>, place: number[], between = async () => {}): Promise<number[]> {
+  let within: { shard: number; rows: number } | undefined;
   for (;;) {
-    const answer = await me.query(api.comma.copy.follow, { after: place });
+    const answer = await me.query(api.comma.copy.follow, { after: place, ...(within ? { within } : {}) });
     expect(answer.refill).toBe(false);
+    expect(JSON.stringify(answer).length).toBeLessThan(LIMIT);
     for (const { id, row } of answer.rows) {
       if (row === null) copy.delete(id);
       else copy.set(id, row);
     }
-    place = answer.place;
+    ({ place, within } = answer);
     if (!answer.more) return place;
+    await between();
   }
 }
 
@@ -170,6 +175,34 @@ describe("following", () => {
       expect(copy).toEqual(await everything(t));
     }
   });
+
+  test("large emails come in parts below Convex's limit, and a write landing between two parts loses nothing", async () => {
+    const { t, me, write } = setup();
+    const conversationId = await t.run((ctx) => ctx.db.insert("comma_conversations", conversation("gmail:1")));
+    const email = (i: number) => ({
+      platform: "gmail" as const, guid: `e${i}`, conversationId, dateCreated: i, isFromMe: false, text: `mail ${i}`, edited: false, retracted: false,
+      isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 1,
+      gmail: { from: { address: "a@example.test", name: null }, to: [], cc: [], bulk: false, html: `<p>${"x".repeat(300_000)}</p>` },
+    });
+    const ids: Id<"comma_messages">[] = [];
+    // One mutation, so all 40 are on one line of the log, and one line alone is over the limit.
+    await write(async (ctx) => { for (let i = 0; i < 40; i++) ids.push(await ctx.db.insert("comma_messages", email(i))); });
+    for (let i = 40; i < 60; i++) await write(async (ctx) => { ids.push(await ctx.db.insert("comma_messages", email(i))); });
+    const copy = new Map<string, unknown>();
+    let parts = 0;
+    await catchUp(me, copy, zero(), async () => {
+      parts++;
+      await write(async (ctx) => {
+        await ctx.db.insert("people", person(`between ${parts}`));
+        await ctx.db.patch(ids[parts]!, { text: `edited ${parts}` });
+        await ctx.db.delete(ids[59 - parts]!);
+      });
+    });
+    expect(parts).toBeGreaterThan(3);
+    const server = await everything(t);
+    server.delete(conversationId);
+    expect(copy).toEqual(server);
+  }, 30_000);
 
   test("a device too far behind, ahead of the log, or with a foreign place is told to fill again", async () => {
     const { t, me, write } = setup();
