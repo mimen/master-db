@@ -37,6 +37,10 @@ function world(random: () => number = () => 0.5) {
   const t = convexTest(schema, modules);
   const me = t.withIdentity({ subject: "me", email: ALLOWED_EMAIL });
   const connections = new Set<{ up: boolean; push: () => Promise<void> }>();
+  /** Every moment a device was told about, as the server's own answers looked then, in order. */
+  const moments: Record<string, string>[] = [];
+  const tracked: Question[] = [{ ask: "conversations" }];
+  const moment = async () => Object.fromEntries(await Promise.all(tracked.map(async (question) => [JSON.stringify(question), JSON.stringify(seen(await serverSays({ me }, question)))] as const)));
 
   /** One device's connection. `late` keeps some answers back and delivers them after newer ones. */
   const connect = (late = false) => {
@@ -48,7 +52,16 @@ function world(random: () => number = () => 0.5) {
       if (!state.up || state.fail-- > 0) throw new Error("no connection");
       if (state.denied) throw new Error("Unauthorized");
       state.fail = Math.max(0, state.fail);
-      return JSON.parse(JSON.stringify(await me.query(makeFunctionReference(name) as FunctionReference<"query">, args))) as unknown;
+      const ask = async () => JSON.parse(JSON.stringify(await me.query(makeFunctionReference(name) as FunctionReference<"query">, args))) as unknown;
+      if (name !== "comma/copy:follow") return await ask();
+      for (;;) {
+        // The answer counts only if nothing was written while this looked.
+        const before = await moment();
+        const answer = await ask();
+        if (JSON.stringify(await moment()) !== JSON.stringify(before)) continue;
+        moments.push(before);
+        return answer;
+      }
     };
     const answer = async (id: number) => {
       const watch = watches.get(id);
@@ -94,7 +107,7 @@ function world(random: () => number = () => 0.5) {
       },
     });
   };
-  return { t, me, connect };
+  return { t, me, connect, moments, tracked };
 }
 
 function disk() {
@@ -103,9 +116,9 @@ function disk() {
   const at = (store: string, key: string) => `${store}\n${key}`;
   /** One window's view of the disk. After `crash`, nothing it does reaches the disk. */
   const open = () => {
-    const state = { crashed: false, crashNext: false, full: false };
+    const state = { crashed: false, crashNext: false, full: false, cleared: 0, messageReads: 0 };
     const storage: DeviceStorage = {
-      get: async (store, key) => { await tick(); return data.get(at(store, key)) ?? null; },
+      get: async (store, key) => { if (store === "messages") state.messageReads++; await tick(); return data.get(at(store, key)) ?? null; },
       entries: async (store) => [...data].filter(([key]) => key.startsWith(`${store}\n`)).map(([key, value]) => [key.slice(store.length + 1), value]),
       commit: async (writes: readonly StoredWrite[], only?: StoredWrite) => {
         await tick();
@@ -118,7 +131,7 @@ function disk() {
         for (const { store, key, value } of writes) if (value) data.set(at(store, key), value); else data.delete(at(store, key));
         return true;
       },
-      clear: async () => { if (!state.crashed) data.clear(); },
+      clear: async () => { state.cleared++; if (!state.crashed) data.clear(); },
       tellOthers: () => { for (const other of others) other(); },
       onOthers: (run) => { others.add(run); return () => { others.delete(run); }; },
     };
@@ -135,7 +148,7 @@ type World = ReturnType<typeof world>;
 
 const everything = { numItems: 100_000, cursor: null };
 /** What the server says to each question, in the shape the copy answers. */
-async function serverSays({ me }: World, question: Question): Promise<unknown> {
+async function serverSays({ me }: Pick<World, "me">, question: Question): Promise<unknown> {
   switch (question.ask) {
     case "conversations": return (await me.query(api.comma.queries.listConversations, { paginationOpts: everything })).page;
     case "emailThreads": return (await me.query(api.comma.queries.listEmailThreads, { paginationOpts: everything })).page;
@@ -279,6 +292,24 @@ function life({ t, me }: World, random: () => number) {
   return { done, chats, sent, does, step: async () => { const name = pick(bag); done[name] = (done[name] ?? 0) + 1; await does[name](); } };
 }
 
+/** Everything a window shows as complete must be a moment the server was in, and time in it never runs backwards. */
+function watchScreen(w: World, copy: DeviceCopy) {
+  const wrong: string[] = [];
+  const stops = w.tracked.map((question) => {
+    const key = JSON.stringify(question);
+    let shown = -1;
+    return copy.follow(question, (answer) => {
+      if (!answer.complete) return;
+      const text = JSON.stringify(seen(answer.value));
+      const at = w.moments.findLastIndex((moment) => moment[key] === text);
+      if (at < 0) wrong.push(`${key} showed what the server never said: ${text.slice(0, 160)}`);
+      else if (at < shown) wrong.push(`${key} went back from moment ${shown} to ${at}`);
+      else shown = Math.max(shown, w.moments.findIndex((moment, i) => i >= shown && moment[key] === text));
+    });
+  });
+  return { wrong, stop: () => { for (const stop of stops) stop(); } };
+}
+
 const start = async (w: World, storage: DeviceStorage, server: DeviceServer) => {
   const copy = createDeviceCopy({ server, storage, cipher: plain, now: () => Date.now(), after });
   await copy.start();
@@ -294,11 +325,15 @@ describe("the device copy ends where the server is", () => {
     for (let seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
       const random = rng(seed);
       const w = world(random);
-      const { step, done: did } = life(w, random);
+      const { step, done: did, chats } = life(w, random);
       for (let i = 0; i < 6; i++) await step();
+      if (!chats.length) { await step(); }
+      for (const chat of chats.slice(0, 2)) w.tracked.push({ ask: "messages", conversationId: chat.id, count: 100_000 });
       const stored = disk();
       const windows = [0, 1].slice(0, random() < 0.4 ? 2 : 1).map(() => ({ disk: stored.open(), net: w.connect(true) }));
       const copies = await Promise.all(windows.map(({ disk, net }) => start(w, disk.storage, net.server)));
+      const screens = copies.map((copy) => watchScreen(w, copy));
+      const disks = windows.map(({ disk }) => disk);
       try {
         for (let i = 0; i < 30; i++) {
           await step();
@@ -314,6 +349,8 @@ describe("the device copy ends where the server is", () => {
             copies[at]!.stop();
             windows[at] = { disk: stored.open(), net: w.connect(true) };
             copies[at] = await start(w, windows[at]!.disk.storage, windows[at]!.net.server);
+            screens.push(watchScreen(w, copies[at]!));
+            disks.push(windows[at]!.disk);
           }
           if (random() < 0.6) await Promise.all(windows.map(({ net }) => net.push()));
         }
@@ -327,6 +364,9 @@ describe("the device copy ends where the server is", () => {
           await quiet(copies[i]!);
         }
         for (const copy of copies) await expectSame(w, copy);
+        expect(screens.flatMap(({ wrong }) => wrong)).toEqual([]);
+        // Nothing here damages the disk or resets the server, so no window may ever throw the copy away.
+        expect(disks.reduce((sum, disk) => sum + disk.cleared, 0)).toBe(0);
         // And again from the disk alone, with no connection at all.
         for (const copy of copies) copy.stop();
         const cold = w.connect();
@@ -371,6 +411,54 @@ describe("the device copy ends where the server is", () => {
     await net.push();
     await quiet(copy);
     await expectSame(w, copy);
+    copy.stop();
+  }, 30_000);
+
+  test("a sign-in refused a few times in a moment, as while it renews, erases nothing", async () => {
+    const w = world(rng(5));
+    const { step } = life(w, rng(5));
+    for (let i = 0; i < 20; i++) await step();
+    const stored = disk();
+    const window = stored.open();
+    const net = w.connect();
+    const copy = await start(w, window.storage, net.server);
+    await net.push();
+    await quiet(copy);
+    net.denied = true;
+    for (let i = 0; i < 6; i++) { await net.push(); await net.set(false); await net.set(true); await tick(2); }
+    net.denied = false;
+    await step();
+    await net.push();
+    await quiet(copy);
+    await expectSame(w, copy);
+    expect(window.cleared).toBe(0);
+    copy.stop();
+  }, 30_000);
+
+  test("a new message doesn't reopen every conversation on the list", async () => {
+    const w = world(rng(8));
+    const { does, chats, sent } = life(w, rng(8));
+    for (let i = 0; i < 70; i++) await does.chat();
+    for (let i = 0; i < 6; i++) await does.mail();
+    expect(chats.filter((chat) => chat.group).length).toBeGreaterThan(12);
+    const window = disk().open();
+    const net = w.connect();
+    const copy = await start(w, window.storage, net.server);
+    const stop = copy.follow({ ask: "conversations" }, () => {});
+    const stopMail = copy.follow({ ask: "emailThreads" }, () => {});
+    await net.push();
+    await quiet(copy);
+    await tick(30);
+    window.messageReads = 0;
+    const before = sent.length;
+    await does.message();
+    expect(sent.length).toBe(before + 1);
+    await net.push();
+    await quiet(copy);
+    await tick(30);
+    expect(window.messageReads).toBeLessThanOrEqual(1);
+    stop();
+    stopMail();
     copy.stop();
   }, 30_000);
 });
