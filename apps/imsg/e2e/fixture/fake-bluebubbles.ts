@@ -220,8 +220,14 @@ export class FixtureBlueBubbles implements BlueBubbles {
     return { ok: true, value: message };
   }
 
-  createChat(addresses: string[], message: string): Promise<Result<BBChat>> {
-    return Promise.resolve(this.failure<BBChat>("createChat") ?? this.fake.createChat(addresses, message));
+  createChat(
+    addresses: string[],
+    message: string,
+    service: "iMessage" | "SMS" = "iMessage",
+  ): Promise<Result<BBChat>> {
+    return Promise.resolve(
+      this.failure<BBChat>("createChat") ?? this.fake.createChat(addresses, message, service),
+    );
   }
 
   sendAudio(_chatGuid: string, _filename: string, _bytes: Uint8Array): Promise<Result<BBMessage>> {

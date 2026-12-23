@@ -32,8 +32,11 @@ async function command(payload: CommaOutboxPayload, chatGuid?: string) {
 
 test("fixture creates chats globally and returns a navigable typed result", async () => {
   const receipt = await command({ kind: "createChat", addresses: ["+15550009999"], text: "new chat" });
-  expect(receipt).toMatchObject({ status: "sent", result: { kind: "createChat", chatGuid: "iMessage;-;+15550009999", message: { text: "new chat" } } });
+  expect(receipt).toMatchObject({ status: "sent", result: { kind: "createChat", chatGuid: "iMessage;-;+15550009999", service: "iMessage", message: { text: "new chat" } } });
   expect(await call("comma/queries:resolveChat", { chatGuid: "iMessage;-;+15550009999" })).toMatchObject({ primaryChatGuid: "iMessage;-;+15550009999" });
+
+  const smsReceipt = await command({ kind: "createChat", addresses: ["+15550008888"], text: "sms chat", service: "SMS" });
+  expect(smsReceipt).toMatchObject({ status: "sent", result: { kind: "createChat", chatGuid: "SMS;-;+15550008888", service: "SMS", message: { text: "sms chat", service: "SMS" } } });
 });
 
 test("fixture returns contact and FaceTime messages, and guarded reaction results", async () => {

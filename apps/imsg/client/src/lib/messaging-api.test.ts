@@ -65,6 +65,10 @@ test("newChat queues globally and returns the navigation guid only after the rec
   h.finish();
   expect(await pending).toMatchObject({ chatGuid: "new-chat", service: "iMessage", message });
   expect(navigated).toBe("new-chat");
+
+  const sms = harness();
+  await sms.api.newChat({ addresses: ["recipient"], text: "hi sms", service: "SMS" });
+  expect(sms.calls[0]?.payload).toEqual({ kind: "createChat", addresses: ["recipient"], text: "hi sms", service: "SMS" });
 });
 
 test("failed and unknown results never acknowledge a send, navigate, or report success", async () => {

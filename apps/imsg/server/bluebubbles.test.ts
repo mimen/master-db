@@ -109,3 +109,58 @@ describe("BlueBubblesClient message queries", () => {
     }
   });
 });
+
+describe("BlueBubblesClient createChat", () => {
+  test("defaults service to iMessage and sends explicit SMS when requested", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      bodies.push(body);
+      const service = String(body.service);
+      const address = (body.addresses as string[])[0]!;
+      const guid = `${service};-;${address}`;
+      return Response.json({
+        status: 200,
+        data: {
+          guid,
+          participants: [{ address, service }],
+          messages: [{ guid: "m1", tempGuid: body.tempGuid, text: body.message, isFromMe: true, chats: [{ guid }] }],
+        },
+      });
+    }) as typeof fetch;
+
+    const client = new BlueBubblesClient("http://127.0.0.1:1234", "test-password");
+    const imsg = await client.createChat(["+15550001111"], "Hello");
+    expect(imsg.ok && imsg.value.guid).toBe("iMessage;-;+15550001111");
+    expect(bodies[0]?.service).toBe("iMessage");
+
+    const sms = await client.createChat(["+15550002222"], "Green bubble", "SMS");
+    expect(sms.ok && sms.value.guid).toBe("SMS;-;+15550002222");
+    expect(bodies[1]?.service).toBe("SMS");
+  });
+
+  test("accepts RCS chat GUIDs when SMS is requested and rejects iMessage mismatch", async () => {
+    let returnedPrefix = "RCS";
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      const address = (body.addresses as string[])[0]!;
+      const guid = `${returnedPrefix};-;${address}`;
+      return Response.json({
+        status: 200,
+        data: {
+          guid,
+          participants: [{ address, service: returnedPrefix }],
+          messages: [{ guid: "m1", tempGuid: body.tempGuid, text: body.message, isFromMe: true, chats: [{ guid }] }],
+        },
+      });
+    }) as typeof fetch;
+
+    const client = new BlueBubblesClient("http://127.0.0.1:1234", "test-password");
+    const rcs = await client.createChat(["+15550002222"], "Hi", "SMS");
+    expect(rcs.ok && rcs.value.guid).toBe("RCS;-;+15550002222");
+
+    returnedPrefix = "iMessage";
+    const mismatch = await client.createChat(["+15550002222"], "Hi", "SMS");
+    expect(mismatch).toEqual({ ok: false, error: "created chat is not a one-to-one SMS chat" });
+  });
+});
