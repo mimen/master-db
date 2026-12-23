@@ -5,7 +5,7 @@
  */
 export function staticCacheControl(urlPath: string): string {
   const path = urlPath.split("?")[0] ?? urlPath;
-  if (path === "/" || path === "" || path.endsWith(".html") || path.endsWith(".webmanifest")) {
+  if (path === "/" || path === "" || path === "/sw.js" || path.endsWith(".html") || path.endsWith(".webmanifest")) {
     return "no-store";
   }
   // Metro names every file under /assets/ by content hash (Ionicons.<md5>.ttf), so it is immutable too.

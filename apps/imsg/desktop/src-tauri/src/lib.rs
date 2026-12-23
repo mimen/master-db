@@ -319,8 +319,7 @@ pub fn run() {
                 ))
                 .into());
             }
-            let menu = build_menu(app)?;
-            app.set_menu(menu)?;
+            let target = remote_app_url(app.config());
             let mut window_config = app
                 .config()
                 .app
@@ -328,16 +327,21 @@ pub fn run() {
                 .first()
                 .cloned()
                 .expect("main window config");
-            if remote_app_url(app.config()).is_some() {
-                window_config.url = tauri::WebviewUrl::CustomProtocol(
-                    format!("{}://localhost/", reach::SCHEME).parse()?,
-                );
+            if let Some(ref url) = target {
+                window_config.url = tauri::WebviewUrl::External(url.clone());
             }
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
+            // Start the WKWebView and its direct load before building Cocoa menus so
+            // WebContent boots in parallel with menu setup and never waits on a Mini health check.
+            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
                 .initialization_script(
                     "Object.defineProperty(window,'__IMSG_NATIVE_SHELL__',{value:true,enumerable:true});",
                 )
                 .build()?;
+            if let Some(ref url) = target {
+                reach::install_offline_fallback(&window, url);
+            }
+            let menu = build_menu(app)?;
+            app.set_menu(menu)?;
             Ok(())
         })
         .on_menu_event(|app, event| {

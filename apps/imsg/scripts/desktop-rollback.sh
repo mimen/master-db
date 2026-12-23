@@ -6,8 +6,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=desktop-app-verify.sh
 source "$SCRIPT_DIR/desktop-app-verify.sh"
 
-APP="${COMMA_APP:-$HOME/Applications/Comma.app}"
-PREVIOUS="${COMMA_PREVIOUS_APP:-${APP}.previous}"
+APP="$(comma_canonical_path "${COMMA_APP:-$HOME/Applications/Comma.app}")"
+PREVIOUS="$(comma_canonical_path "${COMMA_PREVIOUS_APP:-${APP}.previous}")"
+EXPECTED_BUNDLE_ID="${COMMA_BUNDLE_ID:-com.milad.imsg.desktop}"
+EXPECTED_ARCH="${COMMA_ARCH:-arm64}"
 LOCK="${COMMA_ACTIVATION_LOCK:-${APP}.activation.lock}"
 STATE="${COMMA_ACTIVATION_STATE:-$HOME/Library/Application Support/Comma/activation.json}"
 OPEN_BIN="${COMMA_OPEN_BIN:-/usr/bin/open}"
@@ -41,11 +43,14 @@ restore_canonical() {
     && ! atomic_swap "$APP" "$PREVIOUS"; then
     restore_failure="restoring the prior canonical app exchange failed"
   fi
-  if [ -z "$restore_failure" ] && ! comma_verify_app "$APP" "$rejected_sha"; then
+  if [ -z "$restore_failure" ] && ! comma_verify_app "$APP" "$rejected_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"; then
     restore_failure="restored canonical app identity verification failed"
   fi
-  if [ -z "$restore_failure" ] && ! "$OPEN_BIN" -n "$APP"; then
-    restore_failure="restored canonical app launch command failed"
+  if [ -z "$restore_failure" ]; then
+    comma_refresh_launch_services "$APP"
+    if ! "$OPEN_BIN" -n "$APP"; then
+      restore_failure="restored canonical app launch command failed"
+    fi
   fi
   if [ -z "$restore_failure" ]; then
     restored_binary="$APP/Contents/MacOS/$(comma_plist_value "$APP" CFBundleExecutable)"
@@ -56,7 +61,7 @@ restore_canonical() {
     && ! comma_process_stable "$restored_binary" "$restored_pid" "$HEALTH_STABILIZATION"; then
     restore_failure="restored canonical Comma process did not remain healthy"
   fi
-  if [ -z "$restore_failure" ] && ! comma_verify_app "$APP" "$rejected_sha"; then
+  if [ -z "$restore_failure" ] && ! comma_verify_app "$APP" "$rejected_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"; then
     restore_failure="restored canonical app identity changed after launch"
   fi
   if [ -n "$restore_failure" ]; then
@@ -74,14 +79,16 @@ comma_acquire_lock "$LOCK" "$ROLLBACK_ID" || { printf 'Comma activation is alrea
 trap 'comma_release_lock "$LOCK" "$ROLLBACK_ID"' EXIT
 rejected_sha="$(comma_plist_value "$APP" CommaSourceSHA)"
 previous_sha="$(comma_plist_value "$PREVIOUS" CommaSourceSHA)"
-comma_verify_app "$APP" "$rejected_sha"
-comma_verify_app "$PREVIOUS" "$previous_sha"
+comma_verify_app "$APP" "$rejected_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
+comma_verify_app "$PREVIOUS" "$previous_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
 
 bundle_id="$(comma_plist_value "$APP" CFBundleIdentifier)"
-"$OSASCRIPT_BIN" -e "tell application id \"$bundle_id\" to quit" >/dev/null 2>&1 || true
 binary="$APP/Contents/MacOS/$(comma_plist_value "$APP" CFBundleExecutable)"
-comma_wait_for_no_process "$binary" "$QUIT_TIMEOUT" \
-  || { printf 'Comma did not exit; rollback cancelled\n' >&2; exit 1; }
+if [ -n "$(comma_running_pids "$binary" 2>/dev/null || true)" ]; then
+  "$OSASCRIPT_BIN" -e "tell application id \"$bundle_id\" to quit" >/dev/null 2>&1 || true
+  comma_wait_for_no_process "$binary" "$QUIT_TIMEOUT" \
+    || { printf 'Comma did not exit; rollback cancelled\n' >&2; exit 1; }
+fi
 
 if ! atomic_swap "$APP" "$PREVIOUS"; then
   if restore_canonical "$rejected_sha" "manual rollback exchange failed"; then
@@ -94,9 +101,13 @@ fi
 SWAPPED=1
 
 failure=""
-comma_verify_app "$APP" "$previous_sha" || failure="rolled-back app identity verification failed"
-if [ -z "$failure" ] && ! "$OPEN_BIN" -n "$APP"; then
-  failure="rollback launch command failed"
+comma_verify_app "$APP" "$previous_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH" \
+  || failure="rolled-back app identity verification failed"
+if [ -z "$failure" ]; then
+  comma_refresh_launch_services "$APP"
+  if ! "$OPEN_BIN" -n "$APP"; then
+    failure="rollback launch command failed"
+  fi
 fi
 if [ -z "$failure" ]; then
   binary="$APP/Contents/MacOS/$(comma_plist_value "$APP" CFBundleExecutable)"
@@ -107,7 +118,7 @@ if [ -z "$failure" ] \
   && ! comma_process_stable "$binary" "$RUNNING_PID" "$HEALTH_STABILIZATION"; then
   failure="rolled-back Comma process did not remain healthy"
 fi
-if [ -z "$failure" ] && ! comma_verify_app "$APP" "$previous_sha"; then
+if [ -z "$failure" ] && ! comma_verify_app "$APP" "$previous_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"; then
   failure="rolled-back app identity changed after launch"
 fi
 

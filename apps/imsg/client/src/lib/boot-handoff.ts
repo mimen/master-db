@@ -11,10 +11,15 @@ function handoff(): BootHandoff {
   return (globalThis as { [GLOBAL]?: BootHandoff })[GLOBAL] ?? {};
 }
 
+export const BOOT_TOKEN_TIMEOUT_MS = 5000;
+
 /** Inline script for index.html. `socketUrl` must equal the URL the Convex client opens. */
-export function bootScript(socketUrl: string): string {
+export function bootScript(socketUrl: string, tokenTimeoutMs: number = BOOT_TOKEN_TIMEOUT_MS): string {
   return `(function(){var b=window.${GLOBAL}={};try{b.socket=new WebSocket(${JSON.stringify(socketUrl)})}catch(e){}` +
-    `b.token=fetch("/api/convex-token");b.token.catch(function(){})})()`;
+    `var c=typeof AbortController!="undefined"?new AbortController:null;` +
+    `var t=c?setTimeout(function(){c.abort()},${tokenTimeoutMs}):0;` +
+    `b.token=fetch("/api/convex-token",c?{signal:c.signal}:undefined);` +
+    `b.token.then(function(){clearTimeout(t)},function(){clearTimeout(t)})})()`;
 }
 
 export function convexSocketUrl(convexUrl: string, sdkVersion: string): string {

@@ -4,6 +4,7 @@ import { version as convexVersion } from "convex";
 
 import { Palette } from "../src/constants/tokens";
 import { bootScript, convexSocketUrl } from "../src/lib/boot-handoff";
+import { collectPrecacheUrls, renderServiceWorker, swRegisterScript } from "./service-worker";
 
 interface ParsedMetroChunk {
   readonly defined: ReadonlySet<number>;
@@ -101,7 +102,12 @@ export const LOADING_SHELL_CSS =
   "@media (prefers-reduced-motion:reduce){#root:empty::before{animation:none;opacity:.4}}";
 
 /** Injects PWA head tags + a zoom-lock viewport into the exported SPA shell. */
-export async function postExport(outputDirectory: string, webSha: string | undefined, convexUrl?: string): Promise<void> {
+export async function postExport(
+  outputDirectory: string,
+  webSha: string | undefined,
+  convexUrl?: string,
+  options?: { readonly serviceWorker?: boolean },
+): Promise<void> {
 const path = `${outputDirectory.replace(/\/$/, "")}/index.html`;
 let html = await Bun.file(path).text();
 
@@ -155,8 +161,16 @@ if (convexUrl && !html.includes("__commaBoot")) {
 if (!html.includes("manifest.webmanifest")) {
   html = html.replace("</head>", `${tags}</head>`);
 }
+const installServiceWorker = Boolean(options?.serviceWorker && webSha);
+if (installServiceWorker && !html.includes('register("/sw.js")')) {
+  html = html.replace("</head>", `<script>${swRegisterScript()}</script></head>`);
+}
 html = await deferAsyncCommonChunk(html, outputDirectory);
 await Bun.write(path, html);
+if (installServiceWorker && webSha) {
+  const urls = collectPrecacheUrls(outputDirectory);
+  await Bun.write(join(outputDirectory, "sw.js"), renderServiceWorker(webSha, urls));
+}
 console.log("PWA tags + zoom lock injected");
 }
 
@@ -164,6 +178,10 @@ if (import.meta.main) {
   const outputDirectory = process.argv[2]
     ?? new URL("../dist", import.meta.url).pathname;
   const webSha = process.env.EXPO_PUBLIC_IMSG_WEB_SHA;
+  const environment = process.env.EXPO_PUBLIC_IMSG_RELEASE_ENVIRONMENT;
   // Only release and preview builds stamp a SHA. The fixture build must not open production Convex.
-  await postExport(outputDirectory, webSha, webSha ? process.env.EXPO_PUBLIC_CONVEX_URL : undefined);
+  // Only production web exports install the service worker, never fixture, preview, dev, or iOS.
+  await postExport(outputDirectory, webSha, webSha ? process.env.EXPO_PUBLIC_CONVEX_URL : undefined, {
+    serviceWorker: environment === "production" && Boolean(webSha),
+  });
 }
