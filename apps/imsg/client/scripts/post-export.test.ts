@@ -33,6 +33,19 @@ describe("postExport", () => {
     expect(html).not.toContain("user-scalable=no");
   });
 
+  test("a release names the device copy's worker in the page and saves it for offline use", async () => {
+    const root = mkdtempSync(join(tmpdir(), "comma-post-export-"));
+    roots.push(root);
+    writeFileSync(join(root, "index.html"), "<html><head></head><body></body></html>");
+    await postExport(root, "a".repeat(40), "https://example-123.convex.cloud", { serviceWorker: true });
+    const html = await Bun.file(join(root, "index.html")).text();
+    const worker = html.match(/<meta name="comma-copy-worker" content="([^"]+)"/)?.[1];
+    expect(worker).toMatch(/^\/_expo\/static\/js\/web\/copy-worker-[0-9a-f]+\.js$/);
+    expect(await Bun.file(join(root, worker!)).exists()).toBe(true);
+    // Without it, a page opened offline would have no copy to read.
+    expect(await Bun.file(join(root, "sw.js")).text()).toContain(worker!);
+  });
+
   test("paints a loading shell on the empty root that respects reduced motion", async () => {
     const root = mkdtempSync(join(tmpdir(), "comma-post-export-"));
     roots.push(root);
