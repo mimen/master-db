@@ -11,10 +11,19 @@ import { showToast } from "@/lib/toast";
  * around it moves. A plain state update shows it, not Suspense: a lazy boundary inside an overlay
  * portal stayed on its fallback after another lazy surface had loaded.
  */
+function afterFirstPaint(run: () => void): void {
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(run, 0)));
+  } else {
+    setTimeout(run, 0);
+  }
+}
+
 export function deferred<P extends object>(
   load: () => Promise<ComponentType<P>>,
   Fallback: (props: P) => JSX.Element = () => <View style={styles.fill} />,
   onLoadError?: () => void,
+  waitForPaint = false,
 ) {
   let loaded: ComponentType<P> | null = null;
   let pending: Promise<ComponentType<P>> | null = null;
@@ -31,12 +40,16 @@ export function deferred<P extends object>(
         throw error;
       },
     ));
+  const start = (): void => {
+    void preload().catch(() => {
+      onLoadError?.();
+    });
+  };
   const subscribe = (listener: () => void): (() => void) => {
     listeners.add(listener);
     if (!loaded) {
-      void preload().catch(() => {
-        onLoadError?.();
-      });
+      if (waitForPaint) afterFirstPaint(start);
+      else start();
     }
     return () => {
       listeners.delete(listener);
@@ -79,9 +92,9 @@ export const LaterPicker = deferred(
   },
 );
 export const SearchContent = deferred(() => import("@/components/search-content").then((m) => m.SearchContent));
-/** A conversation opens right after the list paints, so its chunk starts loading at boot. */
+/** A conversation opens right after the list paints, so its chunk preloads right after first paint. */
 export const ThreadView = deferred(() => import("@/components/thread-view").then((m) => m.ThreadView));
-ThreadView.preload().catch(() => undefined);
+afterFirstPaint(() => { void ThreadView.preload().catch(() => undefined); });
 export const ThreadBeside = deferred(() => import("@/components/thread-view").then((m) => m.ThreadBeside));
 export const SettingsContent = deferred(() => import("@/components/settings-content").then((m) => m.SettingsContent));
 /** Until the gesture chunk lands a phone row renders still, so the list never waits on swiping. */
@@ -117,6 +130,8 @@ export const LightboxModal = deferred(
 export const ReleaseUpdateBanners = deferred(
   () => import("@/components/release-update-banners").then((m) => m.ReleaseUpdateBanners),
   () => <></>,
+  undefined,
+  true,
 );
 /** Dev and fixture only, so it is not preloaded. */
 export const UiGallery = deferred(() => import("@/components/ui-gallery").then((m) => m.UiGallery));

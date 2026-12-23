@@ -36,6 +36,8 @@ function runWorkerScript(source: string, deps: {
   const listeners = new Map<string, Array<(event: unknown) => void>>();
   let skipWaitingCalls = 0;
   let unregistered = 0;
+  const order: string[] = [];
+  const matchAllArgs: unknown[] = [];
 
   const cachesApi = {
     async open(name: string): Promise<FakeCache> {
@@ -77,12 +79,18 @@ function runWorkerScript(source: string, deps: {
     },
     registration: {
       unregister() {
+        order.push("unregister");
         unregistered += 1;
         return Promise.resolve(true);
       },
     },
     clients: {
-      matchAll: async () => deps.clients ?? [],
+      matchAll: async (options?: unknown) => {
+        order.push("matchAll");
+        matchAllArgs.push(options);
+        // Simulate WebKit returning no clients if matchAll runs after unregister().
+        return unregistered > 0 ? [] : (deps.clients ?? []);
+      },
     },
   };
 
@@ -126,6 +134,8 @@ function runWorkerScript(source: string, deps: {
 
   return {
     store,
+    order,
+    matchAllArgs,
     get skipWaitingCalls() { return skipWaitingCalls; },
     get unregistered() { return unregistered; },
     dispatchLifecycle,
@@ -281,6 +291,8 @@ describe("self-removing replacement worker", () => {
     expect(env.skipWaitingCalls).toBe(1);
     await env.dispatchLifecycle("activate");
     expect([...env.store.keys()]).toEqual(["keep-other"]);
+    expect(env.order).toEqual(["matchAll", "unregister"]);
+    expect(env.matchAllArgs).toEqual([{ type: "window", includeUncontrolled: true }]);
     expect(env.unregistered).toBe(1);
     expect(client.navigated).toEqual(["https://comma.example.test:8447/"]);
   });

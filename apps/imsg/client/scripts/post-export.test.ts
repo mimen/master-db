@@ -99,6 +99,21 @@ describe("postExport", () => {
     expect(await Bun.file(join(root, "index.html")).text()).not.toContain("__commaBoot");
   });
 
+  test("inlines small exported stylesheets to eliminate render-blocking CSS round-trips", async () => {
+    const root = mkdtempSync(join(tmpdir(), "comma-post-export-css-"));
+    roots.push(root);
+    mkdirSync(join(root, "_expo/static/css"), { recursive: true });
+    writeFileSync(join(root, "_expo/static/css/global-abc.css"), "body{font-family:sans-serif}");
+    writeFileSync(
+      join(root, "index.html"),
+      '<html><head><link rel="preload" href="/_expo/static/css/global-abc.css" as="style"><link rel="stylesheet" href="/_expo/static/css/global-abc.css"></head><body></body></html>',
+    );
+    await postExport(root, undefined);
+    const html = await Bun.file(join(root, "index.html")).text();
+    expect(html).toContain("<style>body{font-family:sans-serif}</style>");
+    expect(html).not.toContain('href="/_expo/static/css/global-abc.css"');
+  });
+
   test("loading shell grounds match the app's light and dark backgrounds", async () => {
     expect(LOADING_SHELL_CSS).toContain(`#root:empty{background:${Palette.light.background}}`);
     expect(LOADING_SHELL_CSS).toContain(`(prefers-color-scheme:dark){#root:empty{background:${Palette.dark.background}}`);
