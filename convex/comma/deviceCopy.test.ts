@@ -38,7 +38,8 @@ function world(random: () => number = () => 0.5) {
   const me = t.withIdentity({ subject: "me", email: ALLOWED_EMAIL });
   const connections = new Set<{ up: boolean; push: () => Promise<void> }>();
   /** Every moment a device was told about, as the server's own answers looked then, in order. */
-  const moments: Record<string, string>[] = [];
+  const moments: { at: number; said: Record<string, string> }[] = [];
+  const misfiled = { count: 0 };
   const tracked: Question[] = [{ ask: "conversations" }];
   const moment = async () => Object.fromEntries(await Promise.all(tracked.map(async (question) => [JSON.stringify(question), textOf(await serverSays({ me }, question))] as const)));
 
@@ -60,7 +61,11 @@ function world(random: () => number = () => 0.5) {
         const before = await moment();
         const answer = await ask();
         if (JSON.stringify(await moment()) !== JSON.stringify(before)) continue;
-        moments.push(before);
+        // Two devices can ask at once and be answered out of turn, so a moment is filed by its place in the log.
+        const at = (answer as { place: number[] }).place.reduce((sum, seq) => sum + seq, 0);
+        const after = moments.findIndex((moment) => moment.at > at);
+        moments.splice(after < 0 ? moments.length : after, 0, { at, said: before });
+        if (after >= 0) misfiled.count++;
         return answer;
       }
     };
@@ -108,7 +113,7 @@ function world(random: () => number = () => 0.5) {
       },
     });
   };
-  return { t, me, connect, moments, tracked };
+  return { t, me, connect, moments, tracked, misfiled };
 }
 
 function disk() {
@@ -305,10 +310,11 @@ function watchScreen(w: World, copy: DeviceCopy) {
     return copy.follow(question, (answer) => {
       if (!answer.complete) return;
       const text = textOf(answer.value);
-      const at = w.moments.map((moment) => moment[key]).lastIndexOf(text);
-      if (at < 0) wrong.push(`${key} showed what the server never said: ${text.slice(0, 160)}`);
-      else if (at < shown) wrong.push(`${key} went back from moment ${shown} to ${at}`);
-      else shown = Math.max(shown, w.moments.findIndex((moment, i) => i >= shown && moment[key] === text));
+      const places = w.moments.filter((moment) => moment.said[key] === text).map((moment) => moment.at);
+      const next = places.find((at) => at >= shown);
+      if (places.length === 0) wrong.push(`${key} showed what the server never said: ${text.slice(0, 160)}`);
+      else if (next === undefined) wrong.push(`${key} went back from place ${shown} to ${places[places.length - 1]}`);
+      else shown = next;
     });
   });
   return { wrong, stop: () => { for (const stop of stops) stop(); } };
@@ -382,8 +388,10 @@ describe("the device copy ends where the server is", () => {
         (error as Error).message = `seed ${seed}: ${(error as Error).message}`;
         throw error;
       }
+      done.misfiled = (done.misfiled ?? 0) + w.misfiled.count;
       for (const [name, count] of Object.entries(did)) done[name] = (done[name] ?? 0) + count;
     }
+    if (process.env.COPY_SAY) console.log(JSON.stringify(done));
     // A history that never did something proves nothing about it.
     if (HISTORIES >= 25) for (const name of ["message", "edit", "unsend", "react", "attach", "rename", "settle", "merge", "remove", "mail"]) expect(done[name] ?? 0, name).toBeGreaterThan(0);
   }, 600_000);
