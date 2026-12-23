@@ -372,8 +372,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: 6,
+    maxWidth: "100%",
   },
   handleText: {
+    flexShrink: 1,
     fontSize: 13.5,
     fontVariant: ["tabular-nums"],
   },

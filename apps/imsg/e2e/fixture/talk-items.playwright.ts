@@ -98,3 +98,24 @@ test("talk-items: person-only talk entries render in To talk to, open detail wit
   await expect(detail).toHaveCount(0);
   await expect.poll(() => viewCount(page, "To talk to")).toBe(1);
 });
+
+test("talk-items: search finds a person-only entry and opens it, and a long email fits a phone", async ({ desk }) => {
+  const { page, request } = desk;
+  const email = "maximiliana.featherstonehaugh.cholmondeley@a-very-long-agency-domain.example.com";
+  const seeded = await request.post("/__fixture/convex", { data: { name: "comma/talkItems:upsert", args: {
+    personId: "person-max", displayName: "Maximiliana Cholmondeley", email, bot: "ops", itemId: "van", why: "Ask about the van",
+  } } });
+  expect(seeded.ok(), await seeded.text()).toBe(true);
+
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("conversation-row").first()).toBeVisible();
+    await page.getByPlaceholder("Search").first().fill("Maximiliana");
+    await page.getByTestId("talk-person-row").filter({ hasText: "Maximiliana" }).click();
+    const address = page.getByTestId("talk-person-detail").getByText(email, { exact: true });
+    await expect(address).toBeVisible();
+    const box = await address.boundingBox();
+    expect((box?.x ?? 0) + (box?.width ?? Infinity)).toBeLessThanOrEqual(viewport.width);
+  }
+});

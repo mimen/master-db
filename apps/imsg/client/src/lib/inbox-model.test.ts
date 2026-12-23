@@ -168,6 +168,17 @@ describe("deriveInboxModel", () => {
     ]);
   });
 
+  test("search finds people with only talk items, by name, email, number or topic, from any lens", () => {
+    const erin = makeTalkPerson();
+    const chat = makeChat({ conversationId: cid("said-erin"), displayName: "Sam Ortiz", lastMessage: { ...makeChat().lastMessage!, text: "Ask Erin" } });
+    const search = (query: string, state: "talk" | "all" = "all") =>
+      deriveInboxModel([chat], { state, type: "known" }, query, undefined, undefined, undefined, undefined, [erin]).rows.map((r) => rowLabel(r, true));
+    const found = ["To talk to:1", "person:person-1"];
+    expect(search("erin")).toEqual([...found, "Messages:1", "said-erin"]);
+    for (const query of ["Williams", "erin@example", "010-9999", "payout"]) expect(search(query, "talk")).toEqual(found);
+    expect(search("nobody")).toEqual([]);
+  });
+
   test("search supersedes the state/type lenses (matches across everything)", () => {
     const groupUnread = makeChat({
       conversationId: cid("group-unread"),

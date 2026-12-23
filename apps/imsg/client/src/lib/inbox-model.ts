@@ -467,19 +467,39 @@ export function searchMatch(chat: ChatSummary, searchQuery: string, deepMatches?
   return (chat.lastMessage?.text ?? "").toLowerCase().includes(needle) || deepMatches?.has(chat.conversationId) ? "message" : null;
 }
 
-/** Search results: name and number matches first, then conversations that matched only on message text. */
-function groupBySearchMatch(chats: readonly ChatSummary[], searchQuery: string, deepMatches?: ReadonlySet<ConversationId>): InboxRow[] {
+/** Whether a person with only talk items matches a search: by name, email, number, or what an item is about. */
+export function talkPersonMatches(person: OpenTalkPerson, searchQuery: string): boolean {
+  const needle = searchQuery.trim().toLowerCase();
+  const needleDigits = needle.replace(/\D/g, "");
+  return [person.displayName, person.phone, person.email, ...person.items.map((item) => item.why)]
+    .some((text) => text?.toLowerCase().includes(needle)) ||
+    (needleDigits.length >= 3 && (person.phone ?? "").replace(/\D/g, "").includes(needleDigits));
+}
+
+/** Search results: name and number matches, then people with only talk items, then conversations that matched only on message text. */
+function groupBySearchMatch(
+  chats: readonly ChatSummary[],
+  searchQuery: string,
+  deepMatches?: ReadonlySet<ConversationId>,
+  talkPeople: readonly OpenTalkPerson[] = [],
+): InboxRow[] {
   const sections = [
     { label: "Conversations", match: "name" },
     { label: "Messages", match: "message" },
   ] as const;
-  return sections.flatMap(({ label, match }): InboxRow[] => {
+  const people = talkPeople.filter((person) => talkPersonMatches(person, searchQuery));
+  const peopleRows: InboxRow[] = people.length === 0 ? [] : [
+    { kind: "section", key: "section-search-talk", label: "To talk to", count: people.length },
+    ...people.map((person): InboxRow => ({ kind: "talk-person", key: `talk-person:${person.personId}`, person })),
+  ];
+  const [named = [], messaged = []] = sections.map(({ label, match }): InboxRow[] => {
     const group = chats.filter((chat) => searchMatch(chat, searchQuery, deepMatches) === match);
     return group.length === 0 ? [] : [
       { kind: "section", key: `section-${label}`, label, count: group.length },
       ...queueOrder(group).map((chat): InboxRow => ({ kind: "chat", key: chat.conversationId, chat })),
     ];
   });
+  return [...named, ...peopleRows, ...messaged];
 }
 
 /** Agents lens: a group per attention, most urgent first, newest agent activity first within each. */
@@ -635,7 +655,7 @@ export function deriveInboxModel(
   const visibleTalkPeople = !searching && filters.state === "talk" && includeTalkPeople(filters.type, refine)
     ? (talkPeople ?? [])
     : [];
-  const rows = searching ? groupBySearchMatch(filtered, searchQuery, deepMatches)
+  const rows = searching ? groupBySearchMatch(filtered, searchQuery, deepMatches, talkPeople)
     : filters.state === "today" ? (today ? todayRows(today.plan, today.openFolds) : [])
     // Drafts read as one queue of prepared replies, ordered by when the draft was written, not by message age.
     : filters.state === "drafts" ? [...filtered].sort((a, b) => (oldestFirst ? -1 : 1) * ((b.draft?.updatedAt ?? 0) - (a.draft?.updatedAt ?? 0)))
