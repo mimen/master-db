@@ -5,7 +5,8 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { internalQuery, query, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 
-import { FOLLOWED, internalMutation, SHARDS, type FollowedTable } from "./changeLog";
+import { internalMutation } from "./changeLog";
+import { FOLLOWED, SHARDS, type FollowedTable } from "./followed";
 
 /**
  * What a device needs to keep its own copy of Comma's rows and stay in step with them. Nothing here writes a message,

@@ -11,7 +11,8 @@ import { ALLOWED_EMAIL } from "../_lib/authed";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
 
-import { FOLLOWED, loggedDb, SHARDS } from "./changeLog";
+import { loggedDb } from "./changeLog";
+import { FOLLOWED, SHARDS } from "./followed";
 
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
 

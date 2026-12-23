@@ -4,6 +4,8 @@ import type { Doc, Id, TableNames } from "../_generated/dataModel";
 // eslint-disable-next-line no-restricted-imports -- the one place the plain builders are wrapped
 import { internalMutation as plainInternalMutation, mutation as plainMutation, type MutationCtx } from "../_generated/server";
 
+import { FOLLOWED, SHARDS, type FollowedTable } from "./followed";
+
 /**
  * The change log a device follows to keep its copy of Comma (convex/comma/copy.ts reads it). Every mutation in
  * convex/comma and convex/identity is built with the `mutation` and `internalMutation` below, which note each write
@@ -14,23 +16,6 @@ import { internalMutation as plainInternalMutation, mutation as plainMutation, t
  * wait for every other. So there are SHARDS counters, each mutation adds to one of them at random, and a device's
  * place is all of them together. Convex runs mutations as if one at a time, so a counter never skips or repeats.
  */
-export const SHARDS = 32;
-
-/** The tables a device keeps, in the order a first fill reads them: what the list needs, then the messages. */
-export const FOLLOWED = [
-  "comma_accounts",
-  "comma_conversations",
-  "comma_conversation_state",
-  "comma_chat_aliases",
-  "people",
-  "identities",
-  "tags",
-  "chat_crm",
-  "comma_messages",
-  "comma_reactions",
-  "comma_attachments",
-] as const satisfies readonly TableNames[];
-export type FollowedTable = (typeof FOLLOWED)[number];
 
 /** A log line stays far below Convex's 8,192 items per array; a mutation that changes more writes several. */
 const CHANGES_PER_LINE = 1_000;

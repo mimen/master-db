@@ -1,0 +1,761 @@
+/**
+ * The device's own copy of Comma's messages. It fills once, follows the server's change log (convex/comma/copy.ts),
+ * and answers what the screens ask by running the server's own view code over its rows (convex/comma/views.ts).
+ *
+ * The rules that keep it right:
+ * - A change and the copy's new place in the log are stored in one commit, and only then shown. After a crash the copy
+ *   is at a moment the server was in, never behind something the user already saw.
+ * - An answer from the server is applied whole or not at all, and never when it is older than what the copy has.
+ * - The copy knows what it should hold. Anything missing or unreadable makes the answers say so and the copy fill again.
+ *
+ * Nothing here touches the network, the disk, the clock or the page except through `DeviceDeps`.
+ */
+import type { PaginationOptions } from "convex/server";
+
+import { FOLLOWED } from "../../../../../convex/comma/followed";
+import * as views from "../../../../../convex/comma/views";
+import { rowAfter } from "../lib/row-after";
+
+import { localContext, Table, type LocalTable, type Row, type RowSource } from "./local-db";
+import type { Act, Answer, CopyStatus, CreateDeviceCopy, DeviceCopy, DeviceDeps, Question, StoredWrite } from "./port";
+import { fold, SearchIndex } from "./search";
+
+/** Raise it when what is stored changes shape; an older copy is thrown away and filled again. */
+const FORMAT = 1;
+const BUCKETS = 64;
+/** Rows gathered before the first fill writes them, so a conversation isn't rewritten for every message. */
+const FILL_ROWS = 2_000;
+const OPEN_CONVERSATIONS = 40;
+/** How long another window's fill may stand still before this one takes it over. */
+const FILL_STALL_MS = 10_000;
+const RETRY_MS = 1_000;
+
+const FOLLOW = "comma/copy:follow";
+const FILL = "comma/copy:fill";
+/** Signed file addresses, kept like a table of their own. */
+const URLS = "urls";
+type StoredTable = LocalTable | typeof URLS;
+const SMALL = [...FOLLOWED.filter((table) => table !== "comma_messages"), URLS] as Exclude<StoredTable, "comma_messages">[];
+
+type Place = readonly number[];
+
+interface Meta {
+  format: number;
+  version: number;
+  place: Place;
+  filled: boolean;
+  /** Where a first fill has got to, so a restart carries on. */
+  fill?: { table: number; cursor: string | null };
+  /** Every record that must exist: `table:bucket` for rows, and the buckets of the message counts. */
+  rows: string[];
+  counts: number[];
+}
+
+interface Followed {
+  version: number;
+  place: Place;
+  rows: { table: LocalTable; id: string; row: Row | null }[];
+  urls: Record<string, string>;
+  more: boolean;
+  refill: boolean;
+}
+interface Filled { rows: Row[]; urls: Record<string, string>; cursor: string; done: boolean }
+
+type Change = { table: LocalTable; id: string; row: Row | null };
+type MessageRow = Row & { conversationId: string; guid: string; gmail?: { html?: string; storedHtml?: true } };
+
+const STORAGE_FIELDS = ["photoStorageId", "groupPhotoStorageId", "thumbStorageId", "originalStorageId"] as const;
+
+class Damaged extends Error {}
+/** Another window replaced the whole copy, so this one has to read it again. */
+class Replaced extends Error {}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function bucketOf(id: string): number {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  return (hash >>> 0) % BUCKETS;
+}
+
+/** Whether `a` has seen everything `b` has. Places come from one log, so of two, one always has. */
+const reaches = (a: Place, b: Place) => a.length === b.length && a.every((seq, shard) => seq >= b[shard]!);
+
+/** What each instant update does to a conversation's row, by the mutation it belongs to. */
+const INSTANT: Partial<Record<string, (row: never, args: never) => unknown>> = {
+  "comma/triage:settle": (row, args: { anchor?: string }) => rowAfter.settle(row, args.anchor),
+  "comma/triage:unsettle": (row) => rowAfter.unsettle(row),
+  "comma/triage:setPinned": (row, args: { pinned: boolean }) => rowAfter.pin(row, args.pinned),
+  "comma/triage:markUnread": (row) => rowAfter.markUnread(row),
+  "comma/triage:markRead": (row, args: { at: number }) => rowAfter.read(row, args.at),
+  "comma/later:snooze": (row, args: { until: number }) => rowAfter.snooze(row, args.until),
+};
+
+class Copy implements DeviceCopy {
+  private readonly tables = new Map<StoredTable, Table>(SMALL.map((table) => [table, new Table()]));
+  /** Each small table's rows by bucket, the unit they are stored in. */
+  private readonly buckets = new Map<string, Map<string, Row>>();
+  /** Messages by conversation, for the conversations read lately. */
+  private readonly open = new Map<string, Table>();
+  /** How many messages each conversation holds, by bucket. */
+  private readonly counts = new Map<number, Map<string, number>>();
+  private readonly homeOf = new Map<string, string>();
+  private readonly byGuid = new Map<string, Set<string>>();
+  private readonly index = new SearchIndex();
+
+  private meta: Meta | null = null;
+  /** The stored bytes this copy last read or wrote, which its next commit replaces. */
+  private metaBytes: Uint8Array | null = null;
+  /** Records changed in memory whose commit failed; the next one carries them. */
+  private readonly unsaved = new Map<string, StoredWrite>();
+
+  /** The list as last shown, read first so a launch doesn't wait for the rows. */
+  private saved: { conversations: unknown[]; emailThreads: unknown[] } | null = null;
+  private loaded: Promise<void> = Promise.resolve();
+  private indexed: Promise<void> = Promise.resolve();
+  private isLoaded = false;
+  private damaged = false;
+  private caughtUp = false;
+  /** This copy, not another window's, is doing the first fill. */
+  private filling = false;
+  private stopped = false;
+  /** Counts applied changes; an answer computed across one is computed again. */
+  private generation = 0;
+
+  private queue: Promise<void> = Promise.resolve();
+  private stopWatch: (() => void) | null = null;
+  private readonly cleanups: (() => void)[] = [];
+  private readonly overlays = new Set<{ conversationId: string; apply: (row: unknown) => unknown }>();
+  private readonly followers = new Set<{ question: Question; onAnswer: (answer: Answer) => void; last: string | null }>();
+  private readonly statusListeners = new Set<() => void>();
+  private saveViewsSoon: (() => void) | null = null;
+
+  constructor(private readonly deps: DeviceDeps) {}
+
+  /* ---------------------------------------------------------------- starting and stopping */
+
+  async start(): Promise<void> {
+    this.cleanups.push(this.deps.server.onConnection(() => {
+      if (!this.deps.server.connected()) this.setCaughtUp(false);
+    }));
+    await this.read();
+  }
+
+  /** Reads what is stored, answers from it as early as possible, and starts following. */
+  private async read(): Promise<void> {
+    this.metaBytes = await this.deps.storage.get("meta", "meta");
+    const meta = this.metaBytes && await this.decode(this.metaBytes).then((value) => value as Meta, () => null);
+    this.meta = meta && meta.format === FORMAT ? meta : null;
+    if (this.meta?.filled) {
+      const views = await this.deps.storage.get("meta", "views");
+      const saved = views && await this.decode(views).then((value) => value as { place: Place; conversations: unknown[]; emailThreads: unknown[] }, () => null);
+      // Saved after a commit, so a crash in between leaves an older one, which must not be shown.
+      if (saved && JSON.stringify(saved.place) === JSON.stringify(this.meta.place)) this.saved = saved;
+    }
+    this.loaded = this.meta ? this.loadRows(this.meta) : Promise.resolve();
+    this.indexed = this.loaded.then(() => this.meta ? this.loadMessages() : undefined);
+    if (!this.saved) await this.loaded;
+    void this.enqueue(async () => {
+      await this.indexed;
+      if (this.damaged) await this.startOver();
+      await this.fillAndWatch();
+      this.changed();
+    });
+  }
+
+  private async loadRows(meta: Meta): Promise<void> {
+    const stored = new Map(await this.deps.storage.entries("rows"));
+    await Promise.all(meta.rows.map(async (key) => {
+      const [table, bucket] = [key.slice(0, key.indexOf(":")) as StoredTable, new Map<string, Row>()];
+      const bytes = stored.get(key);
+      const rows = bytes && await this.decode(bytes).then((value) => value as Row[], () => null);
+      if (!rows) {
+        this.damaged = true;
+        return;
+      }
+      for (const row of rows) {
+        bucket.set(row._id, row);
+        this.tables.get(table)!.put(row);
+      }
+      this.buckets.set(key, bucket);
+    }));
+    await Promise.all(meta.counts.map(async (bucket) => {
+      const bytes = stored.get(`counts:${bucket}`);
+      const counts = bytes && await this.decode(bytes).then((value) => value as Record<string, number>, () => null);
+      if (counts) this.counts.set(bucket, new Map(Object.entries(counts)));
+      else this.damaged = true;
+    }));
+    this.isLoaded = true;
+    this.statusChanged();
+  }
+
+  /** Finds every message once: where it lives, its guid, and its text for search. */
+  private async loadMessages(): Promise<void> {
+    const stored = new Map(await this.deps.storage.entries("messages"));
+    for (const counts of this.counts.values()) {
+      for (const [conversationId, count] of counts) {
+        const bytes = stored.get(conversationId);
+        const rows = bytes && await this.decode(bytes).then((value) => value as MessageRow[], () => null);
+        if (!rows || rows.length !== count) {
+          this.damaged = true;
+          continue;
+        }
+        for (const row of rows) this.locate(row, (entry) => this.index.load(entry));
+        stored.delete(conversationId);
+        if (this.stopped) return;
+      }
+    }
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.stopWatch?.();
+    this.saveViewsSoon?.();
+    for (const cleanup of this.cleanups) cleanup();
+    this.followers.clear();
+    this.statusListeners.clear();
+  }
+
+  /* ---------------------------------------------------------------- following the server */
+
+  /** Runs one step at a time. A step that fails leaves the copy as it was. */
+  private enqueue(step: () => Promise<void>): Promise<void> {
+    this.queue = this.queue.then(async () => {
+      while (!this.stopped) {
+        try {
+          return await step();
+        } catch (error) {
+          if (this.stopped) return;
+          if (error instanceof Replaced) await this.readAgain();
+          else if (error instanceof Damaged) await this.startOver();
+          else {
+            await this.wait(RETRY_MS);
+            continue;
+          }
+          void this.enqueue(() => this.fillAndWatch());
+        }
+      }
+    });
+    return this.queue;
+  }
+
+  private async fillAndWatch(): Promise<void> {
+    if (!this.meta?.filled) await this.fill();
+    if (!this.stopWatch) this.watch();
+  }
+
+  private watch(): void {
+    this.stopWatch?.();
+    if (this.stopped || !this.meta) return;
+    const after = this.meta.place;
+    this.stopWatch = this.deps.server.watch(FOLLOW, { after }, (value) => {
+      void this.enqueue(() => this.receive(value as Followed));
+    }, () => {
+      // The server refused the read, for example while it deploys.
+      this.setCaughtUp(false);
+      this.cleanups.push(this.deps.after(RETRY_MS, () => this.watch()));
+    });
+  }
+
+  private async receive(first: Followed): Promise<void> {
+    const meta = this.meta;
+    if (!meta?.filled) return await this.fillAndWatch();
+    // Late, repeated or out of order: the copy already has all of it.
+    if (first.version < meta.version || (first.version === meta.version && !first.refill && !reaches(first.place, meta.place))) return;
+    const all = await this.gather(first, meta.version);
+    if (!all) {
+      // Ask again before throwing anything away: the answer may have been an old one.
+      const now = await this.deps.server.query(FOLLOW, { after: meta.place }) as Followed;
+      if (now.version === meta.version && !now.refill) return await this.receive(now);
+      await this.startOver();
+      return await this.fillAndWatch();
+    }
+    const moved = !reaches(meta.place, all.place);
+    if (all.changes.length > 0 || moved) await this.apply(all.changes, all.urls, { ...meta, place: all.place });
+    if (moved) this.watch();
+    this.setCaughtUp(this.deps.server.connected());
+  }
+
+  /** All of an answer that came in parts. Applying one part would show a moment the server was never in. Null: fill again. */
+  private async gather(first: Followed, version: number): Promise<{ changes: Change[]; urls: Record<string, string>; place: Place } | null> {
+    const changes = new Map<string, Change>();
+    const urls: Record<string, string> = {};
+    for (let answer = first; ;) {
+      if (answer.version !== version || answer.refill) return null;
+      for (const change of answer.rows) changes.set(change.id, change);
+      Object.assign(urls, answer.urls);
+      if (!answer.more) return { changes: [...changes.values()], urls, place: answer.place };
+      answer = await this.deps.server.query(FOLLOW, { after: answer.place }) as Followed;
+    }
+  }
+
+  /** The first fill: note the place, read every table, then catch up from that place before calling it filled. */
+  private async fill(): Promise<void> {
+    if (!this.meta) {
+      const start = await this.deps.server.query(FOLLOW, {}) as Followed;
+      const meta: Meta = { format: FORMAT, version: start.version, place: start.place, filled: false, fill: { table: 0, cursor: null }, rows: [], counts: [] };
+      await this.commit([], meta);
+      this.meta = meta;
+    } else if (!this.filling) {
+      // Another window may be filling. Let it, unless it stopped.
+      for (let before = this.metaBytes; ;) {
+        await this.wait(FILL_STALL_MS);
+        const now = await this.deps.storage.get("meta", "meta");
+        if (!sameBytes(now, before)) {
+          const theirs = now && await this.decode(now).then((value) => value as Meta, () => null);
+          if (!theirs || theirs.filled) throw new Replaced();
+          before = now;
+          continue;
+        }
+        // It stopped. Carry on from what it stored, which this window has to have read.
+        if (!sameBytes(now, this.metaBytes)) throw new Replaced();
+        break;
+      }
+    }
+    this.filling = true;
+    let gathered: Change[] = [];
+    let urls: Record<string, string> = {};
+    let { table, cursor } = this.meta.fill ?? { table: 0, cursor: null };
+    while (table < FOLLOWED.length) {
+      const name = FOLLOWED[table]!;
+      const page = await this.deps.server.query(FILL, { table: name, cursor }) as Filled;
+      if (this.stopped) return;
+      for (const row of page.rows) gathered.push({ table: name, id: row._id, row });
+      Object.assign(urls, page.urls);
+      if (page.done) { table++; cursor = null; } else cursor = page.cursor;
+      if (gathered.length >= FILL_ROWS || table === FOLLOWED.length) {
+        await this.apply(gathered, urls, { ...this.meta, fill: { table, cursor } });
+        gathered = [];
+        urls = {};
+      }
+    }
+    // The pages were read at different moments; this brings all of them to one.
+    const { fill: _fill, ...meta } = this.meta;
+    const all = await this.gather(await this.deps.server.query(FOLLOW, { after: meta.place }) as Followed, meta.version);
+    if (!all) throw new Damaged();
+    await this.apply(all.changes, all.urls, { ...meta, place: all.place, filled: true });
+    this.filling = false;
+  }
+
+  /** Throws the copy away. Whoever asks next fills it again. */
+  private async startOver(): Promise<void> {
+    this.stopWatch?.();
+    this.stopWatch = null;
+    this.setCaughtUp(false);
+    await this.deps.storage.clear();
+    this.forget();
+    this.meta = null;
+    this.metaBytes = null;
+    this.damaged = false;
+    this.filling = false;
+    this.isLoaded = true;
+    this.changed();
+  }
+
+  private forget(): void {
+    for (const table of this.tables.keys()) this.tables.set(table, new Table());
+    for (const map of [this.buckets, this.open, this.counts, this.homeOf, this.byGuid, this.unsaved]) map.clear();
+    this.index.clear();
+    this.saved = null;
+    this.generation++;
+  }
+
+  private async readAgain(): Promise<void> {
+    this.stopWatch?.();
+    this.stopWatch = null;
+    this.forget();
+    this.metaBytes = await this.deps.storage.get("meta", "meta");
+    this.meta = this.metaBytes && await this.decode(this.metaBytes).then((value) => value as Meta, () => null);
+    if (this.meta?.format !== FORMAT) this.meta = null;
+    if (this.meta) {
+      await this.loadRows(this.meta);
+      await this.loadMessages();
+    }
+    this.filling = false;
+    if (this.damaged) await this.startOver();
+    this.changed();
+  }
+
+  /* ---------------------------------------------------------------- applying a change */
+
+  /** Stores the rows and the new place in one commit, then shows them. */
+  private async apply(changes: readonly Change[], urls: Record<string, string>, meta: Meta): Promise<void> {
+    const small: { table: Exclude<StoredTable, "comma_messages">; id: string; row: Row | null }[] = [];
+    const threads = new Map<string, Map<string, MessageRow>>();
+    const thread = async (conversationId: string) => {
+      let rows = threads.get(conversationId);
+      if (!rows) threads.set(conversationId, rows = new Map(await this.messagesOf(conversationId)));
+      return rows;
+    };
+    const html = new Map<string, string | null>();
+    for (const change of changes) {
+      for (const field of STORAGE_FIELDS) {
+        const id = change.row?.[field];
+        if (typeof id === "string") small.push({ table: URLS, id, row: { _id: id, _creationTime: 0, url: urls[id] ?? null } });
+      }
+      if (change.table !== "comma_messages") {
+        small.push({ table: change.table, id: change.id, row: change.row });
+        continue;
+      }
+      const row = change.row as MessageRow | null;
+      const home = this.homeOf.get(change.id);
+      if (home !== undefined && home !== row?.conversationId) (await thread(home)).delete(change.id);
+      if (row) (await thread(row.conversationId)).set(change.id, row);
+      if (row?.gmail?.html !== undefined) html.set(change.id, row.gmail.html);
+      else if (home !== undefined) html.set(change.id, null);
+    }
+
+    const buckets = new Map<string, Map<string, Row>>();
+    for (const { table, id, row } of small) {
+      const key = `${table}:${bucketOf(id)}`;
+      let bucket = buckets.get(key);
+      if (!bucket) buckets.set(key, bucket = new Map(this.buckets.get(key)));
+      if (row) bucket.set(id, row);
+      else bucket.delete(id);
+    }
+    const counts = new Map<number, Map<string, number>>();
+    for (const [conversationId, rows] of threads) {
+      const key = bucketOf(conversationId);
+      let bucket = counts.get(key);
+      if (!bucket) counts.set(key, bucket = new Map(this.counts.get(key)));
+      if (rows.size > 0) bucket.set(conversationId, rows.size);
+      else bucket.delete(conversationId);
+    }
+
+    const keys = new Set(meta.rows);
+    for (const [key, bucket] of buckets) if (bucket.size > 0) keys.add(key); else keys.delete(key);
+    const countKeys = new Set(meta.counts);
+    for (const [key, bucket] of counts) if (bucket.size > 0) countKeys.add(key); else countKeys.delete(key);
+    const next: Meta = { ...meta, rows: [...keys], counts: [...countKeys] };
+
+    const writes = await Promise.all([
+      ...[...buckets].map(([key, bucket]) => this.write("rows", key, bucket.size > 0 ? [...bucket.values()] : null)),
+      ...[...counts].map(([key, bucket]) => this.write("rows", `counts:${key}`, bucket.size > 0 ? Object.fromEntries(bucket) : null)),
+      ...[...threads].map(([id, rows]) => this.write("messages", id, rows.size > 0 ? [...rows.values()].map(withoutHtml) : null)),
+      ...[...html].map(([id, text]) => this.write("html", id, text)),
+    ]);
+    if (this.stopped) return;
+    await this.commit(writes, next);
+    if (this.stopped) return;
+
+    // Everything below runs in one go, so no answer sees half of it.
+    this.meta = next;
+    this.saved = null;
+    for (const [key, bucket] of buckets) this.buckets.set(key, bucket);
+    for (const { table, id, row } of small) if (row) this.tables.get(table)!.put(row); else this.tables.get(table)!.remove(id);
+    for (const [key, bucket] of counts) this.counts.set(key, bucket);
+    for (const change of changes) {
+      if (change.table !== "comma_messages") continue;
+      this.lose(change.id);
+      if (change.row) this.locate(change.row as MessageRow, (entry) => this.index.put(entry), change.id);
+    }
+    for (const [conversationId, rows] of threads) {
+      if (!this.open.has(conversationId)) continue;
+      const table = new Table();
+      for (const row of rows.values()) table.put(row);
+      this.open.set(conversationId, table);
+    }
+    this.generation++;
+    this.changed();
+  }
+
+  /** Writes the records and the new place together, unless another window got there first. */
+  private async commit(writes: readonly StoredWrite[], meta: Meta): Promise<void> {
+    for (const write of writes) this.unsaved.set(`${write.store}\n${write.key}`, write);
+    const bytes = await this.encode(meta);
+    for (;;) {
+      let done: boolean;
+      try {
+        done = await this.deps.storage.commit([...this.unsaved.values(), { store: "meta", key: "meta", value: bytes }],
+          { store: "meta", key: "meta", value: this.metaBytes });
+      } catch (error) {
+        // A first fill can wait for room. A change can't: it is shown from memory, and the disk keeps the older,
+        // whole copy until a commit goes through with everything it missed.
+        if (!meta.filled) throw error;
+        return;
+      }
+      if (done) {
+        this.metaBytes = bytes;
+        this.unsaved.clear();
+        this.deps.storage.tellOthers();
+        return;
+      }
+      const current = await this.deps.storage.get("meta", "meta");
+      const theirs = current && await this.decode(current).then((value) => value as Meta, () => null);
+      if (!theirs || theirs.format !== meta.format || theirs.version !== meta.version || !theirs.filled || !meta.filled) throw new Replaced();
+      this.metaBytes = current;
+      // The other window follows the same log, so what it stored at a later place includes all of this.
+      if (reaches(theirs.place, meta.place)) {
+        this.unsaved.clear();
+        return;
+      }
+    }
+  }
+
+  /* ---------------------------------------------------------------- finding messages */
+
+  private locate(row: MessageRow, index: (entry: Parameters<SearchIndex["put"]>[0]) => void, id = row._id): void {
+    this.homeOf.set(id, row.conversationId);
+    let homes = this.byGuid.get(row.guid);
+    if (!homes) this.byGuid.set(row.guid, homes = new Set());
+    homes.add(id);
+    const associated = row.isTapback === true || (row.imessage as { isAssociatedMessage?: boolean } | undefined)?.isAssociatedMessage === true;
+    if (row.retracted === true || associated || typeof row.text !== "string") return;
+    index({
+      id, conversationId: row.conversationId, date: row.dateCreated as number, created: row._creationTime, text: fold(row.text),
+      fromMe: row.isFromMe === true, platform: (row.platform as string | undefined) ?? "imessage",
+    });
+  }
+
+  private lose(id: string): void {
+    this.homeOf.delete(id);
+    this.index.remove(id);
+    // Ids of rows that are gone stay behind here; looking them up finds no home.
+  }
+
+  /** A conversation's messages as stored, whole, with an email's page put back. */
+  private async messagesOf(conversationId: string): Promise<[string, MessageRow][]> {
+    const open = this.open.get(conversationId);
+    if (open) return [...open.rows] as [string, MessageRow][];
+    const count = this.counts.get(bucketOf(conversationId))?.get(conversationId) ?? 0;
+    if (count === 0) return [];
+    const unsaved = this.unsaved.get(`messages\n${conversationId}`);
+    const bytes = unsaved ? unsaved.value : await this.deps.storage.get("messages", conversationId);
+    const rows = bytes && await this.decode(bytes).then((value) => value as MessageRow[], () => null);
+    if (!rows || rows.length !== count) throw new Damaged();
+    return await Promise.all(rows.map(async (row): Promise<[string, MessageRow]> => {
+      if (!row.gmail?.storedHtml) return [row._id, row];
+      const waiting = this.unsaved.get(`html\n${row._id}`);
+      const stored = waiting ? waiting.value : await this.deps.storage.get("html", row._id);
+      const html = stored && await this.decode(stored).then((value) => value as string, () => null);
+      if (typeof html !== "string") throw new Damaged();
+      const { storedHtml: _storedHtml, ...gmail } = row.gmail;
+      return [row._id, { ...row, gmail: { ...gmail, html } }];
+    }));
+  }
+
+  private async openConversation(conversationId: string): Promise<Table> {
+    for (;;) {
+      const held = this.open.get(conversationId);
+      if (held) {
+        this.open.delete(conversationId);
+        this.open.set(conversationId, held);
+        return held;
+      }
+      const generation = this.generation;
+      const rows = await this.messagesOf(conversationId);
+      // Read across a change: what came back may be older than what the copy holds now.
+      if (generation !== this.generation) continue;
+      const table = new Table();
+      for (const [, row] of rows) table.put(row);
+      this.open.set(conversationId, table);
+      const oldest = this.open.keys().next();
+      if (this.open.size > OPEN_CONVERSATIONS && !oldest.done) this.open.delete(oldest.value);
+      return table;
+    }
+  }
+
+  private readonly source: RowSource = {
+    get: async (table, id) => {
+      if (table !== "comma_messages") return this.tables.get(table)!.rows.get(id) ?? null;
+      const home = this.homeOf.get(id);
+      return home === undefined ? null : (await this.openConversation(home)).rows.get(id) ?? null;
+    },
+    find: async (table, index, fields, fixed) => {
+      if (table !== "comma_messages") return this.tables.get(table)!.find(index, fields, fixed);
+      if (index === "by_conversation_date") return (await this.openConversation(String(fixed[0]))).find(index, fields, fixed);
+      await this.indexed;
+      const homes = new Set([...this.byGuid.get(String(fixed[fields.indexOf("guid")])) ?? []].map((id) => this.homeOf.get(id)).filter((home) => home !== undefined));
+      const found = await Promise.all([...homes].map(async (home) => (await this.openConversation(home)).find(index, fields, fixed)));
+      return found.flat().sort((a, b) => a._creationTime - b._creationTime);
+    },
+    has: (table, id) => table === "comma_messages" ? this.homeOf.has(id) : this.tables.get(table)!.rows.has(id),
+    url: (storageId) => (this.tables.get(URLS)!.rows.get(storageId)?.url as string | null | undefined) ?? null,
+  };
+
+  /* ---------------------------------------------------------------- answering */
+
+  private readonly ctx = localContext(this.source) as unknown as Parameters<typeof views.conversationsPage>[0];
+
+  async ask(question: Question): Promise<Answer> {
+    for (;;) {
+      const generation = this.generation;
+      let value: unknown;
+      let complete = this.meta?.filled === true;
+      try {
+        value = await this.answer(question);
+      } catch (error) {
+        if (!(error instanceof Damaged)) throw error;
+        complete = false;
+        value = question.ask === "messages" ? { rows: [], done: false }
+          : question.ask === "search" ? { rows: [], total: 0, conversationIds: [] } : question.ask === "conversation" ? null : [];
+        void this.enqueue(async () => { throw new Damaged(); });
+      }
+      if (generation === this.generation) return { value, complete: complete && this.meta?.filled === true && !this.damaged };
+    }
+  }
+
+  private async answer(question: Question): Promise<unknown> {
+    const all: PaginationOptions = { numItems: Number.MAX_SAFE_INTEGER - 1, cursor: null };
+    if (this.saved && question.ask === "conversations") return this.overlaid(this.saved.conversations);
+    if (this.saved && question.ask === "emailThreads") return this.overlaid(this.saved.emailThreads);
+    await this.loaded;
+    switch (question.ask) {
+      case "conversations": return this.overlaid((await views.conversationsPage(this.ctx, all)).page);
+      case "emailThreads": return this.overlaid((await views.emailThreadsPage(this.ctx, all)).page);
+      case "conversation": {
+        const row = await views.conversationById(this.ctx, question.conversationId);
+        return row && this.overlaid([row])[0];
+      }
+      case "messages": {
+        const { page, isDone } = await views.messagesPage(this.ctx, question.conversationId, { ...all, numItems: question.count });
+        return { rows: page, done: isDone };
+      }
+      case "window": {
+        const { ask: _ask, ...args } = question;
+        return await views.messageWindowRows(this.ctx, args);
+      }
+      case "search": {
+        await this.indexed;
+        const { ask: _ask, query, count, ...filter } = question;
+        const { ids, total, conversationIds } = this.index.search(query, filter, count);
+        const read = views.listReader(this.ctx);
+        const rows = await Promise.all(ids.map(async (entry) => {
+          const row = await this.source.get("comma_messages", entry.id);
+          return row && await views.withSenderNames(this.ctx, row as never, read);
+        }));
+        return { rows: rows.filter((row) => row !== null), total, conversationIds };
+      }
+    }
+  }
+
+  private overlaid(rows: readonly unknown[]): unknown[] {
+    if (this.overlays.size === 0) return [...rows];
+    return rows.map((row) => {
+      let shown = row;
+      for (const overlay of this.overlays) if ((row as Row)._id === overlay.conversationId) shown = overlay.apply(shown);
+      return shown;
+    });
+  }
+
+  follow(question: Question, onAnswer: (answer: Answer) => void): () => void {
+    const follower = { question, onAnswer, last: null as string | null };
+    this.followers.add(follower);
+    void this.tell(follower);
+    return () => { this.followers.delete(follower); };
+  }
+
+  private async tell(follower: { question: Question; onAnswer: (answer: Answer) => void; last: string | null }): Promise<void> {
+    const answer = await this.ask(follower.question);
+    const text = JSON.stringify(answer);
+    if (this.stopped || !this.followers.has(follower) || text === follower.last) return;
+    follower.last = text;
+    follower.onAnswer(answer);
+  }
+
+  private changed(): void {
+    if (this.stopped) return;
+    for (const follower of this.followers) void this.tell(follower);
+    this.statusChanged();
+    this.saveViewsSoon?.();
+    this.saveViewsSoon = this.deps.after(500, () => { void this.enqueue(() => this.saveViews()); });
+  }
+
+  /** Keeps the list as shown, so the next launch paints it without reading the rows. */
+  private async saveViews(): Promise<void> {
+    this.saveViewsSoon = null;
+    if (!this.meta?.filled || this.unsaved.size > 0 || this.saved) return;
+    const all: PaginationOptions = { numItems: Number.MAX_SAFE_INTEGER - 1, cursor: null };
+    const [conversations, emailThreads] = [await views.conversationsPage(this.ctx, all), await views.emailThreadsPage(this.ctx, all)];
+    const write = await this.write("meta", "views", { place: this.meta.place, conversations: conversations.page, emailThreads: emailThreads.page });
+    await this.deps.storage.commit([write], { store: "meta", key: "meta", value: this.metaBytes }).catch(() => false);
+  }
+
+  /* ---------------------------------------------------------------- what the user does */
+
+  async act({ mutation, args }: Act): Promise<unknown> {
+    const instant = INSTANT[mutation];
+    const overlay = instant && typeof args.conversationId === "string"
+      ? { conversationId: args.conversationId, apply: (row: unknown) => instant(row as never, args as never) } : null;
+    if (overlay) {
+      this.overlays.add(overlay);
+      this.generation++;
+      this.changed();
+    }
+    try {
+      const result = await this.deps.server.mutate(mutation, args);
+      if (overlay) await this.catchUp();
+      return result;
+    } finally {
+      if (overlay) {
+        this.overlays.delete(overlay);
+        this.generation++;
+        this.changed();
+      }
+    }
+  }
+
+  /** Resolves once the copy holds everything the server had when this was called. */
+  private async catchUp(): Promise<void> {
+    await this.enqueue(async () => {
+      if (!this.meta?.filled) return;
+      await this.receive(await this.deps.server.query(FOLLOW, { after: this.meta.place }) as Followed);
+    });
+  }
+
+  /* ---------------------------------------------------------------- status */
+
+  status(): CopyStatus {
+    return { loaded: this.isLoaded, filled: this.meta?.filled === true && !this.damaged, caughtUp: this.caughtUp };
+  }
+
+  onStatus(run: () => void): () => void {
+    this.statusListeners.add(run);
+    return () => { this.statusListeners.delete(run); };
+  }
+
+  private setCaughtUp(value: boolean): void {
+    if (this.caughtUp === value) return;
+    this.caughtUp = value;
+    this.statusChanged();
+  }
+
+  private statusChanged(): void {
+    if (!this.stopped) for (const listener of this.statusListeners) listener();
+  }
+
+  async idle(): Promise<void> {
+    for (let queue = this.queue; ; queue = this.queue) {
+      await queue;
+      if (queue === this.queue) return;
+    }
+  }
+
+  /* ---------------------------------------------------------------- bytes */
+
+  private async write(store: string, key: string, value: unknown): Promise<StoredWrite> {
+    return { store, key, value: value === null ? null : await this.encode(value) };
+  }
+  private async encode(value: unknown): Promise<Uint8Array> {
+    return await this.deps.cipher.seal(encoder.encode(JSON.stringify(value)));
+  }
+  private async decode(bytes: Uint8Array): Promise<unknown> {
+    return JSON.parse(decoder.decode(await this.deps.cipher.open(bytes)));
+  }
+  private wait(ms: number): Promise<void> {
+    return new Promise((resolve) => { this.cleanups.push(this.deps.after(ms, resolve)); });
+  }
+}
+
+function withoutHtml(row: MessageRow): MessageRow {
+  if (row.gmail?.html === undefined) return row;
+  const { html: _html, ...gmail } = row.gmail;
+  return { ...row, gmail: { ...gmail, storedHtml: true } };
+}
+
+function sameBytes(a: Uint8Array | null, b: Uint8Array | null): boolean {
+  return a === b || (a !== null && b !== null && a.length === b.length && a.every((byte, i) => byte === b[i]));
+}
+
+export const createDeviceCopy: CreateDeviceCopy = (deps) => new Copy(deps);
