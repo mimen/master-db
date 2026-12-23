@@ -323,7 +323,7 @@ class Copy implements DeviceCopy {
     if (this.stopped || !this.meta) return;
     const after = this.meta.place;
     this.stopWatch = this.deps.server.watch(FOLLOW, { after }, (value) => {
-      void this.enqueue(() => this.receive(value as Followed));
+      void this.enqueue(() => this.receive(value as Followed, after));
     }, (error) => {
       // The server refused the read, for example while it deploys. A failed read repeats itself, so it is let go.
       this.stopWatching();
@@ -351,17 +351,21 @@ class Copy implements DeviceCopy {
     this.stopWatch = null;
   }
 
-  private async receive(first: Followed): Promise<void> {
+  /** `after` is the place it was asked from: it holds only what changed since then. */
+  private async receive(first: Followed, after: Place): Promise<void> {
     this.refusals = 0;
     const meta = this.meta;
     if (!meta?.filled) return await this.fillAndWatch();
+    // Reading the disk again can land on an older place than this was asked from. Applied there, it would skip every
+    // change in between and never be noticed. The copy has asked again from where it is.
+    if (first.version === meta.version && !reaches(meta.place, after)) return;
     // Late, repeated or out of order: the copy already has all of it.
     if (first.version < meta.version || (first.version === meta.version && !first.refill && !reaches(first.place, meta.place))) return;
     const all = await this.gather(first, meta.version);
     if (!all) {
       // Ask again before throwing anything away: the answer may have been an old one.
       const now = await this.deps.server.query(FOLLOW, { after: meta.place }) as Followed;
-      if (now.version === meta.version && !now.refill) return await this.receive(now);
+      if (now.version === meta.version && !now.refill) return await this.receive(now, meta.place);
       await this.startOver();
       return await this.fillAndWatch();
     }
@@ -845,7 +849,8 @@ class Copy implements DeviceCopy {
   private async catchUp(): Promise<void> {
     await this.enqueue(async () => {
       if (!this.meta?.filled) return;
-      await this.receive(await this.deps.server.query(FOLLOW, { after: this.meta.place }) as Followed);
+      const after = this.meta.place;
+      await this.receive(await this.deps.server.query(FOLLOW, { after }) as Followed, after);
     });
   }
 
