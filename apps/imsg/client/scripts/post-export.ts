@@ -81,6 +81,16 @@ export async function deferAsyncCommonChunk(html: string, outputDirectory: strin
   return next;
 }
 
+/** The device copy's worker (src/device-copy/worker.ts), built apart from the page's own scripts. */
+export async function buildCopyWorker(outputDirectory: string): Promise<string> {
+  const built = await Bun.build({ entrypoints: [join(import.meta.dir, "../src/device-copy/worker.ts")], target: "browser", minify: true });
+  if (!built.success) throw new AggregateError(built.logs, "The device copy's worker didn't build");
+  const source = await built.outputs[0]!.text();
+  const href = `/_expo/static/js/web/copy-worker-${Bun.hash(source).toString(16)}.js`;
+  await Bun.write(join(outputDirectory, href), source);
+  return href;
+}
+
 /**
  * Painted while #root is still empty. React's first commit fills #root and the
  * selector stops matching, so nothing has to remove it. Grounds read
@@ -151,6 +161,10 @@ if (webSha && !html.includes('name="comma-web-sha"')) {
 // Ahead of the bundle's deferred script, so the socket and token overlap its download.
 if (convexUrl && !html.includes("__commaBoot")) {
   html = html.replace("<head>", `<head><script>${bootScript(convexSocketUrl(convexUrl, convexVersion))}</script>`);
+}
+// Named in the page, so a page and its worker are always from one build. The fixture has no Convex to copy.
+if (convexUrl && !html.includes("comma-copy-worker")) {
+  html = html.replace("</head>", `<meta name="comma-copy-worker" content="${await buildCopyWorker(outputDirectory)}"/></head>`);
 }
 if (!html.includes("manifest.webmanifest")) {
   html = html.replace("</head>", `${tags}</head>`);

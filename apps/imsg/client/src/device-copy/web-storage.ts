@@ -1,9 +1,8 @@
-/** The copy's records in IndexedDB, and the key that seals them. Runs in the worker. */
+/** The copy's records in IndexedDB, and how they are sealed. */
 import type { DeviceCipher, DeviceStorage, StoredWrite } from "./port";
 
 const DATABASE = "comma-copy";
 const STORES = ["meta", "rows", "messages", "html"] as const;
-const KEYS = "keys";
 /** Small sealed values that outlive the copy, such as the device's own login. */
 const SECRETS = "secrets";
 const IV_BYTES = 12;
@@ -15,7 +14,7 @@ const result = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) =
 
 export async function openDatabase(): Promise<IDBDatabase> {
   const request = indexedDB.open(DATABASE, 1);
-  request.onupgradeneeded = () => { for (const store of [...STORES, KEYS, SECRETS]) request.result.createObjectStore(store); };
+  request.onupgradeneeded = () => { for (const store of [...STORES, SECRETS]) request.result.createObjectStore(store); };
   return await result(request);
 }
 
@@ -90,25 +89,11 @@ export function webSecrets(db: IDBDatabase, cipher: DeviceCipher) {
 }
 
 /**
- * AES-GCM under a key this page can use but never read. WebKit stores the key wrapped by a master key in the login
- * keychain (checked on disk, December 23, 2026: docs/hillclimb/comma-instant/decisions.tsv, H6), so a copied profile
- * can't open it. There it reads back as nothing, a new key takes its place, and the copy, unreadable, fills again.
+ * AES-GCM under the key the Mac shell keeps in the login keychain (lib/desktop-shell.ts, `messageCopyKey`). It is never
+ * stored here: WebKit would wrap it for this exact build of the shell, and the next one would hang on a keychain prompt.
  */
-export async function webCipher(db: IDBDatabase): Promise<DeviceCipher> {
-  const made = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-  // One transaction, so two windows opening at once agree on one key.
-  const held = await new Promise<CryptoKey>((resolve, reject) => {
-    const transaction = db.transaction(KEYS, "readwrite", { durability: "strict" });
-    const store = transaction.objectStore(KEYS);
-    let key = made;
-    const stored = store.get("copy") as IDBRequest<CryptoKey | null | undefined>;
-    stored.onsuccess = () => {
-      if (stored.result) key = stored.result;
-      else store.put(made, "copy");
-    };
-    transaction.oncomplete = () => resolve(key);
-    transaction.onabort = () => reject(transaction.error ?? new Error("The copy's key could not be kept"));
-  });
+export async function webCipher(key: Uint8Array): Promise<DeviceCipher> {
+  const held = await crypto.subtle.importKey("raw", key as BufferSource, "AES-GCM", false, ["encrypt", "decrypt"]);
   return {
     seal: async (bytes) => {
       const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));

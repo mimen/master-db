@@ -2,6 +2,8 @@
 import type { Act, Answer, CopyStatus, Question } from "./port";
 
 export type ToWorker =
+  /** Always first: the key the copy is sealed with. */
+  | { type: "key"; key: Uint8Array }
   | { type: "connected"; connected: boolean }
   /** The server's side of a `query`, `watch` or `mutate` the worker asked for. */
   | { type: "value"; id: number; value: unknown }

@@ -1,15 +1,28 @@
 import { openDatabase, webCipher, webSecrets } from "@/device-copy/web-storage";
+import { messageCopyKey } from "./desktop-shell";
 
 type Items = ReturnType<typeof webSecrets>;
 
+/** For a page with nowhere safe to keep a key: it lasts as long as the page does. */
+function memoryItems(): Items {
+  const items = new Map<string, string>();
+  return {
+    getItem: async (name) => items.get(name) ?? null,
+    setItem: async (name, value) => { items.set(name, value); },
+    removeItem: async (name) => { items.delete(name); },
+  };
+}
+
+async function openSealed(): Promise<Items> {
+  const key = await messageCopyKey();
+  return key ? webSecrets(await openDatabase(), await webCipher(key)) : memoryItems();
+}
+
 /**
- * Web storage for a login, sealed under a key the system's keychain guards. A value an earlier version left readable
- * in `plain` is moved here once and removed there.
+ * Web storage for a login: sealed under the Mac shell's key, or in memory where there is no shell. A value an earlier
+ * version left readable in `plain` is moved here once and removed there.
  */
-export function sealedItems(plain: Items, open: () => Promise<Items> = async () => {
-  const db = await openDatabase();
-  return webSecrets(db, await webCipher(db));
-}): Items {
+export function sealedItems(plain: Items, open: () => Promise<Items> = openSealed): Items {
   let opened: Promise<Items> | null = null;
   const items = () => opened ??= open();
   return {

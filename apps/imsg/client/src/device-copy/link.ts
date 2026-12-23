@@ -2,6 +2,7 @@
 import type { ConvexReactClient } from "convex/react";
 import { makeFunctionReference } from "convex/server";
 
+import { messageCopyKey } from "@/lib/desktop-shell";
 import { isCaughtUp } from "@/lib/live-socket";
 
 import type { Act, Answer, CopyStatus, Question } from "./port";
@@ -15,14 +16,22 @@ export interface CopyLink {
   onStatus(run: () => void): () => void;
 }
 
+/** A page of the first fill is about a megabyte to parse, so typing gets a turn between them. */
+const FILL_PAUSE_MS = 40;
+
 const IDLE: CopyStatus = { loaded: false, filled: false, caughtUp: false };
 
-/** Null where the copy can't run: iOS, the fixture, a development server. */
-export function startCopy(client: ConvexReactClient, WorkerClass = typeof Worker === "undefined" ? undefined : Worker): CopyLink | null {
+/** Null where the copy can't run: iOS, the fixture, and any browser, which has nowhere safe to keep a key. */
+export async function startCopy(client: ConvexReactClient, WorkerClass = typeof Worker === "undefined" ? undefined : Worker): Promise<CopyLink | null> {
   const url = typeof document === "undefined" ? null : document.querySelector<HTMLMetaElement>('meta[name="comma-copy-worker"]')?.content;
   if (!url || !WorkerClass) return null;
+  const key = await messageCopyKey();
+  if (!key) return null;
+  // Asked once; without it a browser short of space may drop the copy, which would then fill again.
+  void navigator.storage?.persist?.().catch(() => false);
   const worker = new WorkerClass(url);
   const send = (message: ToWorker) => worker.postMessage(message);
+  send({ type: "key", key });
   let next = 0;
   let status = IDLE;
   const listeners = new Set<() => void>();
@@ -36,7 +45,8 @@ export function startCopy(client: ConvexReactClient, WorkerClass = typeof Worker
       case "mutate": {
         const { id, name, args } = message;
         const done = message.type === "query" ? client.query(makeFunctionReference<"query">(name), args) : client.mutation(makeFunctionReference<"mutation">(name), args);
-        done.then((value: unknown) => send({ type: "value", id, value }), (error: unknown) => send({ type: "error", id, message: error instanceof Error ? error.message : String(error) }));
+        const reply = (value: unknown) => send({ type: "value", id, value });
+        done.then((value: unknown) => name === "comma/copy:fill" ? void setTimeout(reply, FILL_PAUSE_MS, value) : reply(value), (error: unknown) => send({ type: "error", id, message: error instanceof Error ? error.message : String(error) }));
         return;
       }
       case "watch": {

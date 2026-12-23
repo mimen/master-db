@@ -43,12 +43,12 @@ const server: DeviceServer = {
 
 const follows = new Map<number, () => void>();
 
-async function run(): Promise<void> {
+async function run(key: Uint8Array): Promise<void> {
   const db = await openDatabase();
   const copy = createDeviceCopy({
     server,
     storage: webStorage(db),
-    cipher: await webCipher(db),
+    cipher: await webCipher(key),
     now: Date.now,
     after: (ms, step) => {
       const timer = setTimeout(step, ms);
@@ -59,6 +59,8 @@ async function run(): Promise<void> {
 
   const receive = (message: ToWorker): void => {
     switch (message.type) {
+      case "key":
+        return;
       case "connected":
         connected = message.connected;
         for (const listener of listeners) listener();
@@ -118,5 +120,7 @@ async function run(): Promise<void> {
 }
 
 const early: ToWorker[] = [];
-page.onmessage = (event) => { early.push(event.data); };
-run().catch((error: unknown) => page.postMessage({ type: "unavailable", message: error instanceof Error ? error.message : String(error) }));
+page.onmessage = ({ data }) => {
+  if (data.type !== "key") return void early.push(data);
+  run(data.key).catch((error: unknown) => page.postMessage({ type: "unavailable", message: error instanceof Error ? error.message : String(error) }));
+};
