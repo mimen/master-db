@@ -16,7 +16,8 @@ describe("benches can't write to the live app", () => {
     expect(canLeave).toEqual(expect.arrayContaining(["load.ts", "trace-open.ts", "queries.ts", "duplicates.ts", "shift.ts"]));
     for (const file of canLeave) {
       const source = readFileSync(join(import.meta.dir, file), "utf8");
-      const guarded = /readOnlyContext\(/.test(source) && !/browser\.new(Context|Page)\(/.test(source);
+      // Playwright asks only the newest matching route, so a second one would hide the guard's.
+      const guarded = /readOnlyContext\(/.test(source) && !/browser\.new(Context|Page)\(|\.routeWebSocket\(/.test(source);
       expect({ file, ok: guarded || /requireLoopback\b/.test(source.replace(/^import .*$/gm, "")) }).toEqual({ file, ok: true });
     }
   });
