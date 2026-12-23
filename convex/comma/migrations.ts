@@ -2,9 +2,10 @@ import { makeFunctionReference } from "convex/server";
 import { v } from "convex/values";
 
 import type { Doc } from "../_generated/dataModel";
-import { internalAction, internalMutation, type MutationCtx } from "../_generated/server";
+import { internalAction, type MutationCtx } from "../_generated/server";
 import { retiredByReap39 } from "../_lib/retired";
 
+import { internalMutation } from "./changeLog";
 import { slack } from "./conversationIdentity";
 import { findByKey, findMessage } from "./conversationLookup";
 import { scopeOf } from "./messageShape";

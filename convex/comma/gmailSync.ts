@@ -3,12 +3,13 @@ import { v, type Infer } from "convex/values";
 import { accountStatusKey } from "../../apps/imsg/shared/executors";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { internalAction, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { recomputePersonAggregates } from "../identity/internal";
 import { gmailMessageValue } from "../schema/comma/validators";
 
 import { isSelf } from "./accounts";
 import { publishExecutorStatus } from "./bridgeState";
+import { internalMutation } from "./changeLog";
 import { gmail } from "./conversationIdentity";
 import { findByKey, findMessage } from "./conversationLookup";
 import { GMAIL_API, googleApi, GoogleApiError } from "./gmailApi";

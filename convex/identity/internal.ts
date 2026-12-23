@@ -1,8 +1,9 @@
 import { v } from "convex/values";
 
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, internalQuery, type MutationCtx } from "../_generated/server";
+import { internalQuery, type MutationCtx } from "../_generated/server";
 import { retiredByReap35 } from "../_lib/retired";
+import { internalMutation } from "../comma/changeLog";
 
 /**
  * Internal building blocks for the identity resolver. The orchestration lives in

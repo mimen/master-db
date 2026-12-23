@@ -2,9 +2,10 @@ import { v, type Infer } from "convex/values";
 
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalAction, internalMutation, type ActionCtx, type MutationCtx } from "../_generated/server";
+import { internalAction, type ActionCtx, type MutationCtx } from "../_generated/server";
 import { gmailMessageValue, type CommandResult } from "../schema/comma/validators";
 
+import { internalMutation } from "./changeLog";
 import { gmail } from "./conversationIdentity";
 import { findByKey } from "./conversationLookup";
 import { EMAIL_FILES_LIMIT, MAX_EMAIL_FILES_BYTES } from "./enqueue";

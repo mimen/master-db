@@ -37,6 +37,14 @@ crons.daily(
   internal.comma.gmailSync.renewWatches
 );
 
+// The device copies' change log keeps 30 days. See convex/comma/copy.ts.
+crons.daily(
+  "comma-copy-trim",
+  { hourUTC: 10, minuteUTC: 20 },
+  internal.comma.copy.trim,
+  { shard: 0 }
+);
+
 // Run daily routine task generation at midnight (00:00)
 // crons.daily(
 //   "daily-routine-generation",

@@ -69,6 +69,20 @@ export default [
     },
   },
   {
+    // Every write to a row a device keeps has to reach the change log (convex/comma/changeLog.ts).
+    files: ['convex/comma/**/*.ts', 'convex/identity/**/*.ts'],
+    ignores: ['**/*.test.ts', '**/*.vitest.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          group: ['**/_generated/server'],
+          importNames: ['mutation', 'internalMutation'],
+          message: 'Import it from convex/comma/changeLog, so devices hear about the write.',
+        }],
+      }],
+    },
+  },
+  {
     files: ['vitest.setup.ts'],
     languageOptions: {
       globals: {

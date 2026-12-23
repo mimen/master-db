@@ -2,8 +2,9 @@ import { v } from "convex/values";
 
 import { normalizeEmail } from "../../apps/imsg/shared/address";
 import { internal } from "../_generated/api";
-import { httpAction, internalMutation } from "../_generated/server";
+import { httpAction } from "../_generated/server";
 
+import { internalMutation } from "./changeLog";
 import { siteUrl } from "./slackAuth";
 
 /**

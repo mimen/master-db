@@ -92,6 +92,10 @@ and what a message sends), `tool-summaries.ts`, `context.ts`, `tools.ts`, `attac
   attachments, conversation state, drafts, scheduled messages, triage, sync state, and outbox commands.
   The bridge's ingest contract is pinned by `convex/comma/bridgeContract.test.ts`, which runs the Mini's
   bridge against the Convex functions under convex-test.
+- Every mutation in `convex/comma` and `convex/identity` is built with `mutation` or `internalMutation` from
+  `convex/comma/changeLog.ts`, which add one line to a change log when they write a table a device keeps. Devices follow it
+  through `comma/copy`. ESLint refuses the generated builders there. A row written any other way (the dashboard, an import)
+  never reaches a device's copy until `comma/copy:raiseVersion` makes every device fill again.
 - Clients read and send every feature through Convex. The client never calls the Mini except
   for session and release routes, `GET /api/convex-token`, `GET /api/deploy/status` and `GET /api/deploy/ios`.
   They never sign in: the [auth provider](client/src/lib/convex-auth.tsx)

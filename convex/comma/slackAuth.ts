@@ -3,12 +3,13 @@ import { v } from "convex/values";
 import { accountStatusKey } from "../../apps/imsg/shared/executors";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { action, httpAction, internalMutation, internalQuery, type ActionCtx } from "../_generated/server";
+import { action, httpAction, internalQuery, type ActionCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { gmailApp, oauthStateFields, platform, sealedCredentials } from "../schema/comma/validators";
 
 import { ensureAccount } from "./accounts";
 import { publishExecutorStatus } from "./bridgeState";
+import { internalMutation } from "./changeLog";
 import { openCredentials, sealCredentials } from "./credentials";
 import { slackApi, SlackApiError } from "./slackApi";
 

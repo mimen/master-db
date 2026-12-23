@@ -1,10 +1,11 @@
 import { v } from "convex/values";
 
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "../_generated/server";
+import { internalQuery, query, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { personName } from "../identity/names";
 
+import { internalMutation, mutation } from "./changeLog";
 import { findConversation } from "./conversationLookup";
 import { personDms } from "./personContext";
 import { personForAddress } from "./photos";

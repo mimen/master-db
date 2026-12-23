@@ -7,13 +7,14 @@ import { mailboxSelf, mailboxText, replyRecipients, replySubject, replyTargetOf,
 import { pendingGuid } from "../../apps/imsg/shared/pending-send";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { httpAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { httpAction, internalQuery, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { constantTimeEqual } from "../_lib/constantTimeEqual";
 import { jsonResponse } from "../_lib/http";
 import { personName } from "../identity/names";
 import { emailAttachment, platform, type CommaOutboxPayload } from "../schema/comma/validators";
 
 import { settleDraftChat } from "./agent";
+import { internalMutation } from "./changeLog";
 import { conversationPeople } from "./conversationInfo";
 import { findConversation, findMessage } from "./conversationLookup";
 import { assertDraftAttachmentsSupported, recordedAttachments, recordUploadRow, writeAgentDraft } from "./drafts";

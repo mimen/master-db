@@ -4,9 +4,10 @@ import { isPendingGuid } from "../../apps/imsg/shared/pending-send";
 import { keyEmoji } from "../../apps/imsg/shared/platform-profile";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx } from "../_generated/server";
+import { internalAction, internalQuery, type ActionCtx, type MutationCtx } from "../_generated/server";
 import { slackMessage, type CommandResult, type CommaRoute } from "../schema/comma/validators";
 
+import { internalMutation } from "./changeLog";
 import { slack } from "./conversationIdentity";
 import { findMessage } from "./conversationLookup";
 import { NotSentError } from "./laneRegistry";

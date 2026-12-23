@@ -2,10 +2,11 @@ import { ConvexError, v } from "convex/values";
 
 import { NOT_SENT_AFTER_MS, NOT_SENT_ERROR, isPendingGuid, pendingGuid } from "../../apps/imsg/shared/pending-send";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, mutation, type MutationCtx } from "../_generated/server";
+import type { MutationCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import type { CommaPendingSendState } from "../schema/comma/validators";
 
+import { internalMutation, mutation } from "./changeLog";
 import { findMessage } from "./conversationLookup";
 import { EXPIRING_KINDS, enqueueCommand } from "./enqueue";
 import { FLAT_MESSAGE_UNSET, isPreviewable, messageImessage, scopeOf } from "./messageShape";

@@ -3,10 +3,11 @@ import { ConvexError, v } from "convex/values";
 import { support } from "../../apps/imsg/shared/platform-profile";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, mutation, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { internalAction, internalQuery, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { draftListItem, type DraftAttachment } from "../schema/comma/validators";
 
+import { internalMutation, mutation } from "./changeLog";
 import { sendRoute } from "./conversationIdentity";
 import { type ConversationRef, findConversation } from "./conversationLookup";
 import { profileRoute } from "./routeSupport";

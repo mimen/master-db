@@ -2,10 +2,11 @@ import { v } from "convex/values";
 
 import { addressesMatch, stripServiceSuffix } from "../../apps/imsg/shared/address";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { accountHealth, gmailApp, platform, type CommaPlatform } from "../schema/comma/validators";
 
+import { internalMutation } from "./changeLog";
 import { IMESSAGE_ACCOUNT } from "./conversationIdentity";
 import { reconnectBy } from "./googleAuth";
 import type { AccountScope } from "./messageShape";

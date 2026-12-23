@@ -1,8 +1,9 @@
 import { internal } from "../_generated/api";
-import { httpAction, internalMutation } from "../_generated/server";
+import { httpAction } from "../_generated/server";
 import { jsonResponse } from "../_lib/http";
 
 import { checkBridgeAuth } from "./bridgeAuth";
+import { internalMutation } from "./changeLog";
 
 /**
  * POST /comma/ingest/<kind>. Bearer COMMA_BRIDGE_SECRET. The body is exactly
