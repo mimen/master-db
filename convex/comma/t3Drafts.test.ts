@@ -156,6 +156,47 @@ describe("prepare", () => {
     expect((await call("prepare", { to: conversationId, text: " " })).status).toBe(400);
     expect((await call("prepare", { to: conversationId, text: "hi", extra: 1 })).status).toBe(400);
   });
+
+  test("409 over another bot's or agent chat's draft unless forced, while same bot updates in place", async () => {
+    const { call, conversationId, drafts, t } = await setup();
+    expect((await call("prepare", { to: conversationId, text: "Pluto reply", note: "Pluto PLUTO-12" })).status).toBe(200);
+
+    // Different bot rejected with 409 and existingNote; existing draft untouched.
+    expect(await call("prepare", { to: conversationId, text: "Sav reply", note: "SAV-1" })).toEqual({
+      status: 409,
+      body: { error: "agent_draft", existingNote: "Pluto PLUTO-12" },
+    });
+    expect((await drafts())[0]).toMatchObject({ text: "Pluto reply", note: "Pluto PLUTO-12" });
+
+    // Same bot (same or different item number) succeeds without force.
+    expect((await call("prepare", { to: conversationId, text: "Pluto v2", note: "PLUTO-12" })).status).toBe(200);
+    expect((await call("prepare", { to: conversationId, text: "Pluto v3", note: "PLUTO-14" })).status).toBe(200);
+    expect((await drafts())[0]).toMatchObject({ text: "Pluto v3", note: "PLUTO-14" });
+
+    // Unlabelled note cannot overwrite a bot-owned draft without force.
+    expect(await call("prepare", { to: conversationId, text: "Unlabelled" })).toEqual({
+      status: 409,
+      body: { error: "agent_draft", existingNote: "PLUTO-14" },
+    });
+
+    // Force succeeds across bots.
+    expect((await call("prepare", { to: conversationId, text: "WV reply", note: "WV-29", force: true })).status).toBe(200);
+    expect((await drafts())[0]).toMatchObject({ text: "WV reply", note: "WV-29" });
+
+    // In-app agent chat draft without note returns 409 without existingNote.
+    const chatId = await t.run((ctx) => ctx.db.insert("comma_agent_chats", {
+      conversationId, state: "idle", model: "m", effort: "high", createdAt: 1, updatedAt: 1,
+    }));
+    await t.run(async (ctx) => {
+      const [row] = await ctx.db.query("comma_drafts").collect();
+      await ctx.db.patch(row!._id, { text: "In-app draft", note: undefined, agentChatId: chatId });
+    });
+    expect(await call("prepare", { to: conversationId, text: "CLI reply", note: "SAV-1" })).toEqual({
+      status: 409,
+      body: { error: "agent_draft" },
+    });
+    expect((await call("prepare", { to: conversationId, text: "CLI reply", note: "SAV-1", force: true })).status).toBe(200);
+  });
 });
 
 describe("update and discard", () => {

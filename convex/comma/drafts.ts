@@ -71,9 +71,9 @@ export const removeDraftAttachment = mutation({
 });
 
 /**
- * The agent's write path (Convex CLI, admin key). Replaces an earlier agent draft, but never a
- * draft the user typed unless forced. Attachments must come from storeAttachment so the normal
- * sendAttachment command finds their finalized upload.
+ * The agent's write path (Convex CLI, admin key). Replaces an unowned or same-owner agent draft,
+ * but never a user draft or another bot's pending draft unless forced. Attachments must come from
+ * storeAttachment so the normal sendAttachment command finds their finalized upload.
  */
 export const prepareDraft = internalMutation({
   args: {
@@ -91,8 +91,13 @@ export const prepareDraft = internalMutation({
     const conversationId = await requireConversation(ctx, to);
     if (attachments.length > 0) assertDraftAttachmentsSupported((await ctx.db.get(conversationId))!);
     const written = await writeAgentDraft(ctx, conversationId, { text, note, attachments: await recordedAttachments(ctx, attachments), force });
-    if (!written) throw new Error("The conversation has an unsent draft the user wrote. Pass force to replace it.");
-    return { conversationId, ...written };
+    if (!written.ok) {
+      if (written.reason === "user_draft") {
+        throw new Error("The conversation has an unsent draft the user wrote. Pass force to replace it.");
+      }
+      throw new Error(`The conversation already has a pending agent draft${written.existingNote ? ` (${written.existingNote})` : ""}. Coordinate with its owner or pass force to replace it.`);
+    }
+    return { conversationId, draftId: written.draftId, replaced: written.replaced };
   },
 });
 
@@ -120,26 +125,49 @@ export async function recordedAttachments(ctx: QueryCtx, storageIds: Id<"_storag
   return stored;
 }
 
+const BOT_ITEM_PREFIX = /\b([A-Z][A-Z0-9]{1,9})-\d+\b/;
+
+/** Identifies who owns an agent draft: its in-app agent chat, or a bot item-ID prefix in its note (e.g. PLUTO-12 -> bot:PLUTO). */
+export function draftOwner(note?: string, agentChatId?: Id<"comma_agent_chats">): string | null {
+  if (agentChatId) return `agent:${agentChatId}`;
+  const match = note ? BOT_ITEM_PREFIX.exec(note) : null;
+  return match ? `bot:${match[1]}` : null;
+}
+
+export type WriteAgentDraftResult =
+  | { ok: true; draftId: Id<"comma_drafts">; replaced: boolean }
+  | { ok: false; reason: "user_draft" }
+  | { ok: false; reason: "agent_draft"; existingNote?: string };
+
 /**
- * Writes an agent draft into the composer. Replaces an earlier agent draft, but never text the
- * user typed unless forced; that case writes nothing and returns null. chatId names the agent
- * chat that wrote it; a draft from the CLI has none.
+ * Writes an agent draft into the composer. Replaces an unowned or same-owner agent draft, but
+ * never a user draft or another owner's pending agent draft unless forced; rejected writes change
+ * nothing and return `{ ok: false, reason }`. chatId names the agent chat that wrote it; a draft
+ * from the CLI has none.
  */
 export async function writeAgentDraft(ctx: MutationCtx, conversationId: Id<"comma_conversations">, { text, note, attachments, force, chatId }: {
   text: string; note?: string; attachments: DraftAttachment[]; force?: boolean; chatId?: Id<"comma_agent_chats">;
-}): Promise<{ draftId: Id<"comma_drafts">; replaced: boolean } | null> {
+}): Promise<WriteAgentDraftResult> {
   if (attachments.length > 0) {
     const conversation = await ctx.db.get(conversationId);
     if (conversation) assertDraftAttachmentsSupported(conversation);
   }
   const existing = await draftFor(ctx, conversationId);
-  if (existing && existing.source !== "agent" && existing.text.trim() && !force) return null;
+  const hasContent = existing !== null && (existing.text.trim().length > 0 || (existing.attachments?.length ?? 0) > 0);
+  if (hasContent && !force) {
+    if (existing.source !== "agent") return { ok: false, reason: "user_draft" };
+    const existingOwner = draftOwner(existing.note, existing.agentChatId);
+    const nextOwner = draftOwner(note, chatId);
+    if (existingOwner !== null && existingOwner !== nextOwner) {
+      return { ok: false, reason: "agent_draft", ...(existing.note !== undefined ? { existingNote: existing.note } : {}) };
+    }
+  }
   const fields = {
     text, updatedAt: Date.now(), source: "agent" as const, note, attachments: attachments.length ? attachments : undefined, agentChatId: chatId,
   };
   if (existing) await ctx.db.patch(existing._id, fields);
   const draftId = existing?._id ?? await ctx.db.insert("comma_drafts", { conversationId, ...fields });
-  return { draftId, replaced: existing !== null };
+  return { ok: true, draftId, replaced: existing !== null };
 }
 
 /** Large files skip base64: the CLI posts bytes to this URL, then records the upload. */

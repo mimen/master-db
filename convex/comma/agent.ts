@@ -472,8 +472,9 @@ export const agentRequestSend = internalMutation({
 });
 
 /**
- * The agent's draft lands in the composer unless the user has typed there; then it waits in the
- * pane for useDraft. Idempotent on itemKey, so a retried post keeps its first placement.
+ * The agent's draft lands in the composer unless the user has typed there or another agent owns
+ * the pending draft; then it waits in the pane for useDraft. Idempotent on itemKey, so a retried
+ * post keeps its first placement.
  */
 export const agentDraft = internalMutation({
   args: {
@@ -488,7 +489,8 @@ export const agentDraft = internalMutation({
     if (existing?.entry.kind === "draft") return { placed: existing.entry.placed };
     if (!text.trim() && storageIds.length === 0) throw new Error("A draft needs text or an attachment");
     const attachments = await recordedAttachments(ctx, storageIds);
-    const placed: AgentDraftPlacement = await writeAgentDraft(ctx, conversationId, { text, note, attachments, chatId }) ? "composer" : "pane";
+    const written = await writeAgentDraft(ctx, conversationId, { text, note, attachments, chatId });
+    const placed: AgentDraftPlacement = written.ok ? "composer" : "pane";
     const entry = { kind: "draft" as const, text, note, attachments: attachments.length ? attachments : undefined, placed, used: false };
     await upsertItems(ctx, chatId, [{ key: itemKey, entry }]);
     return { placed };
