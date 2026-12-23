@@ -21,9 +21,9 @@ import { assertDraftAttachmentsSupported, recordedAttachments, recordUploadRow, 
 import { enqueueCommand } from "./enqueue";
 import { scopeOf } from "./messageShape";
 import { resolveConversationNames } from "./names";
-import { listReader, messagePage } from "./queries";
 import { slackNames } from "./slackPeople";
 import { baseline, baselineOf, delivery, isDirect, messagesSince, overall, partKey, partsOf, type Part } from "./t3DraftState";
+import { listReader, messagePage } from "./views";
 
 /**
  * T3 Code's window onto Comma drafts: an agent there places a draft, and the user edits, sends or discards it from a

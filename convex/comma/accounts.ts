@@ -9,7 +9,6 @@ import { accountHealth, gmailApp, platform, type CommaPlatform } from "../schema
 import { internalMutation } from "./changeLog";
 import { IMESSAGE_ACCOUNT } from "./conversationIdentity";
 import { reconnectBy } from "./googleAuth";
-import type { AccountScope } from "./messageShape";
 
 /**
  * Accounts: one signed-in identity per platform login (the iMessage Mac, a Slack workspace, a mailbox). Every
@@ -60,13 +59,6 @@ export async function ingestAccount(ctx: MutationCtx, args: { platform?: CommaPl
   if (!account) throw new Error("Account not found");
   if (args.platform && account.platform !== args.platform) throw new Error(`Account ${account._id} is not on ${args.platform}`);
   return account;
-}
-
-/** The scope of the platform's only account, for callers that name a thread by a platform id alone. */
-export async function soleAccountScope(ctx: QueryCtx, platform: CommaPlatform): Promise<AccountScope> {
-  const accounts = await ctx.db.query("comma_accounts")
-    .withIndex("by_platform_externalId", (q) => q.eq("platform", platform)).take(2);
-  return { platform, accountId: accounts.length === 1 ? accounts[0]!._id : null };
 }
 
 /** Whether `address` is one of the user's handles on this account: the same handle, or the same text where it has no match key. */

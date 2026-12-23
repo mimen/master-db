@@ -5,10 +5,10 @@ import { query, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { personName } from "../identity/names";
 
-import { soleAccountScope } from "./accounts";
+import { soleAccountScope } from "./accountScope";
 import { imessage, routeFor } from "./conversationIdentity";
 import { findByHandle, findConversation } from "./conversationLookup";
-import { personForAddress } from "./photos";
+import { personForAddress } from "./personLookup";
 
 const service = v.union(v.literal("iMessage"), v.literal("SMS"));
 

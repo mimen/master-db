@@ -7,7 +7,7 @@ import { listPeopleRef, TEST_KEY, whoIsRef } from "../identity/testRefs.vitest";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
 
-import { personForAddress } from "./photos";
+import { personForAddress } from "./personLookup";
 
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
 const hash = "a".repeat(64);

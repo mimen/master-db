@@ -12,7 +12,7 @@ import { sameSecret } from "./bridgeAuth";
 import { internalMutation, mutation } from "./changeLog";
 import { ruledOf } from "./conversationIdentity";
 import { expandFlags } from "./conversationView";
-import { listReader, stateOf, withConversationState } from "./queries";
+import { listReader, stateOf, withConversationState } from "./views";
 
 /**
  * The Today queue: one row per LA day. `run` is the latest build attempt and `queue` the latest

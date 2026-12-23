@@ -8,7 +8,7 @@ import { personName } from "../identity/names";
 import { internalMutation, mutation } from "./changeLog";
 import { findConversation } from "./conversationLookup";
 import { personDms } from "./personContext";
-import { personForAddress } from "./photos";
+import { personForAddress } from "./personLookup";
 
 /**
  * Talk items: things a bot tracks that Milad owes a conversation with a person. The bot that wrote a row is its only

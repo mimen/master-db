@@ -6,13 +6,13 @@ import type { QueryCtx } from "../_generated/server";
 import { personName } from "../identity/names";
 import { platform } from "../schema/comma/validators";
 
-import { soleAccountScope } from "./accounts";
+import { soleAccountScope } from "./accountScope";
 import { handleKey } from "./conversationIdentity";
 import { conversationPeople } from "./conversationInfo";
 import { findByKey } from "./conversationLookup";
 import { isAssociated } from "./messageShape";
 import { resolveConversationNames } from "./names";
-import { normalizedAddress } from "./photos";
+import { normalizedAddress } from "./personLookup";
 
 /**
  * A person's recent messages across every conversation they are in: what they sent anywhere, through each handle
