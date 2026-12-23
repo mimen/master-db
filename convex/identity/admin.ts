@@ -1,8 +1,8 @@
 import { v } from "convex/values";
 
 import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
-import { internalMutation } from "../_generated/server";
 import { retiredByReap39 } from "../_lib/retired";
+import { internalMutation } from "../comma/changeLog";
 
 import { recomputePersonAggregates } from "./internal";
 

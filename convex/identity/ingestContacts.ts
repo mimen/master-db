@@ -2,7 +2,8 @@ import { v } from "convex/values";
 
 import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, type MutationCtx } from "../_generated/server";
+import type { MutationCtx } from "../_generated/server";
+import { internalMutation } from "../comma/changeLog";
 
 import { recomputeAggregatesOf, recomputePersonAggregates } from "./internal";
 

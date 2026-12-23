@@ -3,10 +3,11 @@ import { ConvexError, v } from "convex/values";
 import { support } from "../../apps/imsg/shared/platform-profile";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, mutation, type MutationCtx } from "../_generated/server";
+import type { MutationCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { sendPayload } from "../schema/comma/validators";
 
+import { internalMutation, mutation } from "./changeLog";
 import { sendRoute } from "./conversationIdentity";
 import { enqueueCommand } from "./enqueue";
 import { profileRoute, unsupportedReason } from "./routeSupport";

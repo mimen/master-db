@@ -3,13 +3,14 @@ import { v } from "convex/values";
 
 import { conversationFlags } from "../../apps/imsg/shared/chat-state";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { personName } from "../identity/names";
 import { conversationKind as conversationKindValidator, personSummary, platform } from "../schema/comma/validators";
 import { people } from "../schema/identity/people";
 
 import { aiExecutorStatus } from "./bridgeState";
+import { internalMutation } from "./changeLog";
 import { conversationKind, ruledOf } from "./conversationIdentity";
 import { enqueueCommand } from "./enqueue";
 import { personContext, personConversations, personLine } from "./personContext";

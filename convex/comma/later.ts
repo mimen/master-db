@@ -3,9 +3,10 @@ import { ConvexError, v } from "convex/values";
 import { attentionOf } from "../../apps/imsg/shared/platform-profile";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, mutation, query, type MutationCtx } from "../_generated/server";
+import { query, type MutationCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 
+import { internalMutation, mutation } from "./changeLog";
 import { ruledOf } from "./conversationIdentity";
 import { conversationView, withConversationState, listReader } from "./queries";
 import { conversationOf, stateOf, writeState } from "./triage";

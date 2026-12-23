@@ -2,7 +2,6 @@ import { v } from "convex/values";
 
 import { isPendingGuid } from "../../apps/imsg/shared/pending-send";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation } from "../_generated/server";
 import { sameFields } from "../_lib/sameFields";
 import {
   attachmentInput,
@@ -17,6 +16,7 @@ import {
 } from "../schema/comma/validators";
 
 import { ingestAccount, isSelf } from "./accounts";
+import { internalMutation } from "./changeLog";
 import { imessage, isGroupKind, PLATFORM_IDENTITY } from "./conversationIdentity";
 import { findAlias, findAttachment, findByChatGuid, findByKey, findMessage } from "./conversationLookup";
 import { resurfaceOnMessages } from "./later";

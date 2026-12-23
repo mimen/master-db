@@ -2,11 +2,12 @@ import { makeFunctionReference } from "convex/server";
 import { v, type Infer } from "convex/values";
 
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, query, type MutationCtx } from "../_generated/server";
+import { query, type MutationCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { commandSuggestions, suggestionDoc } from "../schema/comma/validators";
 
 import { aiExecutorStatus, imessageCapabilities } from "./bridgeState";
+import { internalMutation } from "./changeLog";
 import { conversationPeople } from "./conversationInfo";
 import { findConversation } from "./conversationLookup";
 import { enqueueCommand } from "./enqueue";

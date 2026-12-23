@@ -1,10 +1,11 @@
 import { v, type Infer } from "convex/values";
 
-import { internalMutation, query, type QueryCtx } from "../_generated/server";
+import { query, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { transcriptState as transcriptValidator, type CommaAttachmentDoc } from "../schema/comma/validators";
 
 import { aiExecutorStatus } from "./bridgeState";
+import { internalMutation } from "./changeLog";
 import { findAttachment } from "./conversationLookup";
 import { attachmentName, attachmentOnDisk, isAssociated, type AccountScope } from "./messageShape";
 

@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import {
   agentAnswers, agentAttachment, agentChatState, agentChatSummary, agentDraftPlacement, agentEffort, agentEntry, agentItemDoc,
@@ -11,6 +11,7 @@ import {
 
 import { askTitle, chatPreview } from "./agentSummary";
 import { sameSecret } from "./bridgeAuth";
+import { internalMutation, mutation } from "./changeLog";
 import { sendRoute } from "./conversationIdentity";
 import { conversationPeople } from "./conversationInfo";
 import { recordedAttachments, writeAgentDraft } from "./drafts";

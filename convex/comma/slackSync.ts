@@ -3,9 +3,10 @@ import { v, type Infer } from "convex/values";
 import { isPendingGuid } from "../../apps/imsg/shared/pending-send";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { internalAction, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { slackMessage, slackRef, slackUser } from "../schema/comma/validators";
 
+import { internalMutation } from "./changeLog";
 import { isGroupKind, slack, type SlackConversationRef } from "./conversationIdentity";
 import { findByKey, findMessage } from "./conversationLookup";
 import { resurfaceOnMessages } from "./later";

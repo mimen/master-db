@@ -2,11 +2,12 @@ import { makeFunctionReference } from "convex/server";
 import { v } from "convex/values";
 
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, query, type QueryCtx } from "../_generated/server";
+import { query, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { presenceFields } from "../schema/comma/validators";
 
 import { executorStatusValue, legacyBridgeStateValue, publishExecutorStatus, publishLegacyBridgeState } from "./bridgeState";
+import { internalMutation } from "./changeLog";
 import { insertCommand } from "./enqueue";
 
 export const presenceValue = v.object(presenceFields);

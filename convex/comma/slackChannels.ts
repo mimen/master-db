@@ -1,9 +1,10 @@
 import { v } from "convex/values";
 
 import { internal } from "../_generated/api";
-import { action, internalQuery, mutation } from "../_generated/server";
+import { action, internalQuery } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 
+import { mutation } from "./changeLog";
 import { slackApi } from "./slackApi";
 import { slackToken } from "./slackAuth";
 import { startChannelBackfill } from "./slackSync";

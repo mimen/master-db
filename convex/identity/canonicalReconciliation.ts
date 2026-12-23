@@ -2,7 +2,8 @@ import { v } from "convex/values";
 
 import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
 import type { Id } from "../_generated/dataModel";
-import { internalMutation, internalQuery } from "../_generated/server";
+import { internalQuery } from "../_generated/server";
+import { internalMutation } from "../comma/changeLog";
 
 import { cleanupPlan, fingerprint, semanticGuard, semanticStateProof, stateProof, stateProofSummary } from "./cleanupPlan";
 import { ingestOneCard } from "./ingestContacts";

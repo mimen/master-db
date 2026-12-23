@@ -2,7 +2,9 @@ import { v } from "convex/values";
 
 import { normalizeHandle, stripServiceSuffix } from "../../apps/imsg/shared/address";
 import type { Id } from "../_generated/dataModel";
-import { internalMutation, type QueryCtx } from "../_generated/server";
+import type { QueryCtx } from "../_generated/server";
+
+import { internalMutation } from "./changeLog";
 
 /** The `identities.normalized` an address looks up, by its handle kind; an address with no key looks up as written. */
 export function normalizedAddress(address: string) {

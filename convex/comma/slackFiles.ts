@@ -2,8 +2,9 @@ import { v } from "convex/values";
 
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { internalAction, internalMutation, type MutationCtx } from "../_generated/server";
+import { internalAction, type MutationCtx } from "../_generated/server";
 
+import { internalMutation } from "./changeLog";
 import { SlackApiError } from "./slackApi";
 import { slackToken } from "./slackAuth";
 import type { SlackFile } from "./slackEvents";

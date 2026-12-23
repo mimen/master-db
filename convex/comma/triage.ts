@@ -2,10 +2,11 @@ import { ConvexError, v } from "convex/values";
 
 import { isPendingGuid, pendingClientKey } from "../../apps/imsg/shared/pending-send";
 import type { Doc, Id } from "../_generated/dataModel";
-import { mutation, type MutationCtx, type QueryCtx } from "../_generated/server";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 
 import { reopenConversationChats, settleConversationChats } from "./agent";
+import { mutation } from "./changeLog";
 import { slack } from "./conversationIdentity";
 import { findMessage } from "./conversationLookup";
 import { enqueueCommand } from "./enqueue";

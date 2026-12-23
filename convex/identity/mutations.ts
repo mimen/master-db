@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 
 import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
-import { mutation } from "../_generated/server";
+import { mutation } from "../comma/changeLog";
 
 import { ingestOneCard } from "./ingestContacts";
 import { recomputePersonAggregates } from "./internal";
