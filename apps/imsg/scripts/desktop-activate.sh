@@ -7,13 +7,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/desktop-app-verify.sh"
 
 atomic_swap() {
+  local swap_helper="$SCRIPT_DIR/desktop-swap-apps.py"
+  if [ ! -f "$swap_helper" ] && [ -f "$PREVIOUS/Contents/Resources/bin/desktop-swap-apps.py" ]; then
+    swap_helper="$PREVIOUS/Contents/Resources/bin/desktop-swap-apps.py"
+  fi
   /bin/zsh -c 'unset PROCID PROCID_REF PROCID_OFF; exec -a comma:bundle-swap /usr/bin/python3 "$@"' \
-    comma:bundle-swap "$SCRIPT_DIR/desktop-swap-apps.py" "$1" "$2"
+    comma:bundle-swap "$swap_helper" "$1" "$2"
 }
 
 APP="${COMMA_APP:-$HOME/Applications/Comma.app}"
 STAGED="${COMMA_STAGED_APP:-${APP}.staged}"
 PREVIOUS="${COMMA_PREVIOUS_APP:-${APP}.previous}"
+EXPECTED_BUNDLE_ID="${COMMA_BUNDLE_ID:-com.milad.imsg.desktop}"
+EXPECTED_ARCH="${COMMA_ARCH:-arm64}"
 EXPECTED_SHA=""
 WAIT_PID=""
 READY_FILE=""
@@ -40,6 +46,10 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+APP="$(comma_canonical_path "$APP")"
+STAGED="$(comma_canonical_path "$STAGED")"
+PREVIOUS="$(comma_canonical_path "$PREVIOUS")"
+
 mkdir -p "$(dirname "$LOG")" "$(dirname "$STATE")"
 exec >>"$LOG" 2>&1
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
@@ -55,13 +65,14 @@ recover_exited_canonical() {
   [ "$APP_EXITED" -eq 1 ] || return 0
   canonical_sha="$(comma_plist_value "$APP" CommaSourceSHA 2>/dev/null || true)"
   [[ "$canonical_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
-  comma_verify_app "$APP" "$canonical_sha" || return 1
+  comma_verify_app "$APP" "$canonical_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH" || return 1
+  comma_refresh_launch_services "$APP"
   "$OPEN_BIN" -n "$APP" || return 1
   canonical_binary="$APP/Contents/MacOS/$(comma_plist_value "$APP" CFBundleExecutable)"
   canonical_pid="$(comma_wait_for_exact_process "$canonical_binary" "$LAUNCH_TIMEOUT" || true)"
   [ -n "$canonical_pid" ] || return 1
   comma_process_stable "$canonical_binary" "$canonical_pid" "$HEALTH_STABILIZATION" || return 1
-  comma_verify_app "$APP" "$canonical_sha"
+  comma_verify_app "$APP" "$canonical_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
 }
 fail_before_swap() {
   log "$1"
@@ -98,26 +109,30 @@ if ! comma_acquire_lock_wait "$LOCK" "$ACTIVATOR_ID" "$LOCK_WAIT_TIMEOUT"; then
 fi
 trap 'comma_release_lock "$LOCK" "$ACTIVATOR_ID"' EXIT
 
-comma_verify_app "$STAGED" "$EXPECTED_SHA" || fail_before_swap "staged app verification failed"
+comma_verify_app "$STAGED" "$EXPECTED_SHA" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH" \
+  || fail_before_swap "staged app verification failed"
 [ -d "$APP" ] || fail_transient "canonical app is missing"
 PREVIOUS_SHA="$(comma_plist_value "$APP" CommaSourceSHA 2>/dev/null || true)"
 PREVIOUS_IS_LEGACY=0
 if [[ "$PREVIOUS_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-  comma_verify_app "$APP" "$PREVIOUS_SHA" || fail_transient "canonical app is not a valid rollback target"
+  comma_verify_app "$APP" "$PREVIOUS_SHA" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH" \
+    || fail_transient "canonical app is not a valid rollback target"
 else
   # The one-time migration from the pre-provenance Comma has no CommaSourceSHA.
   # Its canonical path, bundle ID, executable, and architecture make it a bounded rollback target.
-  comma_verify_legacy_app "$APP" || fail_transient "legacy canonical app is not a valid rollback target"
+  comma_verify_legacy_app "$APP" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH" \
+    || fail_transient "legacy canonical app is not a valid rollback target"
   PREVIOUS_IS_LEGACY=1
 fi
 verify_previous_bundle() {
   local bundle="$1"
   if [ "$PREVIOUS_IS_LEGACY" -eq 1 ]; then
-    comma_verify_legacy_app "$bundle"
+    comma_verify_legacy_app "$bundle" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
   else
-    comma_verify_app "$bundle" "$PREVIOUS_SHA"
+    comma_verify_app "$bundle" "$PREVIOUS_SHA" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
   fi
 }
+OLD_BINARY="$APP/Contents/MacOS/$(comma_plist_value "$APP" CFBundleExecutable)"
 printf 'ready\n' >"$READY_FILE"
 
 log "waiting for Comma PID $WAIT_PID to exit"
@@ -129,6 +144,12 @@ while kill -0 "$WAIT_PID" 2>/dev/null; do
   sleep 1
   elapsed=$((elapsed + 1))
 done
+if [ -z "${COMMA_PROCESS_PROBE:-}" ]; then
+  if ! comma_wait_for_no_process "$OLD_BINARY" 5; then
+    log "stopping remaining Comma processes before swap"
+    comma_stop_processes "$OLD_BINARY" 5 || fail_transient "other Comma processes did not exit before swap"
+  fi
+fi
 APP_EXITED=1
 
 # A prior rollback copy remains available between activations. The app being
@@ -165,8 +186,14 @@ rollback() {
     exit 1
   fi
   verify_previous_bundle "$APP" || restore_failure="restored app identity verification failed"
-  if [ -z "$restore_failure" ] && ! "$OPEN_BIN" -n "$APP"; then
-    restore_failure="restored app launch command failed"
+  if [ -z "$restore_failure" ]; then
+    # The prior bundle is verified back at $APP; discard the failed new bundle at $PREVIOUS
+    # so a later manual rollback can never re-activate it.
+    rm -rf "$PREVIOUS"
+    comma_refresh_launch_services "$APP"
+    if ! "$OPEN_BIN" -n "$APP"; then
+      restore_failure="restored app launch command failed"
+    fi
   fi
   if [ -z "$restore_failure" ]; then
     restored_binary="$APP/Contents/MacOS/$(comma_plist_value "$APP" CFBundleExecutable)"
@@ -181,25 +208,28 @@ rollback() {
     restore_failure="restored app identity changed after launch"
   fi
   if [ -n "$restore_failure" ]; then
+    log "rollback failed: $reason; $restore_failure"
     write_state rollback-failed "$reason; $restore_failure"
     comma_notify "Comma rollback failed" "$restore_failure"
     exit 1
   fi
-  rm -rf "$PREVIOUS" # failed new bundle after the verified exchange
   write_state rolled-back "$reason"
   comma_notify "Comma update rolled back" "$reason"
   exit 1
 }
 
-comma_verify_app "$APP" "$EXPECTED_SHA" || rollback "activated app identity verification failed"
+comma_verify_app "$APP" "$EXPECTED_SHA" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH" \
+  || rollback "activated app identity verification failed"
 EXECUTABLE="$(comma_plist_value "$APP" CFBundleExecutable)"
 BINARY="$APP/Contents/MacOS/$EXECUTABLE"
+comma_refresh_launch_services "$APP"
 "$OPEN_BIN" -n "$APP" || rollback "launch command failed"
 
 RUNNING_PID="$(comma_wait_for_exact_process "$BINARY" "$LAUNCH_TIMEOUT" || true)"
 [ -n "$RUNNING_PID" ] || rollback "exactly one new Comma process did not appear"
 comma_process_stable "$BINARY" "$RUNNING_PID" "$HEALTH_STABILIZATION" \
   || rollback "new Comma process did not remain healthy"
-comma_verify_app "$APP" "$EXPECTED_SHA" || rollback "running app identity changed after launch"
+comma_verify_app "$APP" "$EXPECTED_SHA" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH" \
+  || rollback "running app identity changed after launch"
 write_state activated "activation verified"
 log "activated Comma shell $EXPECTED_SHA; previous retained at $PREVIOUS"

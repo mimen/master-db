@@ -58,7 +58,9 @@ if [ -n "$BUILD_PID" ] && kill -0 "$BUILD_PID" 2>/dev/null; then
 fi
 [ "$DONE" -eq 1 ] || { cat "$BUILD_LOG"; fail "Expo export did not finish in time"; }
 
-EXPO_PUBLIC_IMSG_WEB_SHA="$SOURCE_SHA" bun scripts/post-export.ts "$STAGING_DIR"
+EXPO_PUBLIC_IMSG_RELEASE_ENVIRONMENT=production \
+EXPO_PUBLIC_IMSG_WEB_SHA="$SOURCE_SHA" \
+  bun scripts/post-export.ts "$STAGING_DIR"
 bun ../scripts/precompress.ts "$STAGING_DIR"
 (
   cd "$STAGING_DIR"
@@ -67,6 +69,8 @@ bun ../scripts/precompress.ts "$STAGING_DIR"
 [ -s "$STAGING_DIR/.comma-assets" ] || fail "release contains no static entry assets"
 [ -f "$STAGING_DIR/index.html" ] || fail "release contains no index.html"
 [ -f "$STAGING_DIR/index.html.br" ] && [ -f "$STAGING_DIR/index.html.gz" ] || fail "release index is not precompressed"
+[ -f "$STAGING_DIR/sw.js" ] && [ -f "$STAGING_DIR/sw.js.br" ] && [ -f "$STAGING_DIR/sw.js.gz" ] \
+  || fail "release is missing precompressed service worker"
 /usr/bin/grep -F "<meta name=\"comma-web-sha\" content=\"$SOURCE_SHA\"/>" "$STAGING_DIR/index.html" >/dev/null \
   || fail "release index does not embed source SHA"
 ENTRY_ASSET="$(find "$STAGING_DIR/_expo/static/js/web" -type f -name 'entry-*.js' -print -quit)"

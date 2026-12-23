@@ -62,8 +62,33 @@ describe("postExport", () => {
     const boot = html.indexOf(`new WebSocket("wss://example-123.convex.cloud/api/${version}/sync")`);
     expect(boot).toBeGreaterThan(-1);
     expect(boot).toBeLessThan(html.indexOf('src="/entry.js"'));
-    expect(html.indexOf('fetch("/api/convex-token")')).toBeLessThan(html.indexOf('src="/entry.js"'));
+    expect(html.indexOf('fetch("/api/convex-token"')).toBeLessThan(html.indexOf('src="/entry.js"'));
     expect(html.split("__commaBoot").length).toBe(2);
+  });
+
+  test("generates and registers /sw.js only when serviceWorker is enabled", async () => {
+    const prod = mkdtempSync(join(tmpdir(), "comma-post-export-sw-"));
+    roots.push(prod);
+    mkdirSync(join(prod, "_expo/static/js/web"), { recursive: true });
+    writeFileSync(join(prod, "_expo/static/js/web/entry-aaa.js"), "entry");
+    writeFileSync(join(prod, "_expo/static/js/web/lazy-bbb.js"), "lazy");
+    writeFileSync(join(prod, "index.html"), "<html><head></head><body></body></html>");
+
+    await postExport(prod, "a".repeat(40), undefined, { serviceWorker: true });
+    const prodHtml = await Bun.file(join(prod, "index.html")).text();
+    expect(prodHtml).toContain('navigator.serviceWorker.register("/sw.js")');
+    const sw = await Bun.file(join(prod, "sw.js")).text();
+    expect(sw).toContain(`const VERSION = "${"a".repeat(40)}"`);
+    expect(sw).toContain("/_expo/static/js/web/entry-aaa.js");
+    expect(sw).toContain("/_expo/static/js/web/lazy-bbb.js");
+
+    // Fixture / preview / default exports never emit or register /sw.js.
+    const fixture = mkdtempSync(join(tmpdir(), "comma-post-export-nosw-"));
+    roots.push(fixture);
+    writeFileSync(join(fixture, "index.html"), "<html><head></head><body></body></html>");
+    await postExport(fixture, "a".repeat(40));
+    expect(await Bun.file(join(fixture, "index.html")).text()).not.toContain('register("/sw.js")');
+    expect(await Bun.file(join(fixture, "sw.js")).exists()).toBe(false);
   });
 
   test("without a Convex URL the page has no boot script", async () => {
