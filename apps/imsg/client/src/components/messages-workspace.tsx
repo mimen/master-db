@@ -1,5 +1,6 @@
 import { WANTS_YOU } from "@shared/agent-attention";
 import { matchesFilters, settleActionFor, settleLeavesLens } from "@shared/chat-state";
+import { useQuery } from "convex/react";
 import Reanimated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import type { ChatSummary, ConversationId, StateFilter, TypeFilter } from "@shared/types";
 import { router, useGlobalSearchParams, usePathname } from "expo-router";
@@ -10,7 +11,7 @@ import { ConversationListPane } from "@/components/conversation-list-pane";
 import { useDesktopShellContext, useDesktopShellState } from "@/components/desktop-shell-context";
 import { DesktopSplit } from "@/components/desktop-split";
 import { SelectionEmpty, UnavailableState } from "@/components/empty-state";
-import { EmailReader, ThreadBeside, ThreadView, UnknownSenderBanner } from "@/components/lazy-surfaces";
+import { EmailReader, TalkPersonDetail, ThreadBeside, ThreadView, UnknownSenderBanner } from "@/components/lazy-surfaces";
 import { useAgentEnabled } from "@/hooks/use-agent";
 import { useConversation } from "@/hooks/use-chat-directory";
 import { useChats } from "@/hooks/use-chats";
@@ -23,8 +24,9 @@ import { traceTriage } from "@/lib/triage-trace";
 import { openAgentPane } from "@/lib/agent-pane";
 import { useActionSheet } from "@/lib/action-sheet";
 import { markChatUnread, undoLastAction } from "@/lib/chat-actions";
+import { talkItemsApi } from "@/lib/convex-api";
 import { openDeferMenu, skipToday } from "@/lib/later";
-import { DEFAULT_INBOX_FILTERS, desktopInboxTitle, type InboxFilters } from "@/lib/inbox-model";
+import { DEFAULT_INBOX_FILTERS, desktopInboxTitle, type InboxFilters, type OpenTalkPerson } from "@/lib/inbox-model";
 import {
   getListAdapter,
   isListMode,
@@ -66,6 +68,7 @@ export function MessagesWorkspace({
   const [state, setState] = useState<StateFilter>("today");
   const [type, setType] = useState<TypeFilter>(DEFAULT_INBOX_FILTERS.type);
   const [selectedId, setSelectedId] = useState<ConversationId | null>(() => (wide ? shellSelection?.conversationId ?? null : null));
+  const [selectedTalkPersonId, setSelectedTalkPersonId] = useState<string | null>(null);
   // "reply" focuses the composer and marks read; "preview" (glide j/k) does neither.
   const [selectionIntent, setSelectionIntent] = useState<"reply" | "preview">(() => (wide && shellSelection ? shellSelection.intent : "reply"));
   const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(() => (wide ? shellSelection?.jumpTarget ?? null : null));
@@ -77,10 +80,17 @@ export function MessagesWorkspace({
       setJumpTarget(shellSelection.jumpTarget ?? null);
       setSelectionIntent(shellSelection.intent);
       setSelectedId(shellSelection.conversationId);
+      setSelectedTalkPersonId(null);
     }
   }
   const selectedChat = useConversation(selectedId);
   const selected = selectedChat ?? null;
+  const talkPeopleQuery = useQuery(talkItemsApi.listOpenPeople, {});
+  const talkPeople = useMemo(() => talkPeopleQuery ?? [], [talkPeopleQuery]);
+  const selectedTalkPerson = useMemo(
+    () => (selectedTalkPersonId ? talkPeople.find((person) => person.personId === selectedTalkPersonId) ?? null : null),
+    [selectedTalkPersonId, talkPeople],
+  );
   // The conversation auto-advance opened. Only it slides in; a click cuts as before.
   const [advanced, setAdvanced] = useState<{ conversationId: ConversationId; from: string } | null>(null);
   // The open conversation stays in Today, To review or Unread after a reply or a read, until it is
@@ -113,6 +123,7 @@ export function MessagesWorkspace({
     setJumpTarget(target);
     setSelectionIntent(intent);
     setSelectedId(selection.conversationId);
+    setSelectedTalkPersonId(null);
     dispatch({
       type: "messages/chat-selected",
       selection: {
@@ -163,6 +174,7 @@ export function MessagesWorkspace({
     const nextType = lensFilters(next, DEFAULT_INBOX_FILTERS.type).type;
     setState(next);
     setType(nextType);
+    if (next !== "talk") setSelectedTalkPersonId(null);
     dispatch({ type: "messages/filters-changed", filters: { state: next, type: nextType } });
   });
   const applyTypeAction = useEffectEvent((next: TypeFilter) => {
@@ -172,6 +184,7 @@ export function MessagesWorkspace({
   const clearSelectionAction = useEffectEvent(() => {
     traceTriage({ kind: "clear", via: "clearSelection" });
     setSelectedId(null);
+    setSelectedTalkPersonId(null);
     dispatch({ type: "messages/chat-settled" });
     router.replace("/");
   });
@@ -195,6 +208,7 @@ export function MessagesWorkspace({
   }, [registerMessagesActions, wide]);
 
   const openChat = useCallback((chat: ChatSummary): void => {
+    setSelectedTalkPersonId(null);
     if (wide) {
       commitChatSelection(selectionOf(chat), "reply", null, chat.agent);
       router.replace(conversationRoute(chat.conversationId));
@@ -204,6 +218,18 @@ export function MessagesWorkspace({
     }
     router.push(conversationRoute(chat.conversationId));
   }, [wide, commitChatSelection]);
+
+  const openTalkPerson = useCallback((person: OpenTalkPerson): void => {
+    setSelectedTalkPersonId(person.personId);
+    if (wide) {
+      if (selectedId !== null) {
+        setSelectedId(null);
+        dispatch({ type: "messages/chat-settled" });
+        router.replace("/");
+      }
+      setListMode(false);
+    }
+  }, [wide, selectedId, dispatch]);
 
   // Auto-advance (round4 ux.md daily loop): in Today, To review and Unread, a reply or a settle
   // moves straight on to the next conversation in lens order with the composer focused.
@@ -276,6 +302,7 @@ export function MessagesWorkspace({
   const handleFiltersChange = useCallback((filters: InboxFilters): void => {
     setState(filters.state);
     setType(filters.type);
+    if (filters.state !== "talk") setSelectedTalkPersonId(null);
     dispatch({ type: "messages/filters-changed", filters });
   }, [dispatch]);
 
@@ -353,6 +380,10 @@ export function MessagesWorkspace({
       closeUtility();
       return true;
     }
+    if (selectedTalkPerson) {
+      setSelectedTalkPersonId(null);
+      return true;
+    }
     if (selected) {
       traceTriage({ kind: "clear", via: "closePanel" });
       setSelectedId(null);
@@ -402,9 +433,12 @@ export function MessagesWorkspace({
       wide={wide}
       active={active}
       selectedId={wide ? selected?.conversationId : undefined}
+      talkPeople={talkPeople}
+      selectedTalkPersonId={wide ? selectedTalkPerson?.personId ?? null : null}
       held={wide ? held : null}
       onFiltersChange={handleFiltersChange}
       onOpenChat={openChat}
+      onOpenTalkPerson={openTalkPerson}
       onPreviewChat={previewChat}
       onRefresh={refresh}
       onNewMessage={openNewMessage}
@@ -412,14 +446,29 @@ export function MessagesWorkspace({
   );
 
   if (!wide) {
-    return <View style={{ flex: 1, backgroundColor: theme.background }}><PhoneThread onChange={setPhoneThread} />{list}</View>;
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.background }}>
+        <PhoneThread onChange={setPhoneThread} />
+        {selectedTalkPerson ? (
+          <TalkPersonDetail
+            person={selectedTalkPerson}
+            onClose={() => setSelectedTalkPersonId(null)}
+          />
+        ) : list}
+      </View>
+    );
   }
 
   return (
     <DesktopSplit
       list={list}
       detail={
-        selected ? (
+        selectedTalkPerson ? (
+          <TalkPersonDetail
+            key={selectedTalkPerson.personId}
+            person={selectedTalkPerson}
+          />
+        ) : selected ? (
           <ThreadEnter key={selected.conversationId + (jumpTarget?.guid ?? "")} animate={selected.conversationId === advanced?.conversationId}>
             {selected.route.platform === "gmail" ? <EmailReader conversationId={selected.conversationId} /> : selected.thread?.parentId ? (
               <ThreadBeside
@@ -456,7 +505,6 @@ export function MessagesWorkspace({
     />
   );
 }
-
 
 /** Reports the conversation the phone route shows, if any. */
 function PhoneThread({ onChange }: { readonly onChange: (conversationId: ConversationId | null) => void }): null {

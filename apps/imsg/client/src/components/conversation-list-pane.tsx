@@ -11,8 +11,7 @@ import { disambiguators, type HandleTiebreak } from "@shared/address";
 import { TODAY_SETTLE_GROUP } from "@shared/today";
 import { ChatRow } from "./chat-row";
 import { FilterChipRow, ViewNav } from "./conversation-filters";
-import { ConversationFiltersPanel } from "./lazy-surfaces";
-import { EmptyLens } from "./empty-lens";
+import { ConversationFiltersPanel, EmptyLens, TalkPersonRow } from "./lazy-surfaces";
 import { Collapse } from "./motion/collapse";
 import { SkeletonList } from "./skeleton-list";
 
@@ -49,6 +48,7 @@ import {
   deriveInboxModel,
   desktopInboxTitle,
   filterInbox,
+  includeTalkPeople,
   narrowToday,
   platformsInUse,
   tagsInUse,
@@ -59,6 +59,7 @@ import {
   VIEWS,
   type InboxFilters,
   type InboxRow,
+  type OpenTalkPerson,
   type Refinements,
 } from "@/lib/inbox-model";
 import {
@@ -100,10 +101,14 @@ interface ConversationListPaneProps {
   /** The Messages workspace is in front, so its lens chords are live. */
   active?: boolean;
   selectedId?: ConversationId;
+  /** Open talk items for people without a Comma conversation yet. */
+  talkPeople?: readonly OpenTalkPerson[];
+  selectedTalkPersonId?: string | null;
   /** The open conversation the workspace keeps in its slot after it is handled (desktop). */
   held?: ConversationId | null;
   onFiltersChange: (filters: InboxFilters) => void;
   onOpenChat: (chat: ChatSummary) => void;
+  onOpenTalkPerson?: (person: OpenTalkPerson) => void;
   /** Glide-mode j/k selection: show the thread without focusing or marking
    * read. Required — keyboard moves must never fall back to opening. */
   onPreviewChat: (chat: ChatSummary) => void;
@@ -121,9 +126,12 @@ export function ConversationListPane({
   wide,
   active = true,
   selectedId,
+  talkPeople,
+  selectedTalkPersonId = null,
   held = null,
   onFiltersChange,
   onOpenChat,
+  onOpenTalkPerson,
   onPreviewChat,
   onRefresh,
   onNewMessage,
@@ -240,24 +248,28 @@ export function ConversationListPane({
     if (section) void settleAllChats(settleAllTargets(today.view, section.rows.map((row) => row.chat)));
   }, [shownPlan, today.view]);
   const onToday = filters.state === "today";
+  const talkPeopleCount = talkPeople?.length ?? 0;
   // Each view counts what it would show: its own remembered People filter, the one opening it restores.
   const lensCounts = useMemo(() => counts && viewCounts(allChats, counts, plan.toGo,
-    (lens) => lens === filters.state ? filters.type : store.byLens[lens]?.type ?? DEFAULT_INBOX_FILTERS.type),
-  [counts, plan.toGo, allChats, filters.state, filters.type, store.byLens]);
+    (lens) => lens === filters.state ? filters.type : store.byLens[lens]?.type ?? DEFAULT_INBOX_FILTERS.type,
+    talkPeopleCount),
+  [counts, plan.toGo, allChats, filters.state, filters.type, store.byLens, talkPeopleCount]);
   useAppBadge(today.view === undefined ? undefined : plan.toGo);
   // Explicitly memoised: full passes over every conversation, plus a per-chat
   // participant scan while searching.
   const deskModel = useMemo(
-    () => deriveInboxModel(allChats, filters, search.query, search.deepMatches, browseIds, refine, onToday ? { plan: shownPlan, openFolds } : undefined),
-    [allChats, filters, search.query, search.deepMatches, browseIds, refine, onToday, shownPlan, openFolds],
+    () => deriveInboxModel(allChats, filters, search.query, search.deepMatches, browseIds, refine, onToday ? { plan: shownPlan, openFolds } : undefined, talkPeople),
+    [allChats, filters, search.query, search.deepMatches, browseIds, refine, onToday, shownPlan, openFolds, talkPeople],
   );
   // Today's rows count folded sections too; the other lenses count what their filter lets through.
   const todayRows = useMemo(() => planChats(plan), [plan]);
+  const talkPeopleTotal = filters.state === "talk" && includeTalkPeople(filters.type) ? talkPeopleCount : 0;
+  const talkPeopleShowing = filters.state === "talk" && includeTalkPeople(filters.type, refine) ? talkPeopleCount : 0;
   // The lens as Also include widens it, before the narrowing controls, so what shows never outnumbers it.
   const lensTotal = useMemo(() => onToday ? todayRows.length
-    : filterInbox(allChats, filters, "", undefined, browseIds, { ...refine, refinements: { ...DEFAULT_REFINEMENTS, include: refine.refinements.include } }).length,
-  [onToday, todayRows, allChats, filters, browseIds, refine]);
-  const lensShowing = onToday ? planChats(shownPlan).length : deskModel.listChats.length;
+    : filterInbox(allChats, filters, "", undefined, browseIds, { ...refine, refinements: { ...DEFAULT_REFINEMENTS, include: refine.refinements.include } }).length + talkPeopleTotal,
+  [onToday, todayRows, allChats, filters, browseIds, refine, talkPeopleTotal]);
+  const lensShowing = onToday ? planChats(shownPlan).length : deskModel.listChats.length + talkPeopleShowing;
   const toggleCounts = useMemo(
     () => onToday ? checkboxCounts(todayRows, { ...filters, state: "all" }, undefined, refine) : checkboxCounts(allChats, filters, browseIds, refine),
     [onToday, todayRows, allChats, filters, browseIds, refine],
@@ -350,9 +362,10 @@ export function ConversationListPane({
         labelColor={theme.textTertiary}
         handle={row.kind === "chat" ? handles.get(row.chat.conversationId) : undefined}
         personal={row.kind === "chat" && row.chat.route.accountId !== null && personalMail.has(row.chat.route.accountId)}
-        selected={row.kind === "chat" && wide && selectedId === row.chat.conversationId}
+        selected={wide && (row.kind === "chat" ? selectedId === row.chat.conversationId : row.kind === "talk-person" ? selectedTalkPersonId === row.person.personId : false)}
         keyboardFocused={row.kind === "chat" && wide && glide && keyboardNav && selectedId === row.chat.conversationId}
         onOpen={onOpenChat}
+        onOpenTalkPerson={onOpenTalkPerson}
         agentLens={filters.state === "agents"}
         talkLens={filters.state === "talk"}
         boldUnread={filters.state === "unresponded" || filters.state === "unread"}
@@ -360,7 +373,7 @@ export function ConversationListPane({
         onSettleAll={row.kind === "section" && row.key === SETTLE_SECTION_ROW_KEY ? settleSection : undefined}
       />
     ),
-    [theme.textTertiary, leaving, dropLeaving, handles, personalMail, wide, glide, keyboardNav, selectedId, onOpenChat, filters.state, toggleFold, settleSection],
+    [theme.textTertiary, leaving, dropLeaving, handles, personalMail, wide, glide, keyboardNav, selectedId, selectedTalkPersonId, onOpenChat, onOpenTalkPerson, filters.state, toggleFold, settleSection],
   );
   // To review and Unread show what happened and the next step once they empty; other views say
   // their own line, and a search or a filter the plain one.
@@ -581,7 +594,7 @@ export function ConversationListPane({
  * One list cell. Memoized with primitive props so a click or a lens switch re-renders only the
  * cells whose row, selection or leave state changed, not all ~700 mounted ones.
  */
-const InboxCell = memo(function InboxCell({ row, gone, onCollapsed, labelColor, handle, personal, selected, keyboardFocused, onOpen, agentLens, talkLens, boldUnread, onToggleFold, onSettleAll }: {
+const InboxCell = memo(function InboxCell({ row, gone, onCollapsed, labelColor, handle, personal, selected, keyboardFocused, onOpen, onOpenTalkPerson, agentLens, talkLens, boldUnread, onToggleFold, onSettleAll }: {
   readonly row: InboxRow;
   readonly gone: boolean;
   readonly onCollapsed: (key: string) => void;
@@ -591,6 +604,7 @@ const InboxCell = memo(function InboxCell({ row, gone, onCollapsed, labelColor, 
   readonly selected: boolean;
   readonly keyboardFocused: boolean;
   readonly onOpen: (chat: ChatSummary) => void;
+  readonly onOpenTalkPerson?: (person: OpenTalkPerson) => void;
   readonly agentLens: boolean;
   readonly talkLens: boolean;
   readonly boldUnread: boolean;
@@ -608,6 +622,8 @@ const InboxCell = memo(function InboxCell({ row, gone, onCollapsed, labelColor, 
               <Text style={[styles.groupCount, { color: labelColor }]}>{row.count}</Text>
             </View>
           )
+        ) : row.kind === "talk-person" ? (
+          <TalkPersonRow person={row.person} selected={selected} onOpen={onOpenTalkPerson} />
         ) : (
           <ChatRow chat={row.chat} handle={handle} personal={personal} selected={selected} keyboardFocused={keyboardFocused} onOpen={onOpen} agentLens={agentLens} talkLens={talkLens} boldUnread={boldUnread} today={row.today} leaving={gone} />
         )}

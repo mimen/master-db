@@ -37,7 +37,7 @@ export type ComposerFile = MailFile & { on: boolean; offered?: boolean };
 export type ComposerStart =
   | { mode: ReplyMode; replyTo: ComposerSource; files?: readonly ComposerFile[]; text?: string; note?: string }
   | { mode: "forward"; replyTo: ComposerSource; files: readonly MailFile[] }
-  | { mode: "new" };
+  | { mode: "new"; to?: readonly MailAddress[] };
 
 export function EmailComposer({ conversationId, accountId, mailboxes, start, subject, self, hasDraft, onClose }: {
   /** The thread a reply goes into; a forward and a new email have none. */
@@ -57,7 +57,9 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const { wide } = useLayoutMode();
   const [mode, setMode] = useState(start.mode);
   const source = start.mode === "new" ? null : start.replyTo;
-  const initial = start.mode === "reply" || start.mode === "replyAll" ? replyRecipients(start.replyTo, start.mode, self) : { to: [], cc: [] };
+  const initial = start.mode === "reply" || start.mode === "replyAll"
+    ? replyRecipients(start.replyTo, start.mode, self)
+    : { to: start.mode === "new" && start.to ? [...start.to] : [], cc: [] };
   const [to, setTo] = useState<MailAddress[]>(initial.to);
   const [cc, setCc] = useState<MailAddress[]>(initial.cc);
   const [typed, setTyped] = useState({ to: "", cc: "" });
@@ -65,7 +67,8 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const [text, setText] = useState(start.mode === "reply" || start.mode === "replyAll" ? start.text ?? "" : "");
   const [files, setFiles] = useState<ComposerFile[]>(start.mode === "new" ? []
     : start.mode === "forward" ? start.files.map((file) => ({ ...file, on: true })) : [...start.files ?? []]);
-  const [from, setFrom] = useState(accountId ?? mailboxes[0]?._id ?? null);
+  const [chosenFrom, setChosenFrom] = useState<string | null>(accountId);
+  const from = chosenFrom ?? mailboxes[0]?._id ?? null;
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -76,7 +79,8 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const allTo = [...to, ...parseTyped(typed.to)];
   const allCc = [...cc, ...parseTyped(typed.cc)];
   const ready = !sending && uploading === 0 && (text.trim().length > 0 || mode === "forward") && allTo.length + allCc.length > 0 && from !== null;
-  const dirty = text.trim() !== "" || (mode === "new" && (allTo.length + allCc.length > 0 || subjectText.trim() !== ""));
+  const initialToCount = start.mode === "new" ? (start.to?.length ?? 0) : 0;
+  const dirty = text.trim() !== "" || (mode === "new" && (allTo.length > initialToCount || allCc.length > 0 || subjectText.trim() !== "" || typed.to.trim() !== ""));
   const attachments = listed.filter((file) => file.on).map(({ storageId, filename, mimeType }) => ({ storageId, filename, mimeType }));
   const email = { to: allTo.map(mailboxText), cc: allCc.map(mailboxText), subject: subjectText.trim(), ...(attachments.length ? { attachments } : {}) };
   const reply = (body: string) => ({ kind: "send" as const, text: body, replyToGuid: source!.guid, email });
@@ -198,7 +202,7 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
           onBlur: () => commit(typed[field]),
           onKeyPress,
           inputMode: "email",
-          autoFocus: !replying && field === "to",
+          autoFocus: !replying && field === "to" && initial.to.length === 0,
         }}
       />
     );
@@ -235,7 +239,7 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
           <Text style={{ color: theme.textTertiary }}>{`  ${source.text.replace(/\s+/g, " ").trim()}`}</Text>
         </Text>
       ) : null}
-      {mailboxes.length > 1 ? <FromChip mailboxes={mailboxes} value={from} {...(docked ? {} : { onChange: setFrom })} /> : null}
+      {mailboxes.length > 1 ? <FromChip mailboxes={mailboxes} value={from} {...(docked ? {} : { onChange: setChosenFrom })} /> : null}
       {recipients("To", to, setTo, "to")}
       {recipients("Cc", cc, setCc, "cc")}
       <SheetField label="Subject">
@@ -244,6 +248,7 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
           value={subjectText}
           onChangeText={setSubject}
           onKeyPress={onKeyPress}
+          autoFocus={!replying && initial.to.length > 0}
           style={[styles.input, { color: theme.text }, WEB_INPUT]}
         />
       </SheetField>
@@ -282,7 +287,7 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
       <SheetFooter
         onAttach={() => void attach().catch(() => showToast("Couldn't attach the file."))}
         attaching={uploading > 0}
-        note={uploading ? "Attaching…" : wide ? "⌘↩ to send" : undefined}
+        note={uploading ? "Attaching…" : from === null && mailboxes.length === 0 ? "Connect Gmail in Settings to send" : wide ? "⌘↩ to send" : undefined}
         error={error}
         {...(replying ? { onLater: openLater } : {})}
         ready={ready}
