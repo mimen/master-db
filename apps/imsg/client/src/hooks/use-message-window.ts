@@ -7,7 +7,8 @@ import type { JumpTarget, UseMessagesResult } from "./use-messages";
 import { messageToMessage } from "@/lib/convex-adapters";
 import { messageWindow, type MessageWindowArgs } from "@/lib/history-api";
 import { mergeWindow, reconcileWindow, settleTemp, upsertMessage } from "@/lib/message-window";
-import { afterPaint, markOpenRendered, markOpenStart } from "@/lib/open-timing";
+import { afterPaint } from "@/lib/after-paint";
+import { markOpenRendered, markOpenStart } from "@/lib/open-timing";
 
 export function useMessageWindow(conversationId: ConversationId | null, target: JumpTarget | null): UseMessagesResult {
   const convexClient = useConvex();

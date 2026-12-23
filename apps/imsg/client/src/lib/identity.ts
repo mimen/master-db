@@ -4,7 +4,9 @@ import { useCallback } from "react";
 import type { ConversationId } from "@shared/types";
 
 import { bootWebSocket } from "./boot-handoff";
+import { browserHost, isCaughtUp, liveWebSocket } from "./live-socket";
 import { requireConvexUrl } from "./public-env";
+import { startWait } from "./timings";
 
 /**
  * imsg is not part of the master-db Convex build (Metro can't safely cross
@@ -15,10 +17,24 @@ import { requireConvexUrl } from "./public-env";
  * sync with convex/identity/queries.ts and mutations.ts in the repo root.
  */
 
+let caughtUp: (() => void) | null = null;
+
 export const convexClient = new ConvexReactClient(
   requireConvexUrl(process.env.EXPO_PUBLIC_CONVEX_URL),
-  { unsavedChangesWarning: false, webSocketConstructor: bootWebSocket() },
+  {
+    unsavedChangesWarning: false,
+    webSocketConstructor: typeof document === "undefined" ? bootWebSocket()
+      : liveWebSocket(bootWebSocket(), browserHost(() => { caughtUp ??= startWait("wake"); })),
+  },
 );
+
+if (typeof document !== "undefined") {
+  convexClient.subscribeToConnectionState((state) => {
+    if (!caughtUp || !isCaughtUp(state)) return;
+    caughtUp();
+    caughtUp = null;
+  });
+}
 
 export type IdentityRow = {
   kind: string;

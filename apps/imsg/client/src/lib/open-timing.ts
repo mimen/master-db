@@ -1,3 +1,5 @@
+import { recordWait } from "./timings";
+
 /**
  * Click-to-render timing for opening a conversation, read from a real session:
  * `window.__commaTimings` on web, plus one `console.info` line per open.
@@ -47,6 +49,7 @@ export function markOpenRendered(chat: string, fresh: boolean, now = performance
     open.set(chat, entry);
     openTimings.push(entry);
     if (openTimings.length > MAX_ENTRIES) openTimings.shift();
+    recordWait("open", elapsed);
   }
   if (!fresh) return;
   entry.freshMs = elapsed;
@@ -55,10 +58,4 @@ export function markOpenRendered(chat: string, fresh: boolean, now = performance
   console.info(
     `[comma] open ${chat}: first paint ${entry.firstMs}ms (${entry.source}), fresh ${entry.freshMs}ms`,
   );
-}
-
-/** Run after the next paint, so a mark covers React's commit and layout. */
-export function afterPaint(fn: () => void): void {
-  if (typeof requestAnimationFrame === "undefined") return fn();
-  requestAnimationFrame(() => setTimeout(fn, 0));
 }

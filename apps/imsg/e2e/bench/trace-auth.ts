@@ -6,6 +6,7 @@
  */
 import { chromium } from "@playwright/test";
 import { cachedChromium } from "../chromium";
+import { readOnlyContext } from "./read-only";
 
 const url = Bun.argv[2];
 const visit = Bun.argv[3] ?? "return";
@@ -52,7 +53,7 @@ const probe = () => {
 
 const browser = await chromium.launch({ executablePath: cachedChromium() });
 for (let run = 0; run < runs; run++) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+  const context = await readOnlyContext(browser, url);
   if (visit === "return") {
     const prime = await context.newPage();
     await prime.goto(url + "/");

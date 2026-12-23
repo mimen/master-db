@@ -10,6 +10,7 @@
 import { chromium } from "@playwright/test";
 import { cachedChromium } from "../chromium";
 import { productionUrl } from "../../scripts/deployment/runtime";
+import { assertGuarded, readOnlyContext } from "./read-only";
 
 const args = new Map<string, string>();
 for (let i = 2; i < Bun.argv.length; i += 2) args.set(Bun.argv[i].replace(/^--/, ""), Bun.argv[i + 1]);
@@ -19,7 +20,7 @@ const seconds = Number(args.get("seconds") ?? 12);
 const MAX_SUBSCRIPTIONS = 80;
 
 const browser = await chromium.launch({ executablePath: cachedChromium() });
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const context = await readOnlyContext(browser, url);
 await context.routeWebSocket(/convex\.cloud/, (ws) => {
   const server = ws.connectToServer();
   ws.onMessage((message) => { if (!/"type":"(Mutation|Action)"/.test(String(message))) server.send(message); });
@@ -33,6 +34,7 @@ page.on("websocket", (ws) => ws.on("framesent", (frame) => {
 }));
 await page.goto(url + "/");
 await page.getByTestId("conversation-row").first().waitFor({ timeout: 30_000 });
+assertGuarded(context, url);
 await page.getByRole("button", { name: /^View, / }).click();
   await page.getByRole("option").filter({ hasText: /All$/ }).click();
 await page.waitForTimeout(seconds * 1000);
