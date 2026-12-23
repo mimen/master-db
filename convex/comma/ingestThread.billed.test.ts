@@ -8,7 +8,8 @@ import { email, readTest } from "../readFixture.vitest";
 // n=624, 2026-12-01..07). History sync re-reads every thread whose history moved, so the steady-state call is a thread
 // Comma holds, one message, no new mail, under a newer historyId: the account, the thread, its patch, and one scan of
 // the thread's messages that both finds the held ones and retracts the absent ones.
-// Both calls change the thread, so each adds its change-log counter: one read and one patch (changeLog.ts).
+const BOOKMARK_CEILING = 4;
+// These two change what a screen shows, so each adds its change-log counter: one read and one patch (changeLog.ts).
 const CEILING = 4 + 2;
 // The same thread gaining one message, the calls above the median.
 const NEW_MESSAGE_CEILING = 13 + 2;
@@ -53,8 +54,17 @@ test("ingestThread billed reads on a held thread re-read with no new messages", 
   const held = await stored();
   // Read in Gmail: the label moves, the history id advances, the message is the one Comma holds.
   const reread = await count([{ ...first, labelIds: ["INBOX"] }], "105");
+  // The label moved, so devices hear about it.
+  const lines = () => t.run(async (ctx) => (await ctx.db.query("comma_copy_log").collect()).length);
+  const told = await lines();
   const { unread: _, ...readGmail } = held.conversation.gmail!;
   expect(await stored()).toEqual({ ...held, conversation: { ...held.conversation, gmail: { ...readGmail, historyId: "105" } } });
+  // The steady state: only Gmail's bookmark moved. No device is told, and it costs what it did before the change log.
+  const bookmark = await count([{ ...first, labelIds: ["INBOX"] }], "106");
+  expect((await stored()).conversation.gmail?.historyId).toBe("106");
+  expect(await lines()).toBe(told);
+  expect(bookmark.docs).toBeLessThanOrEqual(BOOKMARK_CEILING);
+  expect(bookmark.writes + bookmark.system).toBe(0);
   const grown = await count([{ ...first, labelIds: ["INBOX"] }, message("m-2", THREAD, 1, ["INBOX", "UNREAD"], NOW - 60_000)], "110");
   const after = await stored();
   expect(after.messages.map((row) => row.guid)).toEqual(["m-1", "m-2"]);

@@ -4,12 +4,13 @@ import { accountStatusKey } from "../../apps/imsg/shared/executors";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { sameFields } from "../_lib/sameFields";
 import { recomputePersonAggregates } from "../identity/internal";
 import { gmailMessageValue } from "../schema/comma/validators";
 
 import { isSelf } from "./accounts";
 import { publishExecutorStatus } from "./bridgeState";
-import { internalMutation } from "./changeLog";
+import { internalMutation, patchUnseen } from "./changeLog";
 import { gmail } from "./conversationIdentity";
 import { findByKey, findMessage } from "./conversationLookup";
 import { GMAIL_API, googleApi, GoogleApiError } from "./gmailApi";
@@ -111,9 +112,11 @@ export async function writeGmailThread(ctx: MutationCtx, accountId: Id<"comma_ac
   if (!existing) conversationId = await ctx.db.insert("comma_conversations", { ...fields, lastMessageAt: 0, updatedAt: Date.now() });
   else {
     conversationId = existing._id;
-    const same = JSON.stringify([existing.gmail, existing.displayName, existing.participants, existing.isSpam, existing.unlisted]) ===
-      JSON.stringify([fields.gmail, fields.displayName, fields.participants, fields.isSpam, fields.unlisted]);
-    if (!same) await ctx.db.patch(existing._id, { ...fields, updatedAt: Date.now() });
+    const shown = (row: Pick<Doc<"comma_conversations">, "gmail" | "displayName" | "participants" | "isSpam" | "unlisted">) =>
+      ({ gmail: row.gmail && { ...row.gmail, historyId: undefined }, displayName: row.displayName, participants: row.participants, isSpam: row.isSpam, unlisted: row.unlisted });
+    if (!sameFields(shown(existing), shown(fields))) await ctx.db.patch(existing._id, { ...fields, updatedAt: Date.now() });
+    // Most reads only move Gmail's bookmark, which no screen shows, so no device is told.
+    else if (newest !== held) await patchUnseen(ctx, existing._id, { gmail: fields.gmail, updatedAt: Date.now() });
   }
   // One read of the thread serves both the held-message lookups and the retract scan. A new conversation holds nothing yet.
   const rows = existing ? await threadMessages(ctx, existing._id) : [];

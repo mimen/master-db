@@ -49,6 +49,16 @@ function followedTable(db: Db, id: string): FollowedTable | undefined {
   return FOLLOWED.find((table) => db.normalizeId(table, id) !== null);
 }
 
+const plain = new WeakMap<object, Db>();
+
+/**
+ * Writes a field no screen shows, without telling devices. For a write that runs all day, such as Gmail's bookmark on
+ * a thread (about 47,000 a day): each log line makes every open device ask again. The device's copy keeps the old value.
+ */
+export async function patchUnseen(ctx: Pick<MutationCtx, "db">, id: Id<"comma_conversations">, value: Partial<Doc<"comma_conversations">>): Promise<void> {
+  await (plain.get(ctx.db) ?? ctx.db).patch(id, value);
+}
+
 /** `ctx.db` that remembers which followed rows it wrote. `flush` adds them to the log, in the same transaction. */
 export function loggedDb(db: Db): { db: Db; flush: () => Promise<void> } {
   const changes = new Map<string, Change>();
@@ -72,6 +82,7 @@ export function loggedDb(db: Db): { db: Db; flush: () => Promise<void> } {
     replace: write("replace", 1),
     delete: write("delete", 0),
   });
+  plain.set(logged, db);
   return {
     db: logged,
     async flush() {
