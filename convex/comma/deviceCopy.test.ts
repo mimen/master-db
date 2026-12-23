@@ -111,7 +111,7 @@ function disk() {
         if (state.full) throw new Error("QuotaExceededError");
         if (only) {
           const now = data.get(at(only.store, only.key)) ?? null;
-          if (now !== only.value && Buffer.compare(now ?? Buffer.from("-"), only.value ?? Buffer.from("-")) !== 0) return false;
+          if (now !== only.value && String(now) !== String(only.value)) return false;
         }
         for (const { store, key, value } of writes) if (value) data.set(at(store, key), value); else data.delete(at(store, key));
         return true;
