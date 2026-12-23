@@ -71,7 +71,8 @@ export default [
   {
     // Every write to a row a device keeps has to reach the change log (convex/comma/changeLog.ts).
     files: ['convex/comma/**/*.ts', 'convex/identity/**/*.ts'],
-    ignores: ['**/*.test.ts', '**/*.vitest.ts'],
+    // changeLog.ts is the one place that wraps the plain builders.
+    ignores: ['**/*.test.ts', '**/*.vitest.ts', 'convex/comma/changeLog.ts'],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [{

@@ -1,7 +1,6 @@
 import type { WithoutSystemFields } from "convex/server";
 
 import type { Doc, Id, TableNames } from "../_generated/dataModel";
-// eslint-disable-next-line no-restricted-imports -- the one place the plain builders are wrapped
 import { internalMutation as plainInternalMutation, mutation as plainMutation, type MutationCtx } from "../_generated/server";
 
 /**
