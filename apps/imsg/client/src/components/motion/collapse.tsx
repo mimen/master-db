@@ -14,10 +14,35 @@ export interface CollapseProps {
   readonly rowKey?: string;
 }
 
-/** A leaving row: height and opacity go to 0 on smooth while the rows below close the gap. */
+/**
+ * A leaving row: height and opacity go to 0 on smooth while the rows below close the gap.
+ * Stays a zero-hook passthrough until `collapsed` actually becomes true so initial list
+ * renders allocate no ResizeObservers, matchMedia listeners, or Reanimated hooks per row.
+ */
 export function Collapse({ collapsed, children, onCollapsed, rowKey }: CollapseProps): React.JSX.Element {
+  const [state, setState] = useState(() => ({ engaged: collapsed, startOpen: !collapsed, rowKey }));
+  if (state.rowKey !== rowKey) {
+    setState({ engaged: collapsed, startOpen: !collapsed, rowKey });
+  } else if (collapsed && !state.engaged) {
+    setState({ engaged: true, startOpen: true, rowKey });
+  }
+  if (!state.engaged) return <>{children}</>;
+  return (
+    <AnimatedCollapse collapsed={collapsed} startOpen={state.startOpen} onCollapsed={onCollapsed} rowKey={rowKey}>
+      {children}
+    </AnimatedCollapse>
+  );
+}
+
+function AnimatedCollapse({
+  collapsed,
+  startOpen,
+  children,
+  onCollapsed,
+  rowKey,
+}: CollapseProps & { readonly startOpen: boolean }): React.JSX.Element {
   const spring = useSpring("smooth");
-  const open = useSharedValue(collapsed ? 0 : 1);
+  const open = useSharedValue(startOpen ? 1 : 0);
   const height = useSharedValue(0);
   const [measured, setMeasured] = useState(false);
   const done = useRef(onCollapsed);
@@ -30,12 +55,13 @@ export function Collapse({ collapsed, children, onCollapsed, rowKey }: CollapseP
       open.value = collapsed ? 0 : 1;
       return;
     }
+    if (collapsed && !measured) return;
     const notify = () => done.current?.();
     open.value = withSpring(collapsed ? 0 : 1, spring, (finished) => {
       "worklet";
       if (finished && collapsed) runOnJS(notify)();
     });
-  }, [collapsed, open, spring, rowKey]);
+  }, [collapsed, measured, open, spring, rowKey]);
 
   const style = useAnimatedStyle(() =>
     // At rest and open the row keeps its natural height, so content changes still reflow it.

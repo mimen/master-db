@@ -31,10 +31,15 @@ pub fn classify(curl_exit: i32, http_status: u16, connected: bool) -> Reach {
 
 /// NSURLErrorCancelled: normal redirects or superseded navigations must never trigger the outage page.
 const NS_URL_ERROR_CANCELLED: isize = -999;
+/// WebKitErrorFrameLoadInterruptedByPolicyChange: delivered when decidePolicyForNavigationResponse
+/// cancels a 5xx response before loading comma-offline://, so ignoring it prevents a duplicate fallback.
+const WEB_KIT_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE: isize = 102;
 
 /// True when a main-frame provisional navigation failure should show the outage page.
 pub fn should_fallback_nav_error(error_code: isize, failing_url: Option<&str>) -> bool {
-    if error_code == NS_URL_ERROR_CANCELLED {
+    if error_code == NS_URL_ERROR_CANCELLED
+        || error_code == WEB_KIT_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE
+    {
         return false;
     }
     !failing_url.is_some_and(|url| url.starts_with(&format!("{SCHEME}:")))
@@ -364,6 +369,8 @@ mod tests {
     #[test]
     fn navigation_error_fallback_skips_cancellations_and_offline_scheme() {
         assert!(!should_fallback_nav_error(-999, Some("https://mini.example:8447/")));
+        assert!(!should_fallback_nav_error(102, Some("https://mini.example:8447/")));
+        assert!(!should_fallback_nav_error(102, None));
         assert!(!should_fallback_nav_error(-1004, Some("comma-offline://localhost/")));
         assert!(should_fallback_nav_error(-1004, Some("https://mini.example:8447/")));
         assert!(should_fallback_nav_error(-1009, None));

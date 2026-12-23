@@ -86,6 +86,8 @@ import { nextLeaving, withLeaving, withoutLeaving, type LeavingRow } from "@/lib
 // inside ConversationListPane. Contacts already uses FlatList for this reason.
 const ConversationScrollList = Platform.OS === "web" ? FlatList : FlashList;
 const PENDING_SCHEDULED = new Set(["pending", "in-progress"]);
+const EMPTY_TOGGLE_COUNTS = { attachments: 0, links: 0, pinned: 0, favorites: 0, settled: 0, scheduled: 0 };
+const EMPTY_LIST: never[] = [];
 const rowKey = (row: InboxRow): string => row.key;
 
 interface ConversationListPaneProps {
@@ -270,13 +272,19 @@ export function ConversationListPane({
     : filterInbox(allChats, filters, "", undefined, browseIds, { ...refine, refinements: { ...DEFAULT_REFINEMENTS, include: refine.refinements.include } }).length + talkPeopleTotal,
   [onToday, todayRows, allChats, filters, browseIds, refine, talkPeopleTotal]);
   const lensShowing = onToday ? planChats(shownPlan).length : deskModel.listChats.length + talkPeopleShowing;
+  // Only passed to ConversationFiltersPanel; skipping until the popover opens avoids 8 O(N) scans on cold boot.
   const toggleCounts = useMemo(
-    () => onToday ? checkboxCounts(todayRows, { ...filters, state: "all" }, undefined, refine) : checkboxCounts(allChats, filters, browseIds, refine),
-    [onToday, todayRows, allChats, filters, browseIds, refine],
+    () => !filterMounted ? EMPTY_TOGGLE_COUNTS
+      : onToday ? checkboxCounts(todayRows, { ...filters, state: "all" }, undefined, refine)
+      : checkboxCounts(allChats, filters, browseIds, refine),
+    [filterMounted, onToday, todayRows, allChats, filters, browseIds, refine],
   );
-  const tags = useMemo(() => tagsInUse(allChats), [allChats]);
+  const tags = useMemo(() => (filterMounted ? tagsInUse(allChats) : EMPTY_LIST), [filterMounted, allChats]);
   // Today lists mail beside the messages, so its Service menu offers Gmail.
-  const platforms = useMemo(() => platformsInUse(onToday ? todayChats : allChats), [onToday, todayChats, allChats]);
+  const platforms = useMemo(
+    () => (filterMounted ? platformsInUse(onToday ? todayChats : allChats) : EMPTY_LIST),
+    [filterMounted, onToday, todayChats, allChats],
+  );
   const { isAuthenticated } = useConvexAuth();
   const accounts = useQuery(accountsApi.listAccounts, isAuthenticated ? {} : "skip");
   const personalMail = useMemo(() => new Set((accounts ?? []).flatMap((account) => account.gmailApp === "personal" ? [account._id as string] : [])), [accounts]);

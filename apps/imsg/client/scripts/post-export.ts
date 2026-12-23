@@ -92,6 +92,28 @@ export async function buildCopyWorker(outputDirectory: string): Promise<string> 
   return href;
 }
 
+const INLINE_CSS_MAX_BYTES = 8192;
+
+/**
+ * Inlines tiny exported CSS files (such as global-*.css, ~667 B) directly into index.html
+ * so cold loads never pay a render-blocking stylesheet round-trip before first paint.
+ */
+export async function inlineSmallStylesheets(html: string, outputDirectory: string): Promise<string> {
+  let next = html;
+  for (const match of [...html.matchAll(/<link\s+rel="stylesheet"\s+href="(\/_expo\/static\/css\/[^"]+\.css)"\s*\/?>/g)]) {
+    const tag = match[0];
+    const href = match[1]!;
+    const filePath = join(outputDirectory, href);
+    if (!existsSync(filePath)) continue;
+    const css = await Bun.file(filePath).text();
+    if (Buffer.byteLength(css, "utf8") > INLINE_CSS_MAX_BYTES) continue;
+    const escapedHref = href.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    next = next.replace(new RegExp(`<link\\s+rel="preload"\\s+href="${escapedHref}"\\s+as="style"\\s*/?>\\s*`), "");
+    next = next.replace(tag, () => `<style>${css}</style>`);
+  }
+  return next;
+}
+
 /**
  * Painted while #root is still empty. React's first commit fills #root and the
  * selector stops matching, so nothing has to remove it. Grounds read
@@ -179,6 +201,7 @@ const installServiceWorker = Boolean(options?.serviceWorker && webSha);
 if (installServiceWorker && !html.includes('register("/sw.js")')) {
   html = html.replace("</head>", `<script>${swRegisterScript()}</script></head>`);
 }
+html = await inlineSmallStylesheets(html, outputDirectory);
 html = await deferAsyncCommonChunk(html, outputDirectory);
 await Bun.write(path, html);
 if (installServiceWorker && webSha) {
