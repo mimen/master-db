@@ -21,11 +21,6 @@ const MAX_SUBSCRIPTIONS = 80;
 
 const browser = await chromium.launch({ executablePath: cachedChromium() });
 const context = await readOnlyContext(browser, url);
-await context.routeWebSocket(/convex\.cloud/, (ws) => {
-  const server = ws.connectToServer();
-  ws.onMessage((message) => { if (!/"type":"(Mutation|Action)"/.test(String(message))) server.send(message); });
-  server.onMessage((message) => ws.send(message));
-});
 const page = await context.newPage();
 let subscriptions = 0;
 page.on("websocket", (ws) => ws.on("framesent", (frame) => {
