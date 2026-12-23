@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 
+import { PROFILES } from "../../apps/imsg/shared/platform-profile";
 import { api, internal } from "../_generated/api";
 import { ALLOWED_EMAIL } from "../_lib/authed";
 import schema from "../schema";
@@ -153,6 +154,20 @@ test("prepareDraft rejects attachments that skipped storeAttachment", async () =
   const raw = await t.run((ctx) => ctx.storage.store(new Blob(["x"])));
   await expect(t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "x", attachments: [raw] })).rejects.toThrow("storeAttachment");
   await expect(t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: " " })).rejects.toThrow("text or an attachment");
+});
+
+test("prepareDraft rejects attachments when the conversation platform does not support them", async () => {
+  const { t, conversationId } = await setup();
+  const { storageId } = await stored(t);
+  const original = PROFILES.imessage.features.attachments;
+  PROFILES.imessage.features.attachments = { ...original, services: [] };
+  try {
+    await expect(t.mutation(internal.comma.drafts.prepareDraft, { conversationId, text: "x", attachments: [storageId] }))
+      .rejects.toThrow("iMessage can't send attachments");
+    expect(await t.run((ctx) => ctx.db.query("comma_drafts").collect())).toEqual([]);
+  } finally {
+    PROFILES.imessage.features.attachments = original;
+  }
 });
 
 test("editing an agent draft makes it the user's and keeps its attachments; an echo is not an edit", async () => {

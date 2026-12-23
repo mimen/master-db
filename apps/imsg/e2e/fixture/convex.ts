@@ -199,7 +199,8 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
     .filter((item) => !item.done && item.chatGuid === undefined && item.personId !== undefined)
     .sort(byTalkDue);
   const receipts = new Map<string, { id: string; status: "pending" | "sent" | "failed" | "unknown"; clientKey: string; updatedAt: number; error?: string; result?: CommandResult; resultGuid?: string }>();
-  const slackWorld = createSlackFixture(receipts);
+  const uploads = new Map<string, { bytes: Blob; filename?: string; mimeType?: string }>();
+  const slackWorld = createSlackFixture(receipts, (storageId) => uploads.get(storageId));
   const mailWorld = createMailFixture(receipts);
   /**
    * The rows Comma schedules itself for Slack and Gmail, as comma/scheduledSends keeps them. Send now queues one through
@@ -238,7 +239,6 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
   };
   const shelves = new Map<string, ReplySuggestions>();
   const deletedChats = new Set<string>();
-  const uploads = new Map<string, { bytes: Blob; filename?: string; mimeType?: string }>();
   const transcripts = new Map<string, TranscriptState>();
   const inFlight = new Map<string, Promise<string>>();
   const temps = new Map<string, ConvexMessage>();

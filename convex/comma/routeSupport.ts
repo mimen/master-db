@@ -55,6 +55,7 @@ const BLUEBUBBLES_SCHEDULE_KINDS = new Set<CommaOutboxPayload["kind"]>(["schedul
 export function unsupportedReason(route: CommaRoute, isGroup: boolean, payload: CommaOutboxPayload): string | null {
   if (BLUEBUBBLES_SCHEDULE_KINDS.has(payload.kind) && route.platform !== "imessage") return "Only iMessage schedules through BlueBubbles";
   if ((payload.kind === "archive" || payload.kind === "unarchive") && route.platform !== "gmail") return "Only a mailbox archives";
+  if (payload.kind === "sendAttachment" && payload.extraFiles?.length && route.platform !== "slack") return "Multiple files in one command are only supported on Slack";
   if (route.platform === "gmail") {
     // ponytail: a mail thread spends no model calls; turn on once suggestions read email well.
     if (payload.kind === "suggestions") return "Reply suggestions aren't on for email";

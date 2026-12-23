@@ -16,7 +16,7 @@ import { emailAttachment, platform, type CommaOutboxPayload } from "../schema/co
 import { settleDraftChat } from "./agent";
 import { conversationPeople } from "./conversationInfo";
 import { findConversation, findMessage } from "./conversationLookup";
-import { recordedAttachments, recordUploadRow, writeAgentDraft } from "./drafts";
+import { assertDraftAttachmentsSupported, recordedAttachments, recordUploadRow, writeAgentDraft } from "./drafts";
 import { enqueueCommand } from "./enqueue";
 import { scopeOf } from "./messageShape";
 import { resolveConversationNames } from "./names";
@@ -170,6 +170,7 @@ export const prepare = internalMutation({
     const id = ctx.db.normalizeId("comma_conversations", to);
     const conversation = id ? await ctx.db.get(id) : "conversationId" in target ? null : await findConversation(ctx, target);
     if (!conversation) return { error: "no_conversation" as const };
+    if (uploads.length > 0) assertDraftAttachmentsSupported(conversation);
     for (const upload of uploads) {
       const recorded = await ctx.db.query("comma_uploads").withIndex("by_storageId", (q) => q.eq("storageId", upload.storageId)).unique();
       if (!recorded) await recordUploadRow(ctx, upload);
@@ -228,6 +229,19 @@ async function composerPayloads(ctx: QueryCtx, conversation: Conversation, draft
   if (files.length === 0) {
     if (!trimmed) throw new ConvexError("A send needs text or an attachment");
     return [{ kind: "send", text: trimmed }];
+  }
+  if (conversation.platform === "slack") {
+    const [first, ...rest] = files;
+    const extraFiles = rest.map(({ storageId, filename, mimeType }) => ({ storageId, filename, mimeType }));
+    return [{
+      kind: "sendAttachment",
+      storageId: first!.storageId,
+      filename: first!.filename,
+      mimeType: first!.mimeType,
+      ...(trimmed ? { caption: trimmed } : {}),
+      isAudioMessage: false,
+      ...(extraFiles.length ? { extraFiles } : {}),
+    }];
   }
   return files.map(({ storageId, filename, mimeType }, index) => ({
     kind: "sendAttachment", storageId, filename, mimeType, ...(index === 0 && trimmed ? { caption: trimmed } : {}), isAudioMessage: false,

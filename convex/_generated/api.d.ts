@@ -798,6 +798,11 @@ export declare const api: {
               }
             | {
                 caption?: string;
+                extraFiles?: Array<{
+                  filename: string;
+                  mimeType: string;
+                  storageId: Id<"_storage">;
+                }>;
                 filename: string;
                 isAudioMessage: boolean;
                 kind: "sendAttachment";
@@ -1160,6 +1165,29 @@ export declare const api: {
                 };
               }
             | {
+                guid?: string;
+                kind: "sendAttachment";
+                ok: true;
+                slack?: {
+                  clientKey?: string;
+                  editedTs?: string;
+                  files?: Array<{
+                    height?: number;
+                    id: string;
+                    mimeType?: string;
+                    name?: string;
+                    size?: number;
+                    thumbUrl?: string;
+                    url?: string;
+                    width?: number;
+                  }>;
+                  text: string;
+                  threadTs?: string;
+                  ts: string;
+                  user: string;
+                };
+              }
+            | {
                 kind: "createFaceTimeLink";
                 message: {
                   attachments: Array<{
@@ -1479,6 +1507,11 @@ export declare const api: {
               }
             | {
                 caption?: string;
+                extraFiles?: Array<{
+                  filename: string;
+                  mimeType: string;
+                  storageId: Id<"_storage">;
+                }>;
                 filename: string;
                 isAudioMessage: boolean;
                 kind: "sendAttachment";
@@ -1827,6 +1860,29 @@ export declare const api: {
                     | { kind: "unknown"; label: string }
                     | null;
                   text: string;
+                };
+              }
+            | {
+                guid?: string;
+                kind: "sendAttachment";
+                ok: true;
+                slack?: {
+                  clientKey?: string;
+                  editedTs?: string;
+                  files?: Array<{
+                    height?: number;
+                    id: string;
+                    mimeType?: string;
+                    name?: string;
+                    size?: number;
+                    thumbUrl?: string;
+                    url?: string;
+                    width?: number;
+                  }>;
+                  text: string;
+                  threadTs?: string;
+                  ts: string;
+                  user: string;
                 };
               }
             | {
@@ -5785,6 +5841,11 @@ export declare const internal: {
               }
             | {
                 caption?: string;
+                extraFiles?: Array<{
+                  filename: string;
+                  mimeType: string;
+                  storageId: Id<"_storage">;
+                }>;
                 filename: string;
                 isAudioMessage: boolean;
                 kind: "sendAttachment";
@@ -6133,6 +6194,29 @@ export declare const internal: {
                     | { kind: "unknown"; label: string }
                     | null;
                   text: string;
+                };
+              }
+            | {
+                guid?: string;
+                kind: "sendAttachment";
+                ok: true;
+                slack?: {
+                  clientKey?: string;
+                  editedTs?: string;
+                  files?: Array<{
+                    height?: number;
+                    id: string;
+                    mimeType?: string;
+                    name?: string;
+                    size?: number;
+                    thumbUrl?: string;
+                    url?: string;
+                    width?: number;
+                  }>;
+                  text: string;
+                  threadTs?: string;
+                  ts: string;
+                  user: string;
                 };
               }
             | {
@@ -6664,6 +6748,29 @@ export declare const internal: {
                 };
               }
             | {
+                guid?: string;
+                kind: "sendAttachment";
+                ok: true;
+                slack?: {
+                  clientKey?: string;
+                  editedTs?: string;
+                  files?: Array<{
+                    height?: number;
+                    id: string;
+                    mimeType?: string;
+                    name?: string;
+                    size?: number;
+                    thumbUrl?: string;
+                    url?: string;
+                    width?: number;
+                  }>;
+                  text: string;
+                  threadTs?: string;
+                  ts: string;
+                  user: string;
+                };
+              }
+            | {
                 kind: "createFaceTimeLink";
                 message: {
                   attachments: Array<{
@@ -6977,6 +7084,11 @@ export declare const internal: {
               }
             | {
                 caption?: string;
+                extraFiles?: Array<{
+                  filename: string;
+                  mimeType: string;
+                  storageId: Id<"_storage">;
+                }>;
                 filename: string;
                 isAudioMessage: boolean;
                 kind: "sendAttachment";
@@ -7325,6 +7437,29 @@ export declare const internal: {
                     | { kind: "unknown"; label: string }
                     | null;
                   text: string;
+                };
+              }
+            | {
+                guid?: string;
+                kind: "sendAttachment";
+                ok: true;
+                slack?: {
+                  clientKey?: string;
+                  editedTs?: string;
+                  files?: Array<{
+                    height?: number;
+                    id: string;
+                    mimeType?: string;
+                    name?: string;
+                    size?: number;
+                    thumbUrl?: string;
+                    url?: string;
+                    width?: number;
+                  }>;
+                  text: string;
+                  threadTs?: string;
+                  ts: string;
+                  user: string;
                 };
               }
             | {

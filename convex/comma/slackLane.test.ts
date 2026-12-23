@@ -290,3 +290,210 @@ describe("acting on Slack messages", () => {
     expect((await t.run((ctx) => ctx.db.query("comma_outbox").collect())).map((row) => row.status)).toEqual(["sent", "sent"]);
   });
 });
+
+describe("sending attachments to Slack", () => {
+  const storeBlob = (
+    t: Awaited<ReturnType<typeof connected>>["t"],
+    content: string,
+    type: string,
+  ) => t.run((ctx) => ctx.storage.store(new Blob([content], { type })));
+
+  test("a single file uploads without Authorization on the upload URL, shares once, and lands with its attachment row", async () => {
+    const { t, dm, run, messages } = await connected();
+    const storageId = await storeBlob(t, "png-bytes", "image/png");
+    const row = await run("att-1", {
+      kind: "sendAttachment",
+      storageId,
+      filename: "flyer.png",
+      mimeType: "image/png",
+      isAudioMessage: false,
+    });
+    expect(row.status).toBe("sent");
+    expect(row.resultGuid).toMatch(/^D1:\d+\.\d+$/);
+    expect(row.result).toMatchObject({ kind: "sendAttachment", ok: true, guid: row.resultGuid });
+    expect(slack.calls.filter((c) => c.method === "files.getUploadURLExternal")).toHaveLength(1);
+    expect(slack.calls.filter((c) => c.method === "files.upload")).toHaveLength(1);
+    expect(slack.uploadedFiles.get("F1")?.uploaded?.hadAuth).toBe(false);
+    expect(slack.calls.filter((c) => c.method === "files.completeUploadExternal")).toHaveLength(1);
+
+    const landed = (await messages()).find((m) => m.guid === row.resultGuid);
+    expect(landed).toMatchObject({ isFromMe: true, text: "", clientKey: "att-1", attachmentGuids: [`${row.resultGuid}:F1`] });
+    const attachments = await t.run((ctx) => ctx.db.query("comma_attachments").collect());
+    expect(attachments).toMatchObject([{ guid: `${row.resultGuid}:F1`, filename: "flyer.png", mimeType: "image/png", totalBytes: 9 }]);
+    expect(await t.run((ctx) => ctx.db.get(dm))).toMatchObject({ lastMessage: { guid: row.resultGuid, hasAttachments: true } });
+
+    // Re-enqueueing with the same clientKey is idempotent and uploads nothing again.
+    const callsBefore = slack.calls.length;
+    expect(await run("att-1", {
+      kind: "sendAttachment",
+      storageId,
+      filename: "flyer.png",
+      mimeType: "image/png",
+      isAudioMessage: false,
+    })).toMatchObject({ status: "sent", resultGuid: row.resultGuid });
+    expect(slack.calls.length).toBe(callsBefore);
+  });
+
+  test("multi-file PNG + ZIP + caption shares atomically in a DM and in a Slack thread", async () => {
+    const { t, dm, thread, run, messages } = await connected();
+    const pngId = await storeBlob(t, "png-data", "image/png");
+    const zipId = await storeBlob(t, "zip-data-123", "application/zip");
+    const payload = {
+      kind: "sendAttachment" as const,
+      storageId: pngId,
+      filename: "poster.png",
+      mimeType: "image/png",
+      caption: "  Flyer & assets <final>  ",
+      isAudioMessage: false,
+      extraFiles: [{ storageId: zipId, filename: "assets.zip", mimeType: "application/zip" }],
+    };
+
+    const dmRow = await run("multi-dm", payload, dm);
+    expect(dmRow.status).toBe("sent");
+    const completeCalls = slack.calls.filter((c) => c.method === "files.completeUploadExternal");
+    expect(completeCalls).toHaveLength(1);
+    expect(completeCalls[0]!.params).toMatchObject({
+      channel_id: "D1",
+      initial_comment: "Flyer &amp; assets &lt;final&gt;",
+    });
+    expect(JSON.parse(completeCalls[0]!.params.files!)).toEqual([
+      { id: "F1", title: "poster.png" },
+      { id: "F2", title: "assets.zip" },
+    ]);
+    const dmMsg = (await messages(dm)).find((m) => m.guid === dmRow.resultGuid);
+    expect(dmMsg).toMatchObject({ text: "Flyer & assets <final>", attachmentGuids: [`${dmRow.resultGuid}:F1`, `${dmRow.resultGuid}:F2`] });
+
+    const threadRow = await run("multi-thread", payload, thread);
+    expect(threadRow.status).toBe("sent");
+    const threadComplete = slack.calls.filter((c) => c.method === "files.completeUploadExternal")[1]!;
+    expect(threadComplete.params).toMatchObject({
+      channel_id: "C1",
+      thread_ts: "1700000000.000200",
+      initial_comment: "Flyer &amp; assets &lt;final&gt;",
+    });
+    const threadMsg = (await messages(thread)).find((m) => m.guid === threadRow.resultGuid);
+    expect(threadMsg).toMatchObject({ text: "Flyer & assets <final>", attachmentGuids: [`${threadRow.resultGuid}:F3`, `${threadRow.resultGuid}:F4`] });
+  });
+
+  test("failure uploading file 2 leaves completeUploadExternal uncalled and fails cleanly without partial share", async () => {
+    const { t, run } = await connected();
+    const pngId = await storeBlob(t, "png-data", "image/png");
+    const zipId = await storeBlob(t, "zip-data", "application/zip");
+    slack.failUpload = (_fileId, filename) => (filename === "assets.zip" ? new Response("storage down", { status: 503 }) : null);
+
+    const failed = await run("fail-2", {
+      kind: "sendAttachment",
+      storageId: pngId,
+      filename: "poster.png",
+      mimeType: "image/png",
+      caption: "Both files",
+      isAudioMessage: false,
+      extraFiles: [{ storageId: zipId, filename: "assets.zip", mimeType: "application/zip" }],
+    });
+    expect(failed.status).toBe("failed");
+    expect(failed.error).toContain("http_503");
+    expect(slack.calls.filter((c) => c.method === "files.completeUploadExternal")).toEqual([]);
+    expect(slackDm()).toHaveLength(1);
+
+    // Retry with a fresh clientKey after recovery shares both files cleanly once.
+    slack.failUpload = undefined;
+    const retried = await run("fail-2-retry", {
+      kind: "sendAttachment",
+      storageId: pngId,
+      filename: "poster.png",
+      mimeType: "image/png",
+      caption: "Both files",
+      isAudioMessage: false,
+      extraFiles: [{ storageId: zipId, filename: "assets.zip", mimeType: "application/zip" }],
+    });
+    expect(retried.status).toBe("sent");
+    expect(slack.calls.filter((c) => c.method === "files.completeUploadExternal")).toHaveLength(1);
+    expect(slackDm()).toHaveLength(2);
+  });
+
+  test("an empty blob fails in phase 1 before any Slack API call", async () => {
+    const { t, run } = await connected();
+    const emptyId = await storeBlob(t, "", "image/png");
+    const row = await run("empty-blob", {
+      kind: "sendAttachment",
+      storageId: emptyId,
+      filename: "empty.png",
+      mimeType: "image/png",
+      isAudioMessage: false,
+    });
+    expect(row.status).toBe("failed");
+    expect(row.error).toContain("missing or empty");
+    expect(slack.calls).toEqual([]);
+  });
+
+  test("an ambiguous completeUploadExternal failure ends unknown and reconciles via findSend without re-uploading", async () => {
+    const { t, as, dm, messages } = await connected();
+    const pngId = await storeBlob(t, "png-data", "image/png");
+    const zipId = await storeBlob(t, "zip-data", "application/zip");
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await slack.fetch(input, init);
+      if (String(input).endsWith("/files.completeUploadExternal")) {
+        return new Response("upstream timeout", { status: 504 });
+      }
+      return response;
+    });
+
+    await as.mutation(api.comma.outbox.enqueue, {
+      clientKey: "unk-att",
+      conversationId: dm,
+      payload: {
+        kind: "sendAttachment",
+        storageId: pngId,
+        filename: "poster.png",
+        mimeType: "image/png",
+        caption: "A & B",
+        isAudioMessage: false,
+        extraFiles: [{ storageId: zipId, filename: "assets.zip", mimeType: "application/zip" }],
+      },
+    });
+    vi.advanceTimersToNextTimer();
+    await t.finishInProgressScheduledFunctions();
+    const row = () => t.run(async (ctx) => (await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", "unk-att")).unique())!);
+    expect(await row()).toMatchObject({ status: "unknown" });
+
+    await settle(t);
+    const [sent] = slackDm().slice(-1);
+    expect(await row()).toMatchObject({ status: "sent", resultGuid: `D1:${sent!.ts}`, result: { kind: "sendAttachment", ok: true, guid: `D1:${sent!.ts}` } });
+    expect(slack.calls.filter((c) => c.method === "files.completeUploadExternal")).toHaveLength(1);
+    expect(slack.calls.filter((c) => c.method === "files.upload")).toHaveLength(2);
+    expect(slack.calls.filter((c) => c.method === "conversations.history")).toHaveLength(1);
+    const landed = (await messages()).find((m) => m.guid === `D1:${sent!.ts}`);
+    expect(landed).toMatchObject({ text: "A & B", isFromMe: true, attachmentGuids: [`D1:${sent!.ts}:F1`, `D1:${sent!.ts}:F2`] });
+  });
+
+  test("delayed shares fall back to files.info, and a failing files.info never turns a confirmed share into unknown", async () => {
+    const { t, run, messages } = await connected();
+    const pngId = await storeBlob(t, "png-data", "image/png");
+    slack.omitCompleteShares = true;
+
+    const recovered = await run("delayed-1", {
+      kind: "sendAttachment",
+      storageId: pngId,
+      filename: "poster.png",
+      mimeType: "image/png",
+      caption: "Delayed share",
+      isAudioMessage: false,
+    });
+    expect(recovered.status).toBe("sent");
+    expect(recovered.resultGuid).toMatch(/^D1:\d+\.\d+$/);
+    expect(slack.calls.filter((c) => c.method === "files.info")).toHaveLength(1);
+    expect((await messages()).find((m) => m.guid === recovered.resultGuid)).toMatchObject({ text: "Delayed share" });
+
+    slack.on("files.info", () => ({ ok: false, error: "file_not_found" }));
+    const withoutTs = await run("delayed-2", {
+      kind: "sendAttachment",
+      storageId: pngId,
+      filename: "poster2.png",
+      mimeType: "image/png",
+      isAudioMessage: false,
+    });
+    expect(withoutTs.status).toBe("sent");
+    expect(withoutTs.result).toEqual({ kind: "sendAttachment", ok: true });
+    expect(withoutTs.resultGuid).toBeUndefined();
+  });
+});

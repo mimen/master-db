@@ -78,8 +78,8 @@ for iMessage, junk is spam and a participant who resolves to a named person make
 attention follows iMessage's in a DM, group DM or thread; a channel needs you only when its last message is someone
 else's and mentions you (`mentionsMe` on the last message), and never waits; a thread Milad doesn't follow wants
 nothing, and costs the list no read. Slack screens nothing: everyone in the
-workspace is known. On Slack, Comma sends, replies in a thread, reacts (any number per sender), edits, deletes and
-schedules; mentions and attachments grey with "Not in Comma's Slack yet". Gmail's attention follows iMessage's; its
+workspace is known. On Slack, Comma sends, replies in a thread, reacts (any number per sender), edits, deletes,
+schedules and sends attachments; mentions grey with "Not in Comma's Slack yet". Gmail's attention follows iMessage's; its
 screening says bulk for mail sent to a list (a List-Unsubscribe or List-Id header, `Precedence: bulk`, `Auto-Submitted`,
 a Promotions, Social, Updates or Forums label, or a no-reply sender), which stays out of People and Today. On Gmail,
 Comma sends, replies, forwards, archives and schedules, and an email carries attachments; an email send carries its To, Cc

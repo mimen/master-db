@@ -96,7 +96,9 @@ export const enqueue = mutation({
       // A send that waited out an offline spell finds whatever was typed since, which is not what it sent, so that stays.
       // An agent send goes through enqueueCommand and leaves the user's draft alone.
       const draft = await ctx.db.query("comma_drafts").withIndex("by_conversationId", (q) => q.eq("conversationId", conversationId)).unique();
-      const sentIt = payload.kind === "send" ? draft?.text.trim() === payload.text.trim() : draft?.attachments?.some((a) => a.storageId === payload.storageId);
+      const sentIt = payload.kind === "send"
+        ? draft?.text.trim() === payload.text.trim()
+        : draft?.attachments?.some((a) => a.storageId === payload.storageId || payload.extraFiles?.some((extra) => extra.storageId === a.storageId));
       if (draft && sentIt) {
         await settleDraftChat(ctx, draft);
         await ctx.db.delete(draft._id);

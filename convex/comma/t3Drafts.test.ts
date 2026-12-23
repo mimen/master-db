@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { PROFILES } from "../../apps/imsg/shared/platform-profile";
 import type { Doc, Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
@@ -257,6 +258,99 @@ describe("gmail", () => {
     const prepared = (await call("prepare", { to: conversationId, text: "ok" })).body as unknown as Prepared;
     await call("send", { conversationId, draftId: prepared.draftId, text: "ok", baseUpdatedAt: prepared.updatedAt, clientKey: "g" });
     expect((await outbox())[0]?.payload).toMatchObject({ email: { subject: "Re: Doors" } });
+  });
+});
+
+describe("slack attachments", () => {
+  async function slackDm() {
+    const ctx = await setup();
+    const conversationId = await ctx.t.run(async (db) => {
+      const accountId = await db.db.insert("comma_accounts", {
+        platform: "slack", externalId: "T1", label: "AUF", selfHandles: ["slack:U0ME"], health: "ok", createdAt: 1,
+      });
+      return await db.db.insert("comma_conversations", {
+        platform: "slack", accountId, conversationKey: "im:D1", kind: "dm", displayName: "Sam Lee", isGroup: false,
+        participants: [{ address: "slack:U0SAM", name: "Sam Lee" }], lastMessageAt: 2, isSpam: false, updatedAt: 1,
+        slack: { channel: "D1" },
+      });
+    });
+    return { ...ctx, conversationId };
+  }
+
+  test("Slack draft with caption + PNG + ZIP sends ONE sendAttachment with extraFiles and retries cleanly", async () => {
+    const { t, call, conversationId, outbox, store } = await slackDm();
+    const pngId = await store("png");
+    const zipId = await store("zip");
+    const prepared = await call("prepare", {
+      to: conversationId,
+      text: "Updated assets",
+      attachments: [
+        { storageId: pngId, filename: "flyer.png", mimeType: "image/png" },
+        { storageId: zipId, filename: "deliverables.zip", mimeType: "application/zip" },
+      ],
+    });
+    expect(prepared.status).toBe(200);
+    const card = prepared.body as unknown as Prepared & { baseline: { messageId: string | null; at: number | null } };
+    const args = { conversationId, draftId: card.draftId, text: "Updated assets", baseUpdatedAt: card.updatedAt, clientKey: "sl-1", baseline: card.baseline };
+    expect((await call("send", args)).body).toEqual({ status: "queued" });
+    expect((await outbox()).map((row) => [row.clientKey, row.payload])).toEqual([
+      ["sl-1", {
+        kind: "sendAttachment",
+        storageId: pngId,
+        filename: "flyer.png",
+        mimeType: "image/png",
+        caption: "Updated assets",
+        isAudioMessage: false,
+        extraFiles: [{ storageId: zipId, filename: "deliverables.zip", mimeType: "application/zip" }],
+      }],
+    ]);
+
+    // A failed Slack sendAttachment retries preserving extraFiles and updating caption.
+    await t.run(async (ctx) => {
+      const [row] = await ctx.db.query("comma_outbox").collect();
+      await ctx.db.patch(row!._id, { status: "failed", error: "Slack file upload failed" });
+    });
+    expect((await call("send", { ...args, text: "Revised caption", attempt: 2 })).body).toEqual({ status: "queued" });
+    expect((await outbox()).map((row) => [row.clientKey, row.payload])).toEqual([
+      ["sl-1", {
+        kind: "sendAttachment",
+        storageId: pngId,
+        filename: "flyer.png",
+        mimeType: "image/png",
+        caption: "Updated assets",
+        isAudioMessage: false,
+        extraFiles: [{ storageId: zipId, filename: "deliverables.zip", mimeType: "application/zip" }],
+      }],
+      ["sl-1:retry:2", {
+        kind: "sendAttachment",
+        storageId: pngId,
+        filename: "flyer.png",
+        mimeType: "image/png",
+        caption: "Revised caption",
+        isAudioMessage: false,
+        extraFiles: [{ storageId: zipId, filename: "deliverables.zip", mimeType: "application/zip" }],
+      }],
+    ]);
+  });
+
+  test("prepare returns HTTP 422 before recording uploads when a platform disables attachments", async () => {
+    const { t, call, conversationId, drafts, store } = await slackDm();
+    const pngId = await store("png");
+    const original = PROFILES.slack.features.attachments;
+    PROFILES.slack.features.attachments = { ...original, services: [], soon: "Not in Comma's Slack yet" };
+    try {
+      const res = await call("prepare", {
+        to: conversationId,
+        text: "with file",
+        attachments: [{ storageId: pngId, filename: "flyer.png", mimeType: "image/png" }],
+      });
+      expect(res.status).toBe(422);
+      expect(String(res.body.error)).toContain("Not in Comma's Slack yet");
+      expect(await drafts()).toEqual([]);
+      expect(await t.run((ctx) => ctx.db.query("comma_uploads").collect())).toEqual([]);
+    } finally {
+      PROFILES.slack.features.attachments = original;
+    }
   });
 });
 

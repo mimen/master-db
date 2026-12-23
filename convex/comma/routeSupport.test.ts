@@ -41,6 +41,17 @@ describe("a Slack route", () => {
     expect(unsupportedReason(slack, false, { kind: "markRead" })).toBeNull();
     expect(unsupportedReason(slack, false, { kind: "suggestions", model: "opus", refresh: false })).toBeNull();
     expect(unsupportedReason(imessage, false, { kind: "suggestions", model: "opus", refresh: false })).toBeNull();
+    expect(unsupportedReason(slack, false, { kind: "sendAttachment", storageId: "s1" as never, filename: "a.png", mimeType: "image/png", isAudioMessage: false })).toBeNull();
+    expect(unsupportedReason(slack, true, {
+      kind: "sendAttachment", storageId: "s1" as never, filename: "a.png", mimeType: "image/png", isAudioMessage: false,
+      extraFiles: [{ storageId: "s2" as never, filename: "b.zip", mimeType: "application/zip" }],
+    })).toBeNull();
+    expect(unsupportedReason(slack, false, { kind: "sendAttachment", storageId: "s1" as never, filename: "v.m4a", mimeType: "audio/mp4", isAudioMessage: true }))
+      .toBe("Slack can't send voice messages");
+    expect(unsupportedReason(imessage, false, {
+      kind: "sendAttachment", storageId: "s1" as never, filename: "a.png", mimeType: "image/png", isAudioMessage: false,
+      extraFiles: [{ storageId: "s2" as never, filename: "b.zip", mimeType: "application/zip" }],
+    })).toBe("Multiple files in one command are only supported on Slack");
   });
 });
 

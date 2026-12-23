@@ -173,13 +173,25 @@ function GhostText({ text, shown, card, fontSize, color, onHeight }: {
 
 
 /** An attachment on its way: its bubble draws now. A voice memo's plays once the recorder hands over its file. */
-function tempAttachmentMessage(chat: Pick<ChatSummary, "route" | "isGroup">, file: { name: string; mime: string; uri: string | null }, caption = ""): Message {
+function tempAttachmentMessage(
+  chat: Pick<ChatSummary, "route" | "isGroup">,
+  files: readonly { name: string; mime: string; uri: string | null }[],
+  caption = "",
+): Message {
   const temp = draftBubble(chat, { text: caption });
   return {
     ...temp,
     // An upload on its way, past cancelling.
     sendState: "sending",
-    attachments: [{ guid: `${temp.guid}-file`, mimeType: file.mime, filename: file.name, originalUrl: file.uri, width: null, height: null, totalBytes: null }],
+    attachments: files.map((file, index) => ({
+      guid: `${temp.guid}-file${index ? `-${index}` : ""}`,
+      mimeType: file.mime,
+      filename: file.name,
+      originalUrl: file.uri,
+      width: null,
+      height: null,
+      totalBytes: null,
+    })),
   };
 }
 
@@ -609,9 +621,14 @@ export function Composer({
       let sent = 0;
       let textSent = false;
       try {
-        for (const attachment of attachments) {
-          await uploadAsset(attachment, sent === 0 ? caption : undefined);
-          sent++;
+        if (chat.route.platform === "slack" && attachments.every((a) => !a.contact)) {
+          await uploadAssetsTogether(attachments, caption);
+          sent = attachments.length;
+        } else {
+          for (const attachment of attachments) {
+            await uploadAsset(attachment, sent === 0 ? caption : undefined);
+            sent++;
+          }
         }
         if (textApart) {
           const textMessage = await api.sendText(conversationId, {
@@ -676,16 +693,45 @@ export function Composer({
 
   sendRef.current = () => void send();
 
-  /** The bubble draws on the tap and becomes the sent message; one that fails comes off the thread and back to staging. */
-  const uploadAsset = async (att: PendingAttachment, caption?: string) => {
-    const temp = tempAttachmentMessage({ ...chat, isGroup }, { name: att.name, mime: att.mime, uri: att.contact ? null : att.uri }, caption);
+  const toUploadItem = (att: PendingAttachment) => ({
+    ...(att.storageId ? { storageId: att.storageId } : { uri: att.uri }),
+    filename: att.name,
+    mimeType: att.mime,
+  });
+
+  const settleAttachment = (tempGuid: string, result: Message | null) => {
+    if (result) onSettled(tempGuid, result);
+    else onWithdraw(tempGuid);
+  };
+
+  /** Slack shares every staged file in one message, so all upload together under one command. */
+  const uploadAssetsTogether = async (atts: readonly PendingAttachment[], caption?: string) => {
+    const [first, ...rest] = atts;
+    if (!first) return;
+    const temp = tempAttachmentMessage({ ...chat, isGroup }, atts.map((att) => ({ name: att.name, mime: att.mime, uri: att.uri })), caption);
     onOptimistic(temp);
     try {
-      onSettled(temp.guid, att.contact
+      settleAttachment(temp.guid, await uploadAndSendAttachment(conversationId, {
+        ...toUploadItem(first),
+        caption,
+        isAudioMessage: first.voice === true,
+        ...(rest.length ? { extraFiles: rest.map(toUploadItem) } : {}),
+      }));
+    } catch (error) {
+      onWithdraw(temp.guid);
+      throw error;
+    }
+  };
+
+  /** The bubble draws on the tap and becomes the sent message; one that fails comes off the thread and back to staging. */
+  const uploadAsset = async (att: PendingAttachment, caption?: string) => {
+    const temp = tempAttachmentMessage({ ...chat, isGroup }, [{ name: att.name, mime: att.mime, uri: att.contact ? null : att.uri }], caption);
+    onOptimistic(temp);
+    try {
+      settleAttachment(temp.guid, att.contact
         ? await api.sendContactCard(conversationId, att.contact, caption)
         : await uploadAndSendAttachment(conversationId, {
-          ...(att.storageId ? { storageId: att.storageId } : { uri: att.uri }), filename: att.name, mimeType: att.mime,
-          caption, isAudioMessage: att.voice === true,
+          ...toUploadItem(att), caption, isAudioMessage: att.voice === true,
         }));
     } catch (error) {
       onWithdraw(temp.guid);
@@ -908,7 +954,7 @@ ${url}` : url;
     const outcome = voiceMemoOutcome(end, Date.now() - startedAt);
     // The bubble goes up on the release; the web recorder only hands over its file a beat later.
     const filename = `voice-${Date.now()}.m4a`;
-    const temp = outcome === "send" ? tempAttachmentMessage({ ...chat, isGroup }, { name: filename, mime: "audio/mp4", uri: null }) : null;
+    const temp = outcome === "send" ? tempAttachmentMessage({ ...chat, isGroup }, [{ name: filename, mime: "audio/mp4", uri: null }]) : null;
     if (temp) {
       onOptimistic(temp);
       setBusy(true);
@@ -922,7 +968,7 @@ ${url}` : url;
       if (!temp) return;
       if (!uri) throw new Error("The recorder produced no file");
       onOptimistic({ ...temp, attachments: temp.attachments.map((attachment) => ({ ...attachment, originalUrl: uri })) });
-      onSettled(temp.guid, await uploadAndSendAttachment(conversationId, {
+      settleAttachment(temp.guid, await uploadAndSendAttachment(conversationId, {
         uri, filename, mimeType: "audio/mp4", isAudioMessage: true,
       }));
     } catch (error) {

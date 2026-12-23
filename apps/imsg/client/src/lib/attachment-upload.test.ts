@@ -61,3 +61,43 @@ test("an already stored drafted attachment sends by reference without uploading 
   await uploadAndSendAttachmentVia(deps, conv, { storageId: "drafted" as never, filename: "plan.pdf", mimeType: "application/pdf", caption: "here", isAudioMessage: false });
   expect(calls).toEqual([{ chat: "conv-1", payload: { kind: "sendAttachment", storageId: "drafted", filename: "plan.pdf", mimeType: "application/pdf", caption: "here", isAudioMessage: false } }]);
 });
+
+test("uploads extraFiles in order and handles Slack's ok receipt without crashing on a missing message", async () => {
+  const { deps, calls } = harness();
+  let seq = 0;
+  deps.fetch = (async (url: string | Request | URL, init?: RequestInit) => {
+    calls.push({ url, type: new Headers(init?.headers).get("Content-Type"), body: await (init!.body as Blob).text() });
+    return Response.json({ storageId: `file-${++seq}` });
+  }) as unknown as typeof fetch;
+  deps.send = async (chat, payload) => {
+    calls.push({ chat, payload });
+    return { ok: true, guid: "D1:1800000001.000100" };
+  };
+  const result = await uploadAndSendAttachmentVia(deps, conv, {
+    blob: new Blob(["png"]),
+    filename: "flyer.png",
+    mimeType: "image/png",
+    caption: "Updated files",
+    isAudioMessage: false,
+    extraFiles: [
+      { blob: new Blob(["zip"]), filename: "assets.zip", mimeType: "application/zip" },
+      { storageId: "drafted-2" as never, filename: "notes.pdf", mimeType: "application/pdf" },
+    ],
+  });
+  expect(result).toBeNull();
+  expect(calls.at(-1)).toEqual({
+    chat: "conv-1",
+    payload: {
+      kind: "sendAttachment",
+      storageId: "file-1",
+      filename: "flyer.png",
+      mimeType: "image/png",
+      caption: "Updated files",
+      isAudioMessage: false,
+      extraFiles: [
+        { storageId: "file-2", filename: "assets.zip", mimeType: "application/zip" },
+        { storageId: "drafted-2", filename: "notes.pdf", mimeType: "application/pdf" },
+      ],
+    },
+  });
+});
