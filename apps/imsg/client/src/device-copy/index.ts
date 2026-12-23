@@ -582,11 +582,12 @@ class Copy implements DeviceCopy {
       const current = await this.deps.storage.get("meta", "meta");
       const theirs = current && await this.decode(current).then((value) => value as Meta, () => null);
       if (!theirs || theirs.format !== meta.format || theirs.version !== meta.version || !theirs.filled || !meta.filled) throw new Replaced();
+      // The other window follows the same log, so what it stored at a later place includes all of this. If it stored
+      // more, memory is behind the disk and has to be read again; `metaBytes` still says so.
+      const theirsHasMine = reaches(theirs.place, meta.place);
+      if (theirsHasMine && !reaches(meta.place, theirs.place)) throw new Replaced();
       this.metaBytes = current;
-      // The other window follows the same log, so what it stored at a later place includes all of this.
-      if (reaches(theirs.place, meta.place)) {
-        // And if it stored more than this, memory would no longer match the disk.
-        if (!reaches(meta.place, theirs.place)) throw new Replaced();
+      if (theirsHasMine) {
         this.unsaved.clear();
         return;
       }
