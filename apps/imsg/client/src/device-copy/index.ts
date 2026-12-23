@@ -31,7 +31,7 @@ const FILL_STALL_MS = 10_000;
 const RETRY_MS = 1_000;
 /** A sign-in being renewed can be refused for a moment. Refused this often, this far apart, access is gone. */
 const DENIED_AFTER = 3;
-const DENIED_RETRY_MS = 60_000;
+const DENIED_EVERY_MS = 60_000;
 
 const FOLLOW = "comma/copy:follow";
 const FILL = "comma/copy:fill";
@@ -70,7 +70,7 @@ type MessageRow = Row & { conversationId: string; guid: string; gmail?: { html?:
 const STORAGE_FIELDS = ["photoStorageId", "groupPhotoStorageId", "thumbStorageId", "originalStorageId"] as const;
 
 class Damaged extends Error {}
-/** Another window replaced the whole copy, so this one has to read it again. */
+/** The disk moved on under this copy: another window wrote it. What is in memory no longer matches, so read it again. */
 class Replaced extends Error {}
 
 const isRefusal = (error: unknown) => error instanceof Error && /unauthorized/i.test(error.message);
@@ -105,7 +105,8 @@ class Copy implements DeviceCopy {
   private readonly open = new Map<string, Table>();
   /** How many messages each conversation holds, by bucket. */
   private readonly counts = new Map<number, Map<string, number>>();
-  private readonly homeOf = new Map<string, string>();
+  /** What the list needs of every message: who sent it, how many replies it has, and where it lives. */
+  private readonly facts = new Map<string, Row & { conversationId: string }>();
   private readonly byGuid = new Map<string, Set<string>>();
   private readonly index = new SearchIndex();
 
@@ -121,9 +122,13 @@ class Copy implements DeviceCopy {
   private indexed: Promise<void> = Promise.resolve();
   private isLoaded = false;
   private damaged = false;
+  /** The newest copy already shown, if it has been read again since. */
+  private shown: Meta | null = null;
   private caughtUp = false;
   /** How many times in a row the server said this device may not read. */
   private refusals = 0;
+  /** One refusal a minute counts, however often it is repeated. */
+  private mayCountRefusal = true;
   /** This copy, not another window's, is doing the first fill. */
   private filling = false;
   private stopped = false;
@@ -131,6 +136,8 @@ class Copy implements DeviceCopy {
   private generation = 0;
 
   private queue: Promise<void> = Promise.resolve();
+  /** Steps waiting to try again. */
+  private retrying = 0;
   private stopWatch: (() => void) | null = null;
   private readonly cleanups: (() => void)[] = [];
   private readonly overlays = new Set<{ conversationId: string; apply: (row: unknown) => unknown }>();
@@ -146,29 +153,70 @@ class Copy implements DeviceCopy {
     this.cleanups.push(this.deps.server.onConnection(() => {
       if (!this.deps.server.connected()) this.setCaughtUp(false);
     }));
-    await this.read();
-  }
-
-  /** Reads what is stored, answers from it as early as possible, and starts following. */
-  private async read(): Promise<void> {
-    this.metaBytes = await this.deps.storage.get("meta", "meta");
-    const meta = this.metaBytes && await this.decode(this.metaBytes).then((value) => value as Meta, () => null);
-    this.meta = meta && meta.format === FORMAT ? meta : null;
-    if (this.meta?.filled) {
-      const views = await this.deps.storage.get("meta", "views");
-      const saved = views && await this.decode(views).then((value) => value as { place: Place; conversations: unknown[]; emailThreads: unknown[] }, () => null);
-      // Saved after a commit, so a crash in between leaves an older one, which must not be shown.
-      if (saved && JSON.stringify(saved.place) === JSON.stringify(this.meta.place)) this.saved = saved;
-    }
-    this.loaded = this.meta ? this.loadRows(this.meta) : Promise.resolve();
-    this.indexed = this.loaded.then(() => this.meta ? this.loadMessages() : undefined);
-    if (!this.saved) await this.loaded;
+    await this.load(true);
     void this.enqueue(async () => {
-      await this.indexed;
-      if (this.damaged) await this.startOver();
+      await this.settled();
       await this.fillAndWatch();
       this.changed();
     });
+  }
+
+  /**
+   * Reads the disk into memory, all of it as one commit left it: if another window writes meanwhile, it reads again.
+   * Answers wait for `loaded`, and for `indexed` where they need every message, because an empty table is not an empty
+   * list. Resolves as soon as anything can be answered.
+   */
+  private load(first = false): Promise<void> {
+    this.forget();
+    this.meta = null;
+    let ready = () => {};
+    const early = new Promise<void>((resolve) => { ready = resolve; });
+    const rows = async () => {
+      for (;;) {
+        this.metaBytes = await this.deps.storage.get("meta", "meta");
+        const meta = this.metaBytes && await this.decode(this.metaBytes).then((value) => value as Meta, () => null);
+        this.meta = meta && meta.format === FORMAT ? meta : null;
+        if (!this.meta) break;
+        if (first && this.meta.filled) {
+          const views = await this.deps.storage.get("meta", "views");
+          const saved = views && await this.decode(views).then((value) => value as { place: Place; conversations: unknown[]; emailThreads: unknown[] }, () => null);
+          // Saved after a commit, so a crash in between leaves an older one, which must not be shown.
+          if (saved && JSON.stringify(saved.place) === JSON.stringify(this.meta.place)) {
+            this.saved = saved;
+            ready();
+          }
+        }
+        await this.loadRows(this.meta);
+        if (await this.diskIsOurs()) break;
+        this.forget();
+      }
+      this.isLoaded = true;
+      this.statusChanged();
+      ready();
+    };
+    this.loaded = rows();
+    this.indexed = this.loaded.then(async () => {
+      if (!this.meta) return;
+      await this.loadMessages();
+      if (this.stopped || await this.diskIsOurs()) return;
+      await this.load();
+      await this.indexed;
+    });
+    this.loaded.catch(ready);
+    this.indexed.catch(() => {});
+    return early;
+  }
+
+  /** Waits until the disk has been read. A copy that turned out damaged starts over. */
+  private async settled(): Promise<void> {
+    try {
+      await this.indexed;
+    } catch {
+      // The disk failed once; `enqueue` comes back here after a pause if it fails again.
+      void this.load();
+      await this.indexed;
+    }
+    if (this.damaged) await this.startOver();
   }
 
   private async loadRows(meta: Meta): Promise<void> {
@@ -193,8 +241,6 @@ class Copy implements DeviceCopy {
       if (counts) this.counts.set(bucket, new Map(Object.entries(counts)));
       else this.damaged = true;
     }));
-    this.isLoaded = true;
-    this.statusChanged();
   }
 
   /** Finds every message once: where it lives, its guid, and its text for search. */
@@ -226,25 +272,43 @@ class Copy implements DeviceCopy {
 
   /* ---------------------------------------------------------------- following the server */
 
-  /** Runs one step at a time. A step that fails leaves the copy as it was. */
+  /**
+   * Runs one step at a time, and resolves once this one has run. A step that fails leaves the copy as it was, and runs
+   * again once that is put right. One that needs the server steps aside meanwhile, so nothing local waits for it.
+   */
   private enqueue(step: () => Promise<void>): Promise<void> {
-    this.queue = this.queue.then(async () => {
-      while (!this.stopped) {
-        try {
-          return await step();
-        } catch (error) {
-          if (this.stopped) return;
-          if (error instanceof Replaced) await this.readAgain();
-          else if (error instanceof Damaged) await this.startOver();
-          else {
-            await this.wait(isRefusal(error) ? DENIED_RETRY_MS : RETRY_MS);
-            continue;
+    return new Promise((resolve) => {
+      const attempt = () => {
+        this.queue = this.queue.then(async () => {
+          let repair: (() => Promise<void>) | null = null;
+          while (!this.stopped) {
+            try {
+              if (repair) {
+                await repair();
+                repair = null;
+                void this.enqueue(() => this.fillAndWatch());
+              }
+              await step();
+              break;
+            } catch (error) {
+              if (this.stopped) break;
+              if (error instanceof Replaced) repair = () => this.readAgain();
+              else if (error instanceof Damaged) repair = () => this.startOver();
+              else {
+                this.retrying++;
+                this.cleanups.push(this.deps.after(isRefusal(error) ? DENIED_EVERY_MS : RETRY_MS, () => {
+                  this.retrying--;
+                  attempt();
+                }));
+                return;
+              }
+            }
           }
-          void this.enqueue(() => this.fillAndWatch());
-        }
-      }
+          resolve();
+        });
+      };
+      attempt();
     });
-    return this.queue;
   }
 
   private async fillAndWatch(): Promise<void> {
@@ -253,15 +317,21 @@ class Copy implements DeviceCopy {
   }
 
   private watch(): void {
-    this.stopWatch?.();
+    this.stopWatching();
     if (this.stopped || !this.meta) return;
     const after = this.meta.place;
     this.stopWatch = this.deps.server.watch(FOLLOW, { after }, (value) => {
       void this.enqueue(() => this.receive(value as Followed));
     }, (error) => {
-      // The server refused the read, for example while it deploys.
+      // The server refused the read, for example while it deploys. A failed read repeats itself, so it is let go.
+      this.stopWatching();
       this.setCaughtUp(false);
-      this.refusals = isRefusal(error) ? this.refusals + 1 : 0;
+      if (!isRefusal(error)) this.refusals = 0;
+      else if (this.mayCountRefusal) {
+        this.mayCountRefusal = false;
+        this.cleanups.push(this.deps.after(DENIED_EVERY_MS, () => { this.mayCountRefusal = true; }));
+        this.refusals++;
+      }
       if (this.refusals >= DENIED_AFTER) {
         // This device may no longer read these messages, so it keeps none. Unsent drafts live elsewhere and stay.
         this.refusals = 0;
@@ -270,8 +340,13 @@ class Copy implements DeviceCopy {
         void this.enqueue(() => this.fillAndWatch());
         return;
       }
-      this.cleanups.push(this.deps.after(this.refusals > 0 ? DENIED_RETRY_MS : RETRY_MS, () => this.watch()));
+      this.stopWatch = this.deps.after(RETRY_MS, () => this.watch());
     });
+  }
+
+  private stopWatching(): void {
+    this.stopWatch?.();
+    this.stopWatch = null;
   }
 
   private async receive(first: Followed): Promise<void> {
@@ -357,41 +432,47 @@ class Copy implements DeviceCopy {
 
   /** Throws the copy away. Whoever asks next fills it again. */
   private async startOver(): Promise<void> {
-    this.stopWatch?.();
-    this.stopWatch = null;
+    this.stopWatching();
     this.setCaughtUp(false);
+    // Damage another window has already repaired is not a reason to throw its copy away.
+    if (this.metaBytes && !await this.diskIsOurs()) return await this.readAgain();
     await this.deps.storage.clear();
     this.forget();
     this.meta = null;
     this.metaBytes = null;
-    this.damaged = false;
-    this.filling = false;
-    this.isLoaded = true;
+    this.loaded = this.indexed = Promise.resolve();
     this.changed();
   }
 
+  /** Whether the disk still holds what this copy last read or wrote. */
+  private async diskIsOurs(): Promise<boolean> {
+    return sameBytes(await this.deps.storage.get("meta", "meta"), this.metaBytes);
+  }
+
   private forget(): void {
+    // Re-reading can land on an older place than was already shown, for example when this window couldn't write.
+    if (this.meta?.filled && (!this.shown || reaches(this.meta.place, this.shown.place))) this.shown = this.meta;
     for (const table of this.tables.keys()) this.tables.set(table, new Table());
-    for (const map of [this.buckets, this.open, this.counts, this.homeOf, this.byGuid, this.unsaved]) map.clear();
+    for (const map of [this.buckets, this.open, this.counts, this.facts, this.byGuid, this.unsaved]) map.clear();
     this.index.clear();
     this.saved = null;
+    this.damaged = false;
+    this.filling = false;
     this.generation++;
   }
 
   private async readAgain(): Promise<void> {
-    this.stopWatch?.();
-    this.stopWatch = null;
-    this.forget();
-    this.metaBytes = await this.deps.storage.get("meta", "meta");
-    this.meta = this.metaBytes && await this.decode(this.metaBytes).then((value) => value as Meta, () => null);
-    if (this.meta?.format !== FORMAT) this.meta = null;
-    if (this.meta) {
-      await this.loadRows(this.meta);
-      await this.loadMessages();
-    }
-    this.filling = false;
-    if (this.damaged) await this.startOver();
+    if (this.meta && await this.diskIsOurs()) return;
+    this.stopWatching();
+    void this.load();
+    await this.settled();
     this.changed();
+  }
+
+  /** False while the copy is behind something it has already shown. */
+  private isCurrent(): boolean {
+    if (!this.meta?.filled || this.damaged) return false;
+    return !this.shown || this.shown.version !== this.meta.version || reaches(this.meta.place, this.shown.place);
   }
 
   /* ---------------------------------------------------------------- applying a change */
@@ -416,9 +497,9 @@ class Copy implements DeviceCopy {
         continue;
       }
       const row = change.row as MessageRow | null;
-      const home = this.homeOf.get(change.id);
+      const home = this.facts.get(change.id)?.conversationId;
       if (home !== undefined && home !== row?.conversationId) (await thread(home)).delete(change.id);
-      if (row) (await thread(row.conversationId)).set(change.id, row);
+      if (row) (await thread(row.conversationId)).set(change.id, withoutHtml(row));
       if (row?.gmail?.html !== undefined) html.set(change.id, row.gmail.html);
       else if (home !== undefined) html.set(change.id, null);
     }
@@ -449,7 +530,7 @@ class Copy implements DeviceCopy {
     const writes = await Promise.all([
       ...[...buckets].map(([key, bucket]) => this.write("rows", key, bucket.size > 0 ? [...bucket.values()] : null)),
       ...[...counts].map(([key, bucket]) => this.write("rows", `counts:${key}`, bucket.size > 0 ? Object.fromEntries(bucket) : null)),
-      ...[...threads].map(([id, rows]) => this.write("messages", id, rows.size > 0 ? [...rows.values()].map(withoutHtml) : null)),
+      ...[...threads].map(([id, rows]) => this.write("messages", id, rows.size > 0 ? [...rows.values()] : null)),
       ...[...html].map(([id, text]) => this.write("html", id, text)),
     ]);
     if (this.stopped) return;
@@ -504,6 +585,8 @@ class Copy implements DeviceCopy {
       this.metaBytes = current;
       // The other window follows the same log, so what it stored at a later place includes all of this.
       if (reaches(theirs.place, meta.place)) {
+        // And if it stored more than this, memory would no longer match the disk.
+        if (!reaches(meta.place, theirs.place)) throw new Replaced();
         this.unsaved.clear();
         return;
       }
@@ -513,7 +596,8 @@ class Copy implements DeviceCopy {
   /* ---------------------------------------------------------------- finding messages */
 
   private locate(row: MessageRow, index: (entry: Parameters<SearchIndex["put"]>[0]) => void, id = row._id): void {
-    this.homeOf.set(id, row.conversationId);
+    const { _id, _creationTime, conversationId, platform, accountId, guid, sender, replyCount } = row;
+    this.facts.set(id, { _id, _creationTime, conversationId, platform, accountId, guid, sender, replyCount });
     let homes = this.byGuid.get(row.guid);
     if (!homes) this.byGuid.set(row.guid, homes = new Set());
     homes.add(id);
@@ -526,29 +610,38 @@ class Copy implements DeviceCopy {
   }
 
   private lose(id: string): void {
-    this.homeOf.delete(id);
+    this.facts.delete(id);
     this.index.remove(id);
     // Ids of rows that are gone stay behind here; looking them up finds no home.
   }
 
-  /** A conversation's messages as stored, whole, with an email's page put back. */
+  /** A conversation's messages as stored. An email's page is stored apart and put back only for an answer (`withHtml`). */
   private async messagesOf(conversationId: string): Promise<[string, MessageRow][]> {
     const open = this.open.get(conversationId);
     if (open) return [...open.rows] as [string, MessageRow][];
     const count = this.counts.get(bucketOf(conversationId))?.get(conversationId) ?? 0;
     if (count === 0) return [];
-    const unsaved = this.unsaved.get(`messages\n${conversationId}`);
-    const bytes = unsaved ? unsaved.value : await this.deps.storage.get("messages", conversationId);
-    const rows = bytes && await this.decode(bytes).then((value) => value as MessageRow[], () => null);
-    if (!rows || rows.length !== count) throw new Damaged();
-    return await Promise.all(rows.map(async (row): Promise<[string, MessageRow]> => {
-      if (!row.gmail?.storedHtml) return [row._id, row];
-      const waiting = this.unsaved.get(`html\n${row._id}`);
-      const stored = waiting ? waiting.value : await this.deps.storage.get("html", row._id);
-      const html = stored && await this.decode(stored).then((value) => value as string, () => null);
-      if (typeof html !== "string") throw new Damaged();
-      const { storedHtml: _storedHtml, ...gmail } = row.gmail;
-      return [row._id, { ...row, gmail: { ...gmail, html } }];
+    const rows = await this.stored<MessageRow[]>("messages", conversationId);
+    if (rows.length !== count) throw new Damaged();
+    return rows.map((row) => [row._id, row]);
+  }
+
+  /** A record that must exist, as of the moment memory is at. */
+  private async stored<T>(store: string, key: string): Promise<T> {
+    const unsaved = this.unsaved.get(`${store}\n${key}`);
+    const bytes = unsaved ? unsaved.value : await this.deps.storage.get(store, key);
+    if (!unsaved && !await this.diskIsOurs()) throw new Replaced();
+    const value = bytes && await this.decode(bytes).then((decoded) => decoded as T, () => null);
+    if (value === null || value === undefined) throw new Damaged();
+    return value;
+  }
+
+  private async withHtml<T>(rows: readonly T[]): Promise<T[]> {
+    return await Promise.all(rows.map(async (row) => {
+      const { _id, gmail } = row as unknown as MessageRow;
+      if (!gmail?.storedHtml) return row;
+      const { storedHtml: _storedHtml, ...rest } = gmail;
+      return { ...row, gmail: { ...rest, html: await this.stored<string>("html", _id) } };
     }));
   }
 
@@ -576,40 +669,72 @@ class Copy implements DeviceCopy {
   private readonly source: RowSource = {
     get: async (table, id) => {
       if (table !== "comma_messages") return this.tables.get(table)!.rows.get(id) ?? null;
-      const home = this.homeOf.get(id);
+      const home = this.facts.get(id)?.conversationId;
       return home === undefined ? null : (await this.openConversation(home)).rows.get(id) ?? null;
     },
     find: async (table, index, fields, fixed) => {
       if (table !== "comma_messages") return this.tables.get(table)!.find(index, fields, fixed);
       if (index === "by_conversation_date") return (await this.openConversation(String(fixed[0]))).find(index, fields, fixed);
       await this.indexed;
-      const homes = new Set([...this.byGuid.get(String(fixed[fields.indexOf("guid")])) ?? []].map((id) => this.homeOf.get(id)).filter((home) => home !== undefined));
+      const homes = new Set(this.withGuid(fields, fixed).map((fact) => fact.conversationId));
       const found = await Promise.all([...homes].map(async (home) => (await this.openConversation(home)).find(index, fields, fixed)));
       return found.flat().sort((a, b) => a._creationTime - b._creationTime);
     },
-    has: (table, id) => table === "comma_messages" ? this.homeOf.has(id) : this.tables.get(table)!.rows.has(id),
+    has: (table, id) => table === "comma_messages" ? this.facts.has(id) : this.tables.get(table)!.rows.has(id),
     url: (storageId) => (this.tables.get(URLS)!.rows.get(storageId)?.url as string | null | undefined) ?? null,
+  };
+
+  private withGuid(fields: readonly string[], fixed: readonly unknown[]): (Row & { conversationId: string })[] {
+    return [...this.byGuid.get(String(fixed[fields.indexOf("guid")])) ?? []].map((id) => this.facts.get(id))
+      .filter((fact) => fact !== undefined).filter((fact) => fields.every((field, i) => fact[field] === fixed[i]))
+      .sort((a, b) => a._creationTime - b._creationTime);
+  }
+
+  /** For lists: a message found by its guid is only its facts, so a list never opens a conversation. */
+  private readonly listSource: RowSource = {
+    ...this.source,
+    find: async (table, index, fields, fixed) => {
+      if (table !== "comma_messages" || index === "by_conversation_date") return await this.source.find(table, index, fields, fixed);
+      await this.indexed;
+      return this.withGuid(fields, fixed);
+    },
   };
 
   /* ---------------------------------------------------------------- answering */
 
   private readonly ctx = localContext(this.source) as unknown as Parameters<typeof views.conversationsPage>[0];
+  private readonly listCtx = localContext(this.listSource) as unknown as Parameters<typeof views.conversationsPage>[0];
 
   async ask(question: Question): Promise<Answer> {
     for (;;) {
       const generation = this.generation;
-      let value: unknown;
-      let complete = this.meta?.filled === true;
       try {
-        value = await this.answer(question);
+        const value = await this.answer(question);
+        if (generation === this.generation) return { value, complete: this.isCurrent() };
       } catch (error) {
-        if (!(error instanceof Damaged)) throw error;
-        complete = false;
-        value = question.ask === "messages" ? { rows: [], done: false }
+        if (error instanceof Replaced) {
+          await this.enqueue(() => this.readAgain());
+          void this.enqueue(() => this.fillAndWatch());
+          if (!this.stopped) continue;
+        } else if (error instanceof Damaged) {
+          // While this window stores a change, the disk is a step ahead of memory. In the queue nothing is being stored.
+          let damaged = false;
+          await this.enqueue(async () => {
+            try {
+              await this.answer(question);
+            } catch (again) {
+              if (!(again instanceof Damaged)) throw again;
+              damaged = true;
+              await this.startOver();
+              void this.enqueue(() => this.fillAndWatch());
+            }
+          });
+          if (!damaged && !this.stopped) continue;
+        } else throw error;
+        const nothing = question.ask === "messages" ? { rows: [], done: false }
           : question.ask === "search" ? { rows: [], total: 0, conversationIds: [] } : question.ask === "conversation" ? null : [];
-        void this.enqueue(async () => { throw new Damaged(); });
+        return { value: nothing, complete: false };
       }
-      if (generation === this.generation) return { value, complete: complete && this.meta?.filled === true && !this.damaged };
     }
   }
 
@@ -619,19 +744,19 @@ class Copy implements DeviceCopy {
     if (this.saved && question.ask === "emailThreads") return this.overlaid(this.saved.emailThreads);
     await this.loaded;
     switch (question.ask) {
-      case "conversations": return this.overlaid((await views.conversationsPage(this.ctx, all)).page);
-      case "emailThreads": return this.overlaid((await views.emailThreadsPage(this.ctx, all)).page);
+      case "conversations": return this.overlaid((await views.conversationsPage(this.listCtx, all)).page);
+      case "emailThreads": return this.overlaid((await views.emailThreadsPage(this.listCtx, all)).page);
       case "conversation": {
-        const row = await views.conversationById(this.ctx, question.conversationId);
+        const row = await views.conversationById(this.listCtx, question.conversationId);
         return row && this.overlaid([row])[0];
       }
       case "messages": {
         const { page, isDone } = await views.messagesPage(this.ctx, question.conversationId, { ...all, numItems: question.count });
-        return { rows: page, done: isDone };
+        return { rows: await this.withHtml(page), done: isDone };
       }
       case "window": {
         const { ask: _ask, ...args } = question;
-        return await views.messageWindowRows(this.ctx, args);
+        return await this.withHtml(await views.messageWindowRows(this.ctx, args));
       }
       case "search": {
         await this.indexed;
@@ -642,7 +767,7 @@ class Copy implements DeviceCopy {
           const row = await this.source.get("comma_messages", entry.id);
           return row && await views.withSenderNames(this.ctx, row as never, read);
         }));
-        return { rows: rows.filter((row) => row !== null), total, conversationIds };
+        return { rows: await this.withHtml(rows.filter((row) => row !== null)), total, conversationIds };
       }
     }
   }
@@ -684,7 +809,7 @@ class Copy implements DeviceCopy {
     this.saveViewsSoon = null;
     if (!this.meta?.filled || this.unsaved.size > 0 || this.saved) return;
     const all: PaginationOptions = { numItems: Number.MAX_SAFE_INTEGER - 1, cursor: null };
-    const [conversations, emailThreads] = [await views.conversationsPage(this.ctx, all), await views.emailThreadsPage(this.ctx, all)];
+    const [conversations, emailThreads] = [await views.conversationsPage(this.listCtx, all), await views.emailThreadsPage(this.listCtx, all)];
     const write = await this.write("meta", "views", { place: this.meta.place, conversations: conversations.page, emailThreads: emailThreads.page });
     await this.deps.storage.commit([write], { store: "meta", key: "meta", value: this.metaBytes }).catch(() => false);
   }
@@ -724,7 +849,7 @@ class Copy implements DeviceCopy {
   /* ---------------------------------------------------------------- status */
 
   status(): CopyStatus {
-    return { loaded: this.isLoaded, filled: this.meta?.filled === true && !this.damaged, caughtUp: this.caughtUp };
+    return { loaded: this.isLoaded, filled: this.isCurrent(), caughtUp: this.caughtUp };
   }
 
   onStatus(run: () => void): () => void {
@@ -743,9 +868,12 @@ class Copy implements DeviceCopy {
   }
 
   async idle(): Promise<void> {
-    for (let queue = this.queue; ; queue = this.queue) {
+    while (!this.stopped) {
+      const queue = this.queue;
       await queue;
-      if (queue === this.queue) return;
+      if (queue !== this.queue) continue;
+      if (this.retrying === 0 || !this.deps.server.connected()) return;
+      await this.wait(RETRY_MS);
     }
   }
 

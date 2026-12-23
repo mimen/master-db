@@ -40,17 +40,18 @@ function world(random: () => number = () => 0.5) {
   /** Every moment a device was told about, as the server's own answers looked then, in order. */
   const moments: Record<string, string>[] = [];
   const tracked: Question[] = [{ ask: "conversations" }];
-  const moment = async () => Object.fromEntries(await Promise.all(tracked.map(async (question) => [JSON.stringify(question), JSON.stringify(seen(await serverSays({ me }, question)))] as const)));
+  const moment = async () => Object.fromEntries(await Promise.all(tracked.map(async (question) => [JSON.stringify(question), textOf(await serverSays({ me }, question))] as const)));
 
   /** One device's connection. `late` keeps some answers back and delivers them after newer ones. */
   const connect = (late = false) => {
     const watches = new Map<number, { name: string; args: Record<string, unknown>; onValue: (value: unknown) => void; onError: (error: Error) => void; last: string | null }>();
     const listeners = new Set<() => void>();
     let next = 0;
-    const state = { late, up: true, fail: 0, refuse: null as string | null, denied: false, held: [] as (() => void)[], push: async () => {} };
+    const state = { late, fills: 0, up: true, fail: 0, refuse: null as string | null, denied: false, held: [] as (() => void)[], push: async () => {} };
     const query = async (name: string, args: Record<string, unknown>) => {
       if (!state.up || state.fail-- > 0) throw new Error("no connection");
       if (state.denied) throw new Error("Unauthorized");
+      if (name === "comma/copy:fill") state.fills++;
       state.fail = Math.max(0, state.fail);
       const ask = async () => JSON.parse(JSON.stringify(await me.query(makeFunctionReference(name) as FunctionReference<"query">, args))) as unknown;
       if (name !== "comma/copy:follow") return await ask();
@@ -162,6 +163,9 @@ async function serverSays({ me }: Pick<World, "me">, question: Question): Promis
   }
 }
 const seen = (value: unknown) => JSON.parse(JSON.stringify(value, (key, inner: unknown) => key === "historyId" ? undefined : inner)) as unknown;
+/** The same answer always gives the same text, whatever order its fields are in. */
+const textOf = (value: unknown) => JSON.stringify(seen(value), (_, inner: unknown) => inner !== null && typeof inner === "object" && !Array.isArray(inner)
+  ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1))) : inner);
 
 async function quiet(copy: DeviceCopy) {
   for (let i = 0; i < 2_000; i++) {
@@ -300,8 +304,8 @@ function watchScreen(w: World, copy: DeviceCopy) {
     let shown = -1;
     return copy.follow(question, (answer) => {
       if (!answer.complete) return;
-      const text = JSON.stringify(seen(answer.value));
-      const at = w.moments.findLastIndex((moment) => moment[key] === text);
+      const text = textOf(answer.value);
+      const at = w.moments.map((moment) => moment[key]).lastIndexOf(text);
       if (at < 0) wrong.push(`${key} showed what the server never said: ${text.slice(0, 160)}`);
       else if (at < shown) wrong.push(`${key} went back from moment ${shown} to ${at}`);
       else shown = Math.max(shown, w.moments.findIndex((moment, i) => i >= shown && moment[key] === text));
@@ -438,9 +442,9 @@ describe("the device copy ends where the server is", () => {
   test("a new message doesn't reopen every conversation on the list", async () => {
     const w = world(rng(8));
     const { does, chats, sent } = life(w, rng(8));
-    for (let i = 0; i < 70; i++) await does.chat();
+    for (let i = 0; i < 170; i++) await does.chat();
     for (let i = 0; i < 6; i++) await does.mail();
-    expect(chats.filter((chat) => chat.group).length).toBeGreaterThan(12);
+    expect(chats.filter((chat) => chat.group).length).toBeGreaterThan(40);
     const window = disk().open();
     const net = w.connect();
     const copy = await start(w, window.storage, net.server);
@@ -460,5 +464,41 @@ describe("the device copy ends where the server is", () => {
     stop();
     stopMail();
     copy.stop();
+  }, 30_000);
+
+  test("a window that hears of a change after another window stored it reads the disk again, and never fills again", async () => {
+    const w = world(rng(11));
+    const { does, chats, sent } = life(w, rng(11));
+    for (let i = 0; i < 12; i++) await does.chat();
+    const stored = disk();
+    const windows = [stored.open(), stored.open()] as const;
+    const nets = [w.connect(), w.connect()] as const;
+    const first = await start(w, windows[0].storage, nets[0].server);
+    await nets[0].push();
+    await quiet(first);
+    const second = await start(w, windows[1].storage, nets[1].server);
+    await nets[1].push();
+    await quiet(second);
+    nets[0].fills = nets[1].fills = 0;
+    for (let i = 0; i < 8; i++) {
+      await does.message();
+      const { chat, text } = sent[sent.length - 1]!;
+      expect(chats).toContain(chat);
+      const [ahead, behind] = i % 2 ? [1, 0] as const : [0, 1] as const;
+      const copies = [first, second] as const;
+      await nets[ahead].push();
+      await quiet(copies[ahead]);
+      // The user opens it in the window that hasn't heard yet.
+      const question: Question = { ask: "messages", conversationId: chat.id, count: 5 };
+      expect((await copies[behind].ask(question)).complete).toBe(true);
+      await nets[behind].push();
+      await quiet(copies[behind]);
+      for (const copy of copies) expect(JSON.stringify((await copy.ask(question)).value)).toContain(text);
+    }
+    expect({ cleared: windows[0].cleared + windows[1].cleared, fills: nets[0].fills + nets[1].fills }).toEqual({ cleared: 0, fills: 0 });
+    await expectSame(w, first);
+    await expectSame(w, second);
+    first.stop();
+    second.stop();
   }, 30_000);
 });
