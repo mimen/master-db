@@ -533,6 +533,9 @@ const editScheduledPayload = v.object({
 });
 const cancelScheduledPayload = v.object({ kind: v.literal("cancelScheduled"), bbId: v.number() });
 
+/** An additional file carried on a multi-file Slack attachment command, already in Convex storage. */
+export const extraAttachment = v.object({ storageId: v.id("_storage"), filename: v.string(), mimeType: v.string() });
+
 /** Kinds every messaging platform executes. */
 export const coreMessagingPayload = v.union(
   sendPayload,
@@ -544,7 +547,7 @@ export const coreMessagingPayload = v.union(
   renamePayload,
   schedulePayload,
   v.object({ kind: v.literal("createChat"), addresses: v.array(v.string()), text: v.string(), service: v.optional(v.union(v.literal("iMessage"), v.literal("SMS"))) }),
-  v.object({ kind: v.literal("sendAttachment"), storageId: v.id("_storage"), filename: v.string(), mimeType: v.string(), caption: v.optional(v.string()), isAudioMessage: v.boolean() }),
+  v.object({ kind: v.literal("sendAttachment"), storageId: v.id("_storage"), filename: v.string(), mimeType: v.string(), caption: v.optional(v.string()), isAudioMessage: v.boolean(), extraFiles: v.optional(v.array(extraAttachment)) }),
   v.object({ kind: v.literal("typing"), active: v.boolean(), expiresAt: v.number() }),
 );
 
@@ -692,7 +695,8 @@ const messageResult = <K extends string>(kind: K) => v.object({ kind: v.literal(
 export const commandResult = v.union(
   messageResult("send"), v.object({ kind: v.literal("send"), guid: v.string(), slack: slackMessage }),
   v.object({ kind: v.literal("send"), guid: v.string(), gmail: gmailMessageValue }),
-  v.object({ kind: v.literal("sendEmail"), guid: v.string(), gmail: gmailMessageValue }), messageResult("sendContact"), messageResult("sendAttachment"), messageResult("createFaceTimeLink"),
+  v.object({ kind: v.literal("sendEmail"), guid: v.string(), gmail: gmailMessageValue }), messageResult("sendContact"), messageResult("sendAttachment"),
+  v.object({ kind: v.literal("sendAttachment"), ok: v.literal(true), guid: v.optional(v.string()), slack: v.optional(slackMessage) }), messageResult("createFaceTimeLink"),
   v.object({ kind: v.literal("createChat"), conversationId: v.optional(v.id("comma_conversations")), chatGuid: v.string(), service: v.union(v.literal("iMessage"), v.literal("SMS")), isGroup: v.boolean(), participants: v.array(v.string()), message: commandMessage }),
   v.object({ kind: v.literal("schedule"), scheduled: commandScheduled }),
   v.object({ kind: v.literal("editScheduled"), scheduled: commandScheduled }),

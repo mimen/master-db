@@ -38,6 +38,19 @@ export class FakeSlack {
   keepsMetadata = true;
   /** What files.slack.com serves, by URL. Any other URL, or a wrong token, gets Slack's sign-in page, as Slack answers. */
   readonly files = new Map<string, { bytes: Uint8Array<ArrayBuffer>; type: string }>();
+  /** Files staged via files.getUploadURLExternal and POSTed to files.slack.com/upload/v1/<id>. */
+  readonly uploadedFiles = new Map<string, {
+    id: string;
+    filename: string;
+    length: number;
+    uploaded?: { bytes: Uint8Array<ArrayBuffer>; contentType: string | null; hadAuth: boolean };
+    raw?: Record<string, unknown>;
+  }>();
+  /** When true, files.completeUploadExternal omits `shares` so callers fall back to files.info. */
+  omitCompleteShares = false;
+  /** Optional hook to fail a specific external file upload POST. */
+  failUpload?: (fileId: string, filename: string) => Response | Error | null;
+  private nextFileSeq = 0;
   private clock = 1_800_000_000;
 
   /** A ts after every other this fake has made, as Slack's are. */
@@ -136,6 +149,67 @@ export class FakeSlack {
       this.marks.set(params.channel!, params.ts ?? "");
       return { ok: true };
     },
+    "files.getUploadURLExternal": (params) => {
+      const filename = params.filename;
+      const length = Number(params.length);
+      if (!filename || !Number.isInteger(length) || length <= 0) return { ok: false, error: "invalid_arguments" };
+      const id = `F${++this.nextFileSeq}`;
+      const upload_url = `https://files.slack.com/upload/v1/${id}`;
+      this.uploadedFiles.set(id, { id, filename, length });
+      return { ok: true, upload_url, file_id: id };
+    },
+    "files.completeUploadExternal": (params) => {
+      const channel = this.channels.get(params.channel_id ?? "");
+      if (!channel) return { ok: false, error: "channel_not_found" };
+      let items: Array<{ id?: string; title?: string }>;
+      try {
+        items = JSON.parse(params.files ?? "[]") as Array<{ id?: string; title?: string }>;
+      } catch {
+        return { ok: false, error: "invalid_arguments" };
+      }
+      if (!Array.isArray(items) || items.length === 0) return { ok: false, error: "invalid_arguments" };
+      const ts = this.nextTs();
+      const scope = channel.type === "channel" ? "public" : "private";
+      const shareEntry = { ts, ...(params.thread_ts ? { thread_ts: params.thread_ts } : {}) };
+      const fullFiles: Record<string, unknown>[] = [];
+      for (const item of items) {
+        const entry = item.id ? this.uploadedFiles.get(item.id) : undefined;
+        if (!entry?.uploaded) return { ok: false, error: "file_not_found" };
+        const mimetype = entry.uploaded.contentType ?? "application/octet-stream";
+        const url = `https://files.slack.com/files-pri/${TEAM.id}-${entry.id}/${entry.filename}`;
+        this.files.set(url, { bytes: new Uint8Array(entry.uploaded.bytes), type: mimetype });
+        const raw: Record<string, unknown> = {
+          id: entry.id,
+          name: entry.filename,
+          title: item.title ?? entry.filename,
+          mimetype,
+          size: entry.uploaded.bytes.byteLength,
+          url_private: url,
+          shares: { [scope]: { [channel.id]: [shareEntry] } },
+        };
+        entry.raw = raw;
+        fullFiles.push(raw);
+      }
+      channel.messages.push({
+        ts,
+        user: MILAD,
+        text: params.initial_comment ?? "",
+        subtype: "file_share",
+        ...(params.thread_ts ? { thread_ts: params.thread_ts } : {}),
+        files: fullFiles,
+      });
+      const files = this.omitCompleteShares
+        ? fullFiles.map((file) => {
+          const { shares: _shares, ...rest } = file;
+          return rest;
+        })
+        : fullFiles;
+      return { ok: true, files };
+    },
+    "files.info": (params) => {
+      const entry = this.uploadedFiles.get(params.file ?? "");
+      return entry?.raw ? { ok: true, file: entry.raw } : { ok: false, error: "file_not_found" };
+    },
     "search.messages": (params) => {
       const from = /^from:<@(\w+)>/.exec(params.query ?? "")?.[1];
       const mentioned = /^<@(\w+)>/.exec(params.query ?? "")?.[1];
@@ -172,7 +246,12 @@ export class FakeSlack {
 
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
-    if (url.host === "files.slack.com") return this.download(url, new Headers(init?.headers).get("Authorization"));
+    if (url.host === "files.slack.com") {
+      if ((init?.method ?? "GET").toUpperCase() === "POST" && url.pathname.startsWith("/upload/v1/")) {
+        return await this.upload(url, init);
+      }
+      return this.download(url, new Headers(init?.headers).get("Authorization"));
+    }
     if (url.host !== "slack.com") throw new Error(`FakeSlack: unexpected fetch to ${url.href}`);
     const method = url.pathname.replace(/^\/api\//, "");
     const params = Object.fromEntries(new URLSearchParams(String(init?.body ?? "")));
@@ -195,6 +274,29 @@ export class FakeSlack {
     const url = `https://files.slack.com/files-pri/${TEAM.id}-${id}/${name}`;
     this.files.set(url, { bytes: new Uint8Array(bytes).fill(1), type });
     return { id, name, mimetype: type, size: bytes, url_private: url, ...fields };
+  }
+
+  private async upload(url: URL, init?: RequestInit): Promise<Response> {
+    const fileId = url.pathname.slice("/upload/v1/".length);
+    const headers = new Headers(init?.headers);
+    const auth = headers.get("Authorization");
+    this.calls.push({ method: "files.upload", params: { file_id: fileId, url: url.href }, token: auth?.replace(/^Bearer /, "") ?? null });
+    const entry = this.uploadedFiles.get(fileId);
+    if (!entry) return new Response("not found", { status: 404 });
+    const forced = this.failUpload?.(fileId, entry.filename);
+    if (forced instanceof Error) throw forced;
+    if (forced instanceof Response) return forced;
+    const raw = init?.body instanceof Blob
+      ? new Uint8Array(await init.body.arrayBuffer())
+      : init?.body instanceof ArrayBuffer
+        ? new Uint8Array(init.body)
+        : ArrayBuffer.isView(init?.body)
+          ? new Uint8Array(init.body.buffer, init.body.byteOffset, init.body.byteLength)
+          : new TextEncoder().encode(String(init?.body ?? ""));
+    const bytes = new Uint8Array(new ArrayBuffer(raw.byteLength));
+    bytes.set(raw);
+    entry.uploaded = { bytes, contentType: headers.get("Content-Type"), hadAuth: auth !== null };
+    return new Response(`OK - ${bytes.byteLength}`, { status: 200 });
   }
 
   private download(url: URL, auth: string | null): Response {

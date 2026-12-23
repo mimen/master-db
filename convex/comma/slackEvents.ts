@@ -89,7 +89,7 @@ export function parseSlackMessage(raw: unknown): SlackMessage | null {
 const count = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 
 /** A deleted file is a tombstone with nothing to show. A Slack Connect file Slack won't share has no URLs. */
-function parseSlackFile(raw: unknown): SlackFile[] {
+export function parseSlackFile(raw: unknown): SlackFile[] {
   if (!isObject(raw) || !text(raw.id) || raw.mode === "tombstone") return [];
   const fields = {
     name: text(raw.name) || text(raw.title), mimeType: text(raw.mimetype), size: count(raw.size), width: count(raw.original_w),

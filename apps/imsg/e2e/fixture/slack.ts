@@ -42,7 +42,9 @@ type Conversation = { key: string; ref: SlackConversationRef; name: string; foll
 
 const keyOf = (ref: SlackConversationRef) => `slack:${ref.type === "im" ? "D1" : slack.conversationKey(ref).replace(/^ch:/, "")}`;
 
-export function createSlackFixture(receipts: Map<string, Receipt>) {
+type StoredUpload = { bytes: Blob; filename?: string; mimeType?: string };
+
+export function createSlackFixture(receipts: Map<string, Receipt>, uploadOf?: (storageId: string) => StoredUpload | undefined) {
   let conversations = new Map<string, Conversation>();
   /** The next send posts, then its answer is lost; the check finds it after this many ms. */
   let loseNextAnswer: number | null = null;
@@ -93,7 +95,7 @@ export function createSlackFixture(receipts: Map<string, Receipt>) {
   const view = (conversation: Conversation) => {
     const last = shown(conversation.rows).sort((a, b) => b.dateCreated - a.dateCreated)[0];
     const lastMessage = last ? { guid: last.guid, text: last.text, dateCreated: last.dateCreated, isFromMe: last.isFromMe,
-      senderName: last.isFromMe ? null : (last.sender ?? SAM).name, hasAttachments: false, ...(last.mentionsMe ? { mentionsMe: true } : {}) } : undefined;
+      senderName: last.isFromMe ? null : (last.sender ?? SAM).name, hasAttachments: (last.files?.length ?? 0) > 0, ...(last.mentionsMe ? { mentionsMe: true } : {}) } : undefined;
     const lastMessageAt = last?.dateCreated ?? 0;
     const { ref } = conversation;
     const kind = slack.kind(ref);
@@ -145,6 +147,51 @@ export function createSlackFixture(receipts: Map<string, Receipt>) {
         }, checkAfter);
         timers.add(timer);
         return receipt(clientKey, { status: "unknown", error: "The operation timed out." });
+      }
+      case "sendAttachment": {
+        const items = [
+          { storageId: payload.storageId, filename: payload.filename, mimeType: payload.mimeType },
+          ...(payload.extraFiles ?? []),
+        ];
+        const ts = nextTs();
+        const guid = slack.messageGuid(conversation.ref.channel, ts);
+        const text = payload.caption?.trim() ?? "";
+        const files = items.map((item, index) => {
+          const upload = uploadOf?.(item.storageId);
+          const totalBytes = upload?.bytes.size ?? 1024;
+          const url = upload ? `/__fixture/media/${item.storageId}` : undefined;
+          return slackFile(guid, `U${index + 1}-${item.storageId}`, item.filename, item.mimeType, totalBytes, {
+            ...(item.mimeType.startsWith("image/") ? { width: 1200, height: 900 } : {}),
+            ...(url ? { url } : {}),
+          });
+        });
+        conversation.rows = [
+          ...conversation.rows,
+          { guid, text, isFromMe: true, dateCreated: at(ts), edited: false, retracted: false, clientKey, reactions: [], files },
+        ];
+        if (conversation.ref.type === "thread") conversation.following = true;
+        const threadTs = conversation.ref.type === "thread" ? conversation.ref.threadTs : undefined;
+        const slackMessage = {
+          ts,
+          user: MILAD,
+          text,
+          clientKey,
+          ...(threadTs ? { threadTs } : {}),
+          files: files.map((file, index) => ({
+            id: `U${index + 1}-${items[index]!.storageId}`,
+            name: file.filename,
+            mimeType: file.mimeType,
+            size: file.totalBytes,
+            ...(file.width ? { width: file.width } : {}),
+            ...(file.height ? { height: file.height } : {}),
+            ...(file.originalUrl ? { url: file.originalUrl } : {}),
+          })),
+        };
+        return receipt(clientKey, {
+          status: "sent",
+          result: { kind: "sendAttachment", ok: true, guid, slack: slackMessage },
+          resultGuid: guid,
+        });
       }
       case "react": {
         const emoji = keyEmoji(payload.reaction);

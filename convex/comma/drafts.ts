@@ -1,12 +1,21 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 
+import { support } from "../../apps/imsg/shared/platform-profile";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { draftListItem, type DraftAttachment } from "../schema/comma/validators";
 
+import { sendRoute } from "./conversationIdentity";
 import { type ConversationRef, findConversation } from "./conversationLookup";
+import { profileRoute } from "./routeSupport";
+
+/** Refuses attachments on a conversation whose platform profile does not support them. */
+export function assertDraftAttachmentsSupported(conversation: Doc<"comma_conversations">): void {
+  const supported = support(profileRoute(sendRoute(conversation), conversation.isGroup), "attachments");
+  if (!supported?.ok) throw new ConvexError(supported?.reason ?? "Attachments are not supported in this conversation");
+}
 
 async function draftFor(ctx: QueryCtx, conversationId: Id<"comma_conversations">): Promise<Doc<"comma_drafts"> | null> {
   return await ctx.db
@@ -80,6 +89,7 @@ export const prepareDraft = internalMutation({
   handler: async (ctx, { text, note, attachments = [], force, ...to }) => {
     if (!text.trim() && attachments.length === 0) throw new Error("A draft needs text or an attachment");
     const conversationId = await requireConversation(ctx, to);
+    if (attachments.length > 0) assertDraftAttachmentsSupported((await ctx.db.get(conversationId))!);
     const written = await writeAgentDraft(ctx, conversationId, { text, note, attachments: await recordedAttachments(ctx, attachments), force });
     if (!written) throw new Error("The conversation has an unsent draft the user wrote. Pass force to replace it.");
     return { conversationId, ...written };
@@ -118,6 +128,10 @@ export async function recordedAttachments(ctx: QueryCtx, storageIds: Id<"_storag
 export async function writeAgentDraft(ctx: MutationCtx, conversationId: Id<"comma_conversations">, { text, note, attachments, force, chatId }: {
   text: string; note?: string; attachments: DraftAttachment[]; force?: boolean; chatId?: Id<"comma_agent_chats">;
 }): Promise<{ draftId: Id<"comma_drafts">; replaced: boolean } | null> {
+  if (attachments.length > 0) {
+    const conversation = await ctx.db.get(conversationId);
+    if (conversation) assertDraftAttachmentsSupported(conversation);
+  }
   const existing = await draftFor(ctx, conversationId);
   if (existing && existing.source !== "agent" && existing.text.trim() && !force) return null;
   const fields = {

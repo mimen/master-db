@@ -175,9 +175,9 @@ export const IMESSAGE_PROFILE = {
 } satisfies PlatformProfile;
 
 /** What Comma runs on Slack. */
-const SLACK_LIVE: readonly Feature[] = ["send", "react", "emojiReact", "reply", "edit", "unsend", "schedule"];
+const SLACK_LIVE: readonly Feature[] = ["send", "react", "emojiReact", "reply", "edit", "unsend", "schedule", "attachments"];
 /** What Slack has that Comma does not run yet. The rest Slack lacks. */
-const SLACK_SOON: readonly Feature[] = ["mentions", "attachments"];
+const SLACK_SOON: readonly Feature[] = ["mentions"];
 
 /** Milad's Slack workspace, as Milad through a user token. */
 export const SLACK_PROFILE: PlatformProfile = {

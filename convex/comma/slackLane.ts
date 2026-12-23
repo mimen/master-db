@@ -16,7 +16,8 @@ import { messageKey } from "./reactions";
 import { applyReaction } from "./reactionStore";
 import { slackApi, SlackApiError, type SlackParams } from "./slackApi";
 import { slackToken } from "./slackAuth";
-import { COMMA_SEND_EVENT, parseSlackMessage, retractSlackMessage, type SlackMessage } from "./slackEvents";
+import { COMMA_SEND_EVENT, parseSlackFile, parseSlackMessage, retractSlackMessage, type SlackMessage } from "./slackEvents";
+import { isSlackFileUrl } from "./slackFiles";
 import { slackRefOf, writeSlackBatch } from "./slackSync";
 
 /**
@@ -86,6 +87,25 @@ export function slackNameEmoji(name: string): string {
   return SLACK_NAME_EMOJI[base === "thumbsup" ? "+1" : base === "thumbsdown" ? "-1" : base] ?? `:${base}:`;
 }
 
+type ShareEntry = { ts?: unknown; thread_ts?: unknown };
+
+/** Finds the message ts Slack recorded for sharing this file into `channel` (and `threadTs`, when threaded). */
+function shareTsIn(rawFile: unknown, channel: string, threadTs?: string): string | undefined {
+  if (typeof rawFile !== "object" || rawFile === null) return undefined;
+  const shares = (rawFile as { shares?: unknown }).shares;
+  if (typeof shares !== "object" || shares === null) return undefined;
+  const buckets = shares as { private?: Record<string, unknown>; public?: Record<string, unknown> };
+  const entries = [
+    ...(Array.isArray(buckets.private?.[channel]) ? buckets.private[channel] : []),
+    ...(Array.isArray(buckets.public?.[channel]) ? buckets.public[channel] : []),
+  ].filter((entry): entry is ShareEntry => typeof entry === "object" && entry !== null && typeof (entry as ShareEntry).ts === "string");
+  if (threadTs) {
+    const matched = entries.find((entry) => entry.thread_ts === threadTs) ?? entries.find((entry) => entry.thread_ts === undefined);
+    return matched ? (matched.ts as string) : undefined;
+  }
+  return entries[0]?.ts as string | undefined;
+}
+
 export async function executeSlack(ctx: ActionCtx, row: OutboxRow): Promise<CommandResult> {
   const { route, payload } = row;
   if (route?.platform !== "slack") throw new NotSentError("Not a Slack command");
@@ -106,6 +126,82 @@ export async function executeSlack(ctx: ActionCtx, row: OutboxRow): Promise<Comm
       const user = message?.user ?? await ctx.runQuery(internal.comma.slackSync.accountSelf, { accountId: route.accountId });
       const sent = { ...message, ts, user, text: message?.text ?? text, ...(threadTs ? { threadTs } : {}), clientKey: row.clientKey };
       return { kind: "send", guid: slack.messageGuid(channel, ts), slack: sent };
+    }
+    case "sendAttachment": {
+      const files = [
+        { storageId: payload.storageId, filename: payload.filename, mimeType: payload.mimeType },
+        ...(payload.extraFiles ?? []),
+      ];
+      // Phase 1: read every blob from Convex storage before touching Slack, so nothing sends partially.
+      const blobs: { filename: string; mimeType: string; blob: Blob }[] = [];
+      for (const file of files) {
+        const blob = await ctx.storage.get(file.storageId);
+        if (!blob || blob.size === 0) throw new NotSentError(`Attachment ${file.filename} is missing or empty`);
+        blobs.push({ filename: file.filename, mimeType: file.mimeType, blob });
+      }
+      // Phase 2: upload every file to Slack before sharing any of them to the channel.
+      const uploaded: { fileId: string; filename: string }[] = [];
+      for (const { filename, mimeType, blob } of blobs) {
+        try {
+          const ticket = await slackApi<{ upload_url?: string; file_id?: string }>(
+            "files.getUploadURLExternal",
+            { filename, length: blob.size },
+            token,
+          );
+          if (!ticket.file_id || !ticket.upload_url || !isSlackFileUrl(ticket.upload_url)) {
+            throw new Error("Slack returned an invalid upload URL");
+          }
+          const response = await fetch(ticket.upload_url, {
+            method: "POST",
+            headers: { "Content-Type": mimeType || "application/octet-stream" },
+            body: blob,
+          });
+          if (!response.ok) throw new Error(`Slack file upload failed: http_${response.status}`);
+          uploaded.push({ fileId: ticket.file_id, filename });
+        } catch (error) {
+          throw new NotSentError(error instanceof Error ? error.message : String(error));
+        }
+      }
+      // Phase 3: share all uploaded files atomically in one Slack message.
+      const trimmedCaption = payload.caption?.trim() ?? "";
+      const caption = trimmedCaption ? escapeMrkdwn(trimmedCaption) : undefined;
+      const completed = await call<{ files?: unknown[] }>("files.completeUploadExternal", {
+        files: JSON.stringify(uploaded.map(({ fileId, filename }) => ({ id: fileId, title: filename }))),
+        channel_id: channel,
+        ...(route.threadTs ? { thread_ts: route.threadTs } : {}),
+        ...(caption ? { initial_comment: caption } : {}),
+      }, token);
+      // Phase 4: extract the share ts and parsed files; fall back once to files.info without ever turning a confirmed share into unknown.
+      const rawFiles = Array.isArray(completed?.files) ? completed.files : [];
+      let ts = rawFiles.map((file) => shareTsIn(file, channel, route.threadTs)).find((found) => found !== undefined);
+      const parsedFiles = rawFiles.flatMap(parseSlackFile);
+      if (!ts && uploaded[0]) {
+        try {
+          const info = await slackApi<{ file?: unknown }>("files.info", { file: uploaded[0].fileId }, token);
+          ts = shareTsIn(info.file, channel, route.threadTs);
+          if (info.file) {
+            const [enriched] = parseSlackFile(info.file);
+            if (enriched) {
+              const idx = parsedFiles.findIndex((file) => file.id === enriched.id);
+              if (idx >= 0) parsedFiles[idx] = { ...parsedFiles[idx], ...enriched };
+              else parsedFiles.push(enriched);
+            }
+          }
+        } catch {
+          // Confirmed share; ignore lookup errors so the send stays sent.
+        }
+      }
+      if (!ts) return { kind: "sendAttachment", ok: true };
+      const user = await ctx.runQuery(internal.comma.slackSync.accountSelf, { accountId: route.accountId });
+      const sent: SlackMessage = {
+        ts,
+        user,
+        text: caption ?? "",
+        ...(route.threadTs ? { threadTs: route.threadTs } : {}),
+        clientKey: row.clientKey,
+        ...(parsedFiles.length ? { files: parsedFiles } : {}),
+      };
+      return { kind: "sendAttachment", ok: true, guid: slack.messageGuid(channel, ts), slack: sent };
     }
     case "react": {
       const emoji = keyEmoji(payload.reaction);
@@ -160,6 +256,9 @@ export async function applySlackResult(ctx: MutationCtx, row: OutboxRow): Promis
     case "send":
       if (result?.kind === "send" && "slack" in result) await landSlackSend(ctx, route.accountId, conversationId, result.slack);
       return;
+    case "sendAttachment":
+      if (result?.kind === "sendAttachment" && "slack" in result && result.slack) await landSlackSend(ctx, route.accountId, conversationId, result.slack);
+      return;
     case "react": {
       const emoji = keyEmoji(payload.reaction);
       await applyReaction(ctx, {
@@ -193,23 +292,45 @@ const LAST_CHECK_MS = 2 * 60_000;
 /** How far before its enqueue a send's message may be dated, for clock skew between Convex and Slack. */
 const SKEW_MS = 60_000;
 
-/** Schedules the check for a Slack send that ended unknown. Every other row passes through. */
+/** Schedules the check for a Slack send or attachment send that ended unknown. Every other row passes through. */
 export async function checkUnknownSend(ctx: MutationCtx, row: OutboxRow): Promise<void> {
-  if (row.lane !== "slack" || row.payload.kind !== "send") return;
+  if (row.lane !== "slack" || (row.payload.kind !== "send" && row.payload.kind !== "sendAttachment")) return;
   await ctx.scheduler.runAfter(FIRST_CHECK_MS, internal.comma.slackLane.findSend, { clientKey: row.clientKey, last: false });
 }
 
-/** Milad's messages since the send was queued that could be it: its own clientKey first, then the same text. */
-async function candidates(ctx: ActionCtx, row: OutboxRow, route: SlackRoute, text: string, replyToGuid: string | undefined): Promise<SlackMessage[]> {
+function hasExpectedFiles(message: SlackMessage, expectedFilenames: readonly string[]): boolean {
+  const remaining = (message.files ?? []).map((file) => file.name).filter((name): name is string => name !== undefined);
+  for (const expected of expectedFilenames) {
+    const idx = remaining.indexOf(expected);
+    if (idx < 0) return false;
+    remaining.splice(idx, 1);
+  }
+  return true;
+}
+
+/** Milad's messages since the send was queued that could be it: its own clientKey first, then the same text or files. */
+async function candidates(
+  ctx: ActionCtx,
+  row: OutboxRow,
+  route: SlackRoute,
+  payload: Extract<OutboxRow["payload"], { kind: "send" | "sendAttachment" }>,
+): Promise<SlackMessage[]> {
   const token = await slackToken(ctx, route.accountId);
   if (!token) return [];
   const self = await ctx.runQuery(internal.comma.slackSync.accountSelf, { accountId: route.accountId });
-  const threadTs = sendThread(route, replyToGuid);
+  const threadTs = payload.kind === "send" ? sendThread(route, payload.replyToGuid) : route.threadTs;
   const params = { channel: route.channel, oldest: ((row.createdAt - SKEW_MS) / 1000).toFixed(6), include_all_metadata: true, limit: 100 };
   const page = await slackApi<{ messages?: unknown[] }>(threadTs ? "conversations.replies" : "conversations.history",
     threadTs ? { ...params, ts: threadTs } : params, token);
   const mine = (page.messages ?? []).map(parseSlackMessage).filter((message): message is SlackMessage => message?.user === self);
-  const sent = escapeMrkdwn(text);
+  if (payload.kind === "sendAttachment") {
+    const expectedFilenames = [payload.filename, ...(payload.extraFiles ?? []).map((file) => file.filename)];
+    const expectedText = escapeMrkdwn(payload.caption?.trim() ?? "");
+    return mine
+      .filter((message) => message.text === expectedText && hasExpectedFiles(message, expectedFilenames))
+      .sort((a, b) => Number(a.ts) - Number(b.ts));
+  }
+  const sent = escapeMrkdwn(payload.text);
   return [
     ...mine.filter((message) => message.clientKey === row.clientKey),
     ...mine.filter((message) => message.clientKey === undefined && message.text === sent).sort((a, b) => Number(a.ts) - Number(b.ts)),
@@ -221,10 +342,10 @@ export const findSend = internalAction({
   returns: v.null(),
   handler: async (ctx, { clientKey, last }) => {
     const row = await ctx.runQuery(internal.comma.outbox.unknownSend, { clientKey });
-    if (row?.route?.platform !== "slack" || row.payload.kind !== "send") return null;
+    if (row?.route?.platform !== "slack" || (row.payload.kind !== "send" && row.payload.kind !== "sendAttachment")) return null;
     let found: SlackMessage[] = [];
     try {
-      found = await candidates(ctx, row, row.route, row.payload.text, row.payload.replyToGuid);
+      found = await candidates(ctx, row, row.route, row.payload);
     } catch {
       // Slack could not be read this time; the next check reads again, and after the last the send stays unknown.
     }
@@ -241,14 +362,18 @@ export const landFoundSend = internalMutation({
   handler: async (ctx, { clientKey, candidates: found }) => {
     const row = await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", clientKey)).unique();
     if (row?.status !== "unknown" || row.route?.platform !== "slack" || !row.conversationId) return false;
+    if (row.payload.kind !== "send" && row.payload.kind !== "sendAttachment") return false;
     for (const message of found) {
       const guid = slack.messageGuid(row.route.channel, message.ts);
       const owner = await ctx.db.query("comma_outbox").withIndex("by_resultGuid", (q) => q.eq("resultGuid", guid)).first();
       if (owner && owner.clientKey !== clientKey) continue;
       const sent = { ...message, clientKey };
-      await ctx.db.patch(row._id, { status: "sent", error: undefined, resultGuid: guid, result: { kind: "send", guid, slack: sent }, updatedAt: Date.now() });
+      const result: CommandResult = row.payload.kind === "sendAttachment"
+        ? { kind: "sendAttachment", ok: true, guid, slack: sent }
+        : { kind: "send", guid, slack: sent };
+      await ctx.db.patch(row._id, { status: "sent", error: undefined, resultGuid: guid, result, updatedAt: Date.now() });
       await landSlackSend(ctx, row.route.accountId, row.conversationId, sent);
-      await completePendingSend(ctx, clientKey, "sent", guid);
+      if (row.payload.kind === "send") await completePendingSend(ctx, clientKey, "sent", guid);
       return true;
     }
     return false;

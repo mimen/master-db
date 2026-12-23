@@ -10,8 +10,10 @@ type AttachmentSource =
   | { blob: Blob; uri?: never; storageId?: never }
   | { storageId: GenericId<"_storage">; uri?: never; blob?: never };
 type UnstoredSource = Exclude<AttachmentSource, { storageId: GenericId<"_storage"> }>;
-export type AttachmentUpload = AttachmentSource & { filename: string; mimeType: string; caption?: string; isAudioMessage: boolean };
+export type AttachmentItem = AttachmentSource & { filename: string; mimeType: string };
+export type AttachmentUpload = AttachmentItem & { caption?: string; isAudioMessage: boolean; extraFiles?: readonly AttachmentItem[] };
 export type AttachmentFile = UnstoredSource & { filename: string; mimeType: string };
+export type SendAttachmentResult = { message: Message } | { ok: true; guid?: string };
 export interface StoreDeps {
   generateUploadUrl(): Promise<string>;
   finalizeUpload(args: { storageId: GenericId<"_storage">; filename: string; mimeType: string }): Promise<unknown>;
@@ -19,17 +21,27 @@ export interface StoreDeps {
   readUri(uri: string): Promise<Blob | ArrayBuffer>;
 }
 export interface AttachmentUploadDeps extends StoreDeps {
-  send(conversationId: ConversationId, payload: Extract<CommandPayload, { kind: "sendAttachment" }>): Promise<{ message: Message }>;
+  send(conversationId: ConversationId, payload: Extract<CommandPayload, { kind: "sendAttachment" }>): Promise<SendAttachmentResult>;
 }
 export interface StoredAttachment { storageId: GenericId<"_storage">; size: number }
 
-export async function uploadAndSendAttachmentVia(deps: AttachmentUploadDeps, conversationId: ConversationId, attachment: AttachmentUpload): Promise<Message> {
-  const storageId = attachment.storageId ?? (await storeAttachmentVia(deps, attachment as AttachmentFile)).storageId;
+async function ensureStored(deps: StoreDeps, item: AttachmentItem): Promise<{ storageId: GenericId<"_storage">; filename: string; mimeType: string }> {
+  const storageId = item.storageId ?? (await storeAttachmentVia(deps, item as AttachmentFile)).storageId;
+  return { storageId, filename: item.filename, mimeType: item.mimeType };
+}
+
+export async function uploadAndSendAttachmentVia(deps: AttachmentUploadDeps, conversationId: ConversationId, attachment: AttachmentUpload): Promise<Message | null> {
+  const primary = await ensureStored(deps, attachment);
+  const extraFiles: Array<{ storageId: GenericId<"_storage">; filename: string; mimeType: string }> = [];
+  for (const extra of attachment.extraFiles ?? []) {
+    extraFiles.push(await ensureStored(deps, extra));
+  }
   const sent = await deps.send(conversationId, {
-    kind: "sendAttachment", storageId, filename: attachment.filename, mimeType: attachment.mimeType,
+    kind: "sendAttachment", storageId: primary.storageId, filename: primary.filename, mimeType: primary.mimeType,
     ...(attachment.caption !== undefined ? { caption: attachment.caption } : {}), isAudioMessage: attachment.isAudioMessage,
+    ...(extraFiles.length ? { extraFiles } : {}),
   });
-  return sent.message;
+  return "message" in sent ? sent.message : null;
 }
 
 /** Uploads and finalizes the bytes without sending them, as an agent ask needs. */
@@ -65,8 +77,14 @@ async function productionDeps(): Promise<StoreDeps> {
   };
 }
 
-export async function uploadAndSendAttachment(conversationId: ConversationId, attachment: AttachmentUpload): Promise<Message> {
-  return uploadAndSendAttachmentVia({ ...await productionDeps(), send: async (chat, payload) => ({ message: fromBridgeMessage((await runCommand(chat, payload)).message) }) }, conversationId, attachment);
+export async function uploadAndSendAttachment(conversationId: ConversationId, attachment: AttachmentUpload): Promise<Message | null> {
+  return uploadAndSendAttachmentVia({
+    ...await productionDeps(),
+    send: async (chat, payload) => {
+      const result = await runCommand(chat, payload);
+      return "message" in result ? { message: fromBridgeMessage(result.message) } : { ok: true, ...(result.guid ? { guid: result.guid } : {}) };
+    },
+  }, conversationId, attachment);
 }
 
 export async function storeAttachment(attachment: AttachmentFile): Promise<StoredAttachment> {

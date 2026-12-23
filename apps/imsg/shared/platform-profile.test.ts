@@ -133,9 +133,10 @@ describe("Slack", () => {
     expect(screeningOf({ platform: "slack", isSpam: false, known: false })).toBe("known");
   });
 
-  test("send, reply, react, edit, delete and scheduling run; what Comma does not run yet greys; what Slack lacks says so; group controls are absent", () => {
-    for (const feature of ["send", "reply", "react", "emojiReact", "edit", "unsend", "schedule"] as const) expect(support(route(true), feature)).toEqual({ ok: true });
-    expect(support(route(true), "attachments")).toEqual({ ok: false, reason: "Not in Comma's Slack yet" });
+  test("send, reply, react, edit, delete, scheduling and attachments run; what Comma does not run yet greys; what Slack lacks says so; group controls are absent", () => {
+    for (const feature of ["send", "reply", "react", "emojiReact", "edit", "unsend", "schedule", "attachments"] as const) expect(support(route(true), feature)).toEqual({ ok: true });
+    expect(support(route(false), "attachments")).toEqual({ ok: true });
+    expect(support(route(true), "mentions")).toEqual({ ok: false, reason: "Not in Comma's Slack yet" });
     expect(support(route(true), "deleteMessage")).toEqual({ ok: false, reason: "Slack can't delete a message just for you" });
     expect(support(route(false), "call")).toEqual({ ok: false, reason: "Slack can't call" });
     expect(support(route(false), "rename")).toBeNull();
