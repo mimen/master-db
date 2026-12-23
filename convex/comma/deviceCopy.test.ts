@@ -40,18 +40,20 @@ function world(random: () => number = () => 0.5) {
 
   /** One device's connection. `late` keeps some answers back and delivers them after newer ones. */
   const connect = (late = false) => {
-    const watches = new Map<number, { name: string; args: Record<string, unknown>; onValue: (value: unknown) => void; last: string | null }>();
+    const watches = new Map<number, { name: string; args: Record<string, unknown>; onValue: (value: unknown) => void; onError: (error: Error) => void; last: string | null }>();
     const listeners = new Set<() => void>();
     let next = 0;
-    const state = { late, up: true, fail: 0, refuse: null as string | null, held: [] as (() => void)[], push: async () => {} };
+    const state = { late, up: true, fail: 0, refuse: null as string | null, denied: false, held: [] as (() => void)[], push: async () => {} };
     const query = async (name: string, args: Record<string, unknown>) => {
       if (!state.up || state.fail-- > 0) throw new Error("no connection");
+      if (state.denied) throw new Error("Unauthorized");
       state.fail = Math.max(0, state.fail);
       return JSON.parse(JSON.stringify(await me.query(makeFunctionReference(name) as FunctionReference<"query">, args))) as unknown;
     };
     const answer = async (id: number) => {
       const watch = watches.get(id);
       if (!watch || !state.up) return;
+      if (state.denied) return watch.onError(new Error("Unauthorized"));
       const value = await query(watch.name, watch.args).catch(() => undefined);
       const text = JSON.stringify(value);
       if (value === undefined || !watches.has(id) || text === watch.last) return;
@@ -66,9 +68,9 @@ function world(random: () => number = () => 0.5) {
     state.push = async () => { await Promise.all([...watches.keys()].map(answer)); };
     const server: DeviceServer = {
       query,
-      watch: (name, args, onValue) => {
+      watch: (name, args, onValue, onError) => {
         const id = next++;
-        watches.set(id, { name, args, onValue, last: null });
+        watches.set(id, { name, args, onValue, onError, last: null });
         void answer(id);
         return () => { watches.delete(id); };
       },
@@ -341,4 +343,34 @@ describe("the device copy ends where the server is", () => {
     // A history that never did something proves nothing about it.
     if (HISTORIES >= 25) for (const name of ["message", "edit", "unsend", "react", "attach", "rename", "settle", "merge", "remove", "mail"]) expect(done[name] ?? 0, name).toBeGreaterThan(0);
   }, 600_000);
+
+  test("a device whose access was taken away keeps nothing, and one that is only offline keeps everything", async () => {
+    const w = world(rng(3));
+    const { step } = life(w, rng(3));
+    for (let i = 0; i < 20; i++) await step();
+    const stored = disk();
+    const net = w.connect();
+    const copy = await start(w, stored.open().storage, net.server);
+    await net.push();
+    await quiet(copy);
+    const size = stored.data.size;
+    expect(size).toBeGreaterThan(5);
+
+    await net.set(false);
+    await tick(600);
+    expect(stored.data.size).toBe(size);
+    expect((await copy.ask({ ask: "conversations" })).complete).toBe(true);
+
+    net.denied = true;
+    await net.set(true);
+    await tick(600);
+    expect(stored.data.size).toBe(0);
+    expect(await copy.ask({ ask: "conversations" })).toEqual({ value: [], complete: false });
+
+    net.denied = false;
+    await net.push();
+    await quiet(copy);
+    await expectSame(w, copy);
+    copy.stop();
+  }, 30_000);
 });

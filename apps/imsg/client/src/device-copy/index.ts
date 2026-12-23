@@ -29,6 +29,9 @@ const OPEN_CONVERSATIONS = 40;
 /** How long another window's fill may stand still before this one takes it over. */
 const FILL_STALL_MS = 10_000;
 const RETRY_MS = 1_000;
+/** A sign-in being renewed can be refused for a moment. Refused this often, this far apart, access is gone. */
+const DENIED_AFTER = 3;
+const DENIED_RETRY_MS = 60_000;
 
 const FOLLOW = "comma/copy:follow";
 const FILL = "comma/copy:fill";
@@ -69,6 +72,8 @@ const STORAGE_FIELDS = ["photoStorageId", "groupPhotoStorageId", "thumbStorageId
 class Damaged extends Error {}
 /** Another window replaced the whole copy, so this one has to read it again. */
 class Replaced extends Error {}
+
+const isRefusal = (error: unknown) => error instanceof Error && /unauthorized/i.test(error.message);
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -117,6 +122,8 @@ class Copy implements DeviceCopy {
   private isLoaded = false;
   private damaged = false;
   private caughtUp = false;
+  /** How many times in a row the server said this device may not read. */
+  private refusals = 0;
   /** This copy, not another window's, is doing the first fill. */
   private filling = false;
   private stopped = false;
@@ -230,7 +237,7 @@ class Copy implements DeviceCopy {
           if (error instanceof Replaced) await this.readAgain();
           else if (error instanceof Damaged) await this.startOver();
           else {
-            await this.wait(RETRY_MS);
+            await this.wait(isRefusal(error) ? DENIED_RETRY_MS : RETRY_MS);
             continue;
           }
           void this.enqueue(() => this.fillAndWatch());
@@ -251,14 +258,24 @@ class Copy implements DeviceCopy {
     const after = this.meta.place;
     this.stopWatch = this.deps.server.watch(FOLLOW, { after }, (value) => {
       void this.enqueue(() => this.receive(value as Followed));
-    }, () => {
+    }, (error) => {
       // The server refused the read, for example while it deploys.
       this.setCaughtUp(false);
-      this.cleanups.push(this.deps.after(RETRY_MS, () => this.watch()));
+      this.refusals = isRefusal(error) ? this.refusals + 1 : 0;
+      if (this.refusals >= DENIED_AFTER) {
+        // This device may no longer read these messages, so it keeps none. Unsent drafts live elsewhere and stay.
+        this.refusals = 0;
+        void this.enqueue(() => this.startOver());
+        // Access may come back, and then it fills again.
+        void this.enqueue(() => this.fillAndWatch());
+        return;
+      }
+      this.cleanups.push(this.deps.after(this.refusals > 0 ? DENIED_RETRY_MS : RETRY_MS, () => this.watch()));
     });
   }
 
   private async receive(first: Followed): Promise<void> {
+    this.refusals = 0;
     const meta = this.meta;
     if (!meta?.filled) return await this.fillAndWatch();
     // Late, repeated or out of order: the copy already has all of it.
