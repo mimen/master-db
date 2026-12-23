@@ -8,9 +8,10 @@ import { email, readTest } from "../readFixture.vitest";
 // n=624, 2026-12-01..07). History sync re-reads every thread whose history moved, so the steady-state call is a thread
 // Comma holds, one message, no new mail, under a newer historyId: the account, the thread, its patch, and one scan of
 // the thread's messages that both finds the held ones and retracts the absent ones.
-const CEILING = 4;
+// Both calls change the thread, so each adds its change-log counter: one read and one patch (changeLog.ts).
+const CEILING = 4 + 2;
 // The same thread gaining one message, the calls above the median.
-const NEW_MESSAGE_CEILING = 13;
+const NEW_MESSAGE_CEILING = 13 + 2;
 
 const NOW = Date.UTC(2026, 11, 7, 12);
 const SELF = "me@example.test";
