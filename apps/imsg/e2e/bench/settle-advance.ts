@@ -9,12 +9,13 @@
  */
 import { chromium, webkit } from "@playwright/test";
 import { cachedChromium } from "../chromium";
+import { requireLoopback } from "./read-only";
 
 const arg = (name: string, fallback: string): string => {
   const at = process.argv.indexOf(`--${name}`);
   return at === -1 ? fallback : process.argv[at + 1] ?? fallback;
 };
-const url = arg("url", "http://127.0.0.1:8398/");
+const url = requireLoopback(arg("url", "http://127.0.0.1:8398/"));
 const gap = Number(arg("gap", "1200"));
 const mode = arg("mode", "plain");
 const presses = Number(arg("presses", "25"));

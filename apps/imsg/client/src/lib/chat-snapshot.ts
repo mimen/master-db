@@ -5,13 +5,17 @@ import type { ChatSummary } from "@shared/types";
  * names before Convex answers (about 1.3 s on the tailnet). The live query replaces it.
  */
 const KEY = "imsg.chatSnapshot.v1";
+/** Whole opened conversations, saved by a cache removed in October. Nothing reads them. */
+const RETIRED_KEYS = ["imsg.threadCache.v1"];
+/** Each save rewrites about half a megabyte, and the list changes with every message. */
+const SAVE_EVERY_MS = 60_000;
 /** Bump on any ChatSummary shape change: a cold start renders these rows with the new code before Convex answers. */
 const VERSION = 3;
 export const SNAPSHOT_MAX = 300;
 
 type Store = Pick<Storage, "getItem" | "setItem">;
 
-export function webStore(): Store | undefined {
+export function webStore(): Storage | undefined {
   try {
     return typeof globalThis.localStorage === "undefined" ? undefined : globalThis.localStorage;
   } catch {
@@ -40,6 +44,32 @@ export function writeChatSnapshot(store: Store | undefined, chats: readonly Chat
   } catch {
     // Quota or private mode: the next cold start just waits for Convex.
   }
+}
+
+let latest: readonly ChatSummary[] | null = null;
+let timer: ReturnType<typeof setTimeout> | null = null;
+let savedOnce = false;
+
+function saveLatest(): void {
+  if (timer !== null) clearTimeout(timer);
+  timer = null;
+  if (latest) writeChatSnapshot(webStore(), latest);
+  latest = null;
+}
+
+/** Saves the first complete list at once, then at most once a minute and when the page is hidden. */
+export function saveChatSnapshot(chats: readonly ChatSummary[]): void {
+  latest = chats;
+  if (!savedOnce) {
+    savedOnce = true;
+    for (const key of RETIRED_KEYS) webStore()?.removeItem(key);
+    return saveLatest();
+  }
+  timer ??= setTimeout(saveLatest, SAVE_EVERY_MS);
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveLatest(); });
 }
 
 /**
