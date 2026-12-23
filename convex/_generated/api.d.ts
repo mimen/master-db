@@ -410,6 +410,61 @@ export declare const api: {
         }
       >;
     };
+    copy: {
+      fill: FunctionReference<
+        "query",
+        "public",
+        {
+          cursor: string | null;
+          table:
+            | "comma_accounts"
+            | "comma_conversations"
+            | "comma_conversation_state"
+            | "comma_chat_aliases"
+            | "people"
+            | "identities"
+            | "tags"
+            | "chat_crm"
+            | "comma_messages"
+            | "comma_reactions"
+            | "comma_attachments";
+        },
+        {
+          cursor: string;
+          done: boolean;
+          rows: Array<any>;
+          urls: Record<string, string>;
+        }
+      >;
+      follow: FunctionReference<
+        "query",
+        "public",
+        { after?: Array<number> },
+        {
+          more: boolean;
+          place: Array<number>;
+          refill: boolean;
+          rows: Array<{
+            id: string;
+            row: any | null;
+            table:
+              | "comma_accounts"
+              | "comma_conversations"
+              | "comma_conversation_state"
+              | "comma_chat_aliases"
+              | "people"
+              | "identities"
+              | "tags"
+              | "chat_crm"
+              | "comma_messages"
+              | "comma_reactions"
+              | "comma_attachments";
+          }>;
+          urls: Record<string, string>;
+          version: number;
+        }
+      >;
+    };
     drafts: {
       clearDraft: FunctionReference<
         "mutation",
@@ -4910,6 +4965,20 @@ export declare const internal: {
         }
       >;
     };
+    copy: {
+      health: FunctionReference<
+        "query",
+        "internal",
+        {},
+        {
+          lines: number;
+          shards: Array<{ floor: number; seq: number; shard: number }>;
+          version: number;
+        }
+      >;
+      raiseVersion: FunctionReference<"mutation", "internal", {}, number>;
+      trim: FunctionReference<"mutation", "internal", { shard: number }, null>;
+    };
     deletions: {
       deleteChat: FunctionReference<
         "mutation",
@@ -8243,12 +8312,15 @@ export declare const internal: {
           draftId: Id<"comma_drafts">;
         },
         | { status: "gone" }
-        | { delivery: {
+        | {
+            delivery: {
               at: number;
               attempt: number;
               reason?: string;
               state: "sending" | "sent" | "delivered" | "failed" | "unknown";
-            }; status: "existing" }
+            };
+            status: "existing";
+          }
         | { status: "discarded" }
       >;
       history: FunctionReference<
@@ -8342,12 +8414,15 @@ export declare const internal: {
           text: string;
         },
         | { status: "gone" }
-        | { delivery: {
+        | {
+            delivery: {
               at: number;
               attempt: number;
               reason?: string;
               state: "sending" | "sent" | "delivered" | "failed" | "unknown";
-            }; status: "existing" }
+            };
+            status: "existing";
+          }
         | { status: "queued" }
         | { status: "changed"; text: string; updatedAt: number }
         | {
@@ -8397,12 +8472,15 @@ export declare const internal: {
           text: string;
         },
         | { status: "gone" }
-        | { delivery: {
+        | {
+            delivery: {
               at: number;
               attempt: number;
               reason?: string;
               state: "sending" | "sent" | "delivered" | "failed" | "unknown";
-            }; status: "existing" }
+            };
+            status: "existing";
+          }
         | { status: "saved"; updatedAt: number }
       >;
     };

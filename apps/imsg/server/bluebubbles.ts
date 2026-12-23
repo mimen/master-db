@@ -18,17 +18,38 @@ import { scheduledMessageRequest } from "./scheduled";
 
 export type Result<T, E = string> = { ok: true; value: T } | { ok: false; error: E };
 
+/** Strip BlueBubbles credentials from URLs, error text, and server replies before logging. */
+export function redactBlueBubblesSecret(text: string, password = ""): string {
+  let sanitized = text.replace(
+    /([?&](?:password|guid|token)=)[^&\s"'`,)]*/gi,
+    "$1[REDACTED]",
+  );
+  if (password) {
+    const variants = new Set([
+      password,
+      encodeURIComponent(password),
+      new URLSearchParams({ p: password }).toString().slice(2),
+    ]);
+    for (const secret of variants) {
+      if (secret) sanitized = sanitized.split(secret).join("[REDACTED]");
+    }
+  }
+  return sanitized;
+}
+
 /** BlueBubbles' own reason for a failed download, e.g. "Attachment does not exist in disk!". */
 export async function downloadFailureReason(res: Response): Promise<string> {
   const body = await res.text().catch(() => "");
   try {
     const parsed = JSON.parse(body) as { error?: { message?: unknown }; message?: unknown };
     const message = parsed.error?.message ?? parsed.message;
-    if (typeof message === "string" && message) return `BlueBubbles ${res.status}: ${message}`;
+    if (typeof message === "string" && message) {
+      return `BlueBubbles ${res.status}: ${redactBlueBubblesSecret(message)}`;
+    }
   } catch {
     // Non-JSON bodies fall through to the raw text.
   }
-  return `BlueBubbles ${res.status}${body ? `: ${body.slice(0, 200)}` : ""}`;
+  return `BlueBubbles ${res.status}${body ? `: ${redactBlueBubblesSecret(body.slice(0, 200))}` : ""}`;
 }
 
 /**
@@ -159,10 +180,13 @@ export class BlueBubblesClient implements BlueBubbles {
     this.socket = socket;
     socket.on("connect", () => {
       console.log("socket.io connected to BlueBubbles");
+      if (!this.privateApi) void this.connect();
       this.emit({ kind: "stream-connected" });
     });
     socket.on("disconnect", (reason: string) => console.log(`socket.io disconnected: ${reason}`));
-    socket.on("connect_error", (err: Error) => console.error("socket.io error:", err.message));
+    socket.on("connect_error", (err: Error) =>
+      console.error("socket.io error:", redactBlueBubblesSecret(err.message, this.password)),
+    );
     socket.on("new-message", (payload: BBMessage) => this.emit({ kind: "new-message", message: payload }));
     socket.on("updated-message", (payload: BBMessage) =>
       this.emit({ kind: "updated-message", message: payload }),
@@ -185,61 +209,104 @@ export class BlueBubblesClient implements BlueBubbles {
     return `${this.baseUrl}${path}?${qs.toString()}`;
   }
 
+  /**
+   * Bun attaches the full request URL — including `?password=...` — as `err.path`
+   * on network errors (`ConnectionRefused`, socket close, etc.). Rebuild every
+   * transport error without query credentials so unhandled rejections and logs
+   * can never write `BB_PASSWORD` to disk.
+   */
+  private sanitizeError(error: unknown, safePath: string): Error {
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    const message = redactBlueBubblesSecret(rawMessage, this.password);
+    if (error instanceof DOMException) {
+      return new DOMException(message, error.name);
+    }
+    const sanitized = new Error(message) as Error & {
+      code?: string;
+      errno?: number;
+      path?: string;
+    };
+    if (error instanceof Error && error.name && error.name !== "Error") {
+      sanitized.name = error.name;
+    }
+    if (typeof error === "object" && error !== null) {
+      const code = (error as { code?: unknown }).code;
+      if (typeof code === "string") {
+        sanitized.code = redactBlueBubblesSecret(code, this.password);
+      }
+      const errno = (error as { errno?: unknown }).errno;
+      if (typeof errno === "number") {
+        sanitized.errno = errno;
+      }
+    }
+    if (safePath) {
+      sanitized.path = redactBlueBubblesSecret(`${this.baseUrl}${safePath}`, this.password);
+    }
+    return sanitized;
+  }
+
   private async request(
-    url: string,
+    path: string,
     init: RequestInit = {},
+    params: Record<string, string> = {},
     retryTransport = false,
   ): Promise<Response> {
+    const url = this.url(path, params);
     try {
       return await fetch(url, init);
     } catch (error) {
-      if (!retryTransport) throw error;
+      if (!retryTransport) throw this.sanitizeError(error, path);
       const headers = new Headers(init.headers);
       // Bun can retain a poisoned pooled connection after BlueBubbles restarts.
       // Retry idempotent reads once on a fresh connection instead of requiring
       // the long-lived Comma server itself to be restarted.
       headers.set("Connection", "close");
-      return fetch(url, { ...init, headers });
+      try {
+        return await fetch(url, { ...init, headers });
+      } catch (retryError) {
+        throw this.sanitizeError(retryError, path);
+      }
     }
   }
 
   private async get<T>(path: string, params: Record<string, string> = {}): Promise<Result<T>> {
-    return this.unwrap<T>(await this.request(this.url(path, params), {}, true));
+    return this.unwrap<T>(await this.request(path, {}, params, true), false, path);
   }
 
   private async post<T>(path: string, body: unknown, retryTransport = false, signal?: AbortSignal): Promise<Result<T>> {
     const res = await this.request(
-      this.url(path),
+      path,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: body === null ? undefined : JSON.stringify(body),
         signal,
       },
+      {},
       retryTransport,
     );
-    return this.unwrap<T>(res, signal !== undefined);
+    return this.unwrap<T>(res, signal !== undefined, path);
   }
 
   private async put<T>(path: string, body: unknown): Promise<Result<T>> {
-    const res = await fetch(this.url(path), {
+    const res = await this.request(path, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    return this.unwrap<T>(res);
+    return this.unwrap<T>(res, false, path);
   }
 
   private async delete<T>(path: string): Promise<Result<T>> {
-    return this.unwrap<T>(await fetch(this.url(path), { method: "DELETE" }));
+    return this.unwrap<T>(await this.request(path, { method: "DELETE" }), false, path);
   }
 
-  private async unwrap<T>(res: Response, propagateReadError = false): Promise<Result<T>> {
+  private async unwrap<T>(res: Response, propagateReadError = false, safePath = ""): Promise<Result<T>> {
     let envelope: BBEnvelope<T>;
     try {
       envelope = (await res.json()) as BBEnvelope<T>;
     } catch (error) {
-      if (propagateReadError && res.ok) throw error;
+      if (propagateReadError && res.ok) throw this.sanitizeError(error, safePath);
       return { ok: false, error: `non-JSON response (${res.status})` };
     }
     if (envelope.status !== 200) {
@@ -247,13 +314,21 @@ export class BlueBubblesClient implements BlueBubbles {
         typeof envelope.error === "object" && envelope.error !== null
           ? JSON.stringify(envelope.error)
           : String(envelope.error ?? envelope.message);
-      return { ok: false, error: `${envelope.status}: ${detail}` };
+      return { ok: false, error: `${envelope.status}: ${redactBlueBubblesSecret(detail, this.password)}` };
     }
     return { ok: true, value: envelope.data as T };
   }
 
   async connect(): Promise<Result<BBServerInfo>> {
-    const info = await this.get<BBServerInfo>("/api/v1/server/info");
+    let info: Result<BBServerInfo>;
+    try {
+      info = await this.get<BBServerInfo>("/api/v1/server/info");
+    } catch (error) {
+      return {
+        ok: false,
+        error: redactBlueBubblesSecret(error instanceof Error ? error.message : String(error), this.password),
+      };
+    }
     if (info.ok) {
       this.privateApi = info.value.private_api === true;
       this.emojiReactions = info.value.custom_emoji_reactions === true;
@@ -403,9 +478,7 @@ export class BlueBubblesClient implements BlueBubbles {
   /** Private API only. Shows/hides the typing indicator on the recipient's side. */
   setTyping(chatGuid: string, active: boolean): Promise<Result<unknown>> {
     if (active) return this.post(`/api/v1/chat/${chatGuid}/typing`, null);
-    return fetch(this.url(`/api/v1/chat/${chatGuid}/typing`), { method: "DELETE" }).then((res) =>
-      this.unwrap(res),
-    );
+    return this.delete(`/api/v1/chat/${chatGuid}/typing`);
   }
 
   /** Private API only. Apple allows unsend within ~2 minutes. */
@@ -460,8 +533,8 @@ export class BlueBubblesClient implements BlueBubbles {
     form.append("method", this.sendMethod());
     for (const [k, v] of Object.entries(extra)) form.append(k, v);
     form.append("attachment", new Blob([bytes.slice().buffer]), filename);
-    const res = await fetch(this.url("/api/v1/message/attachment"), { method: "POST", body: form });
-    return this.unwrap<BBMessage>(res);
+    const res = await this.request("/api/v1/message/attachment", { method: "POST", body: form });
+    return this.unwrap<BBMessage>(res, false, "/api/v1/message/attachment");
   }
 
   sendAudio(chatGuid: string, filename: string, bytes: Uint8Array): Promise<Result<BBMessage>> {
@@ -501,15 +574,13 @@ export class BlueBubblesClient implements BlueBubbles {
     return this.post(`/api/v1/chat/${chatGuid}/leave`, null);
   }
 
-  async deleteChat(chatGuid: string): Promise<Result<unknown>> {
-    const res = await fetch(this.url(`/api/v1/chat/${chatGuid}`), { method: "DELETE" });
-    return this.unwrap(res);
+  deleteChat(chatGuid: string): Promise<Result<unknown>> {
+    return this.delete(`/api/v1/chat/${chatGuid}`);
   }
 
   /** Private API. Removes the message locally ("Remove for you"), not for others. */
-  async deleteMessage(chatGuid: string, messageGuid: string): Promise<Result<unknown>> {
-    const res = await fetch(this.url(`/api/v1/chat/${chatGuid}/${messageGuid}`), { method: "DELETE" });
-    return this.unwrap(res);
+  deleteMessage(chatGuid: string, messageGuid: string): Promise<Result<unknown>> {
+    return this.delete(`/api/v1/chat/${chatGuid}/${messageGuid}`);
   }
 
   contacts(): Promise<Result<BBContact[]>> {
@@ -524,8 +595,8 @@ export class BlueBubblesClient implements BlueBubbles {
     return this.get<BBAttachment>(`/api/v1/attachment/${guid}`);
   }
 
-  async downloadAttachment(guid: string): Promise<Response> {
-    return fetch(this.url(`/api/v1/attachment/${guid}/download`));
+  downloadAttachment(guid: string): Promise<Response> {
+    return this.request(`/api/v1/attachment/${guid}/download`);
   }
 
   listScheduledMessages(): Promise<Result<BBScheduledMessage[]>> {

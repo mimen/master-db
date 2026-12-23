@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 
 import type { Doc, Id } from "../_generated/dataModel";
-import { mutation, type MutationCtx } from "../_generated/server";
+import type { MutationCtx } from "../_generated/server";
+import { mutation } from "../comma/changeLog";
 
 import { groupConversation, groupCrm, groupOwner } from "./groupCrm";
 import { requireIdentityAccess } from "./key";

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 
-import { BlueBubblesClient } from "./bluebubbles";
+import { BlueBubblesClient, redactBlueBubblesSecret } from "./bluebubbles";
 
 const originalFetch = globalThis.fetch;
 
@@ -162,5 +162,121 @@ describe("BlueBubblesClient createChat", () => {
     returnedPrefix = "iMessage";
     const mismatch = await client.createChat(["+15550002222"], "Hi", "SMS");
     expect(mismatch).toEqual({ ok: false, error: "created chat is not a one-to-one SMS chat" });
+  });
+});
+
+describe("BlueBubblesClient password redaction", () => {
+  const secret = "s3cr3t!p@ss+9";
+  const encoded = encodeURIComponent(secret);
+  const queryEncoded = new URLSearchParams({ p: secret }).toString().slice(2);
+
+  function assertNoSecret(value: unknown): void {
+    const text = typeof value === "string" ? value : Bun.inspect(value);
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(encoded);
+    expect(text).not.toContain(queryEncoded);
+    expect(text).not.toMatch(/password=(?!\[REDACTED\])/i);
+    expect(text).not.toMatch(/guid=(?!\[REDACTED\])/i);
+  }
+
+  test("redacts query parameters and raw or encoded secrets", () => {
+    const raw = `GET http://127.0.0.1:1234/api/v1/server/info?password=${queryEncoded}&guid=${encoded} failed (${secret})`;
+    const clean = redactBlueBubblesSecret(raw, secret);
+    assertNoSecret(clean);
+    expect(clean).toContain("password=[REDACTED]");
+    expect(clean).toContain("guid=[REDACTED]");
+  });
+
+  test("connect returns a sanitized error result instead of throwing err.path with password", async () => {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const err = new Error(`Unable to connect to ${String(input)}`) as Error & {
+        path?: string;
+        code?: string;
+        errno?: number;
+      };
+      err.path = String(input);
+      err.code = "ConnectionRefused";
+      err.errno = 0;
+      throw err;
+    }) as unknown as typeof fetch;
+
+    const client = new BlueBubblesClient("http://127.0.0.1:1234", secret);
+    const result = await client.connect();
+    expect(result.ok).toBe(false);
+    if (!result.ok) assertNoSecret(result.error);
+  });
+
+  test("strips password from Bun-style transport errors across every HTTP method", async () => {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const err = new Error("Unable to connect. Is the computer able to access the url?") as Error & {
+        path?: string;
+        code?: string;
+        errno?: number;
+      };
+      err.path = String(input);
+      err.code = "ConnectionRefused";
+      err.errno = 0;
+      throw err;
+    }) as unknown as typeof fetch;
+
+    const client = new BlueBubblesClient("http://127.0.0.1:1234", secret);
+    const ops: Array<() => Promise<unknown>> = [
+      () => client.queryChats(),
+      () => client.sendText("iMessage;-;+15550001111", "hi"),
+      () => client.renameGroup("iMessage;+;chat1", "Group"),
+      () => client.deleteChat("iMessage;-;+15550001111"),
+      () => client.deleteMessage("iMessage;-;+15550001111", "m1"),
+      () => client.setTyping("iMessage;-;+15550001111", false),
+      () => client.sendAttachment("iMessage;-;+15550001111", "a.txt", new Uint8Array([1, 2])),
+      () => client.downloadAttachment("att-1"),
+    ];
+
+    for (const op of ops) {
+      let caught: unknown = null;
+      try {
+        await op();
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      assertNoSecret(caught);
+      expect((caught as { code?: string }).code).toBe("ConnectionRefused");
+      expect((caught as { path?: string }).path).toMatch(/^http:\/\/127\.0\.0\.1:1234\/api\/v1\//);
+    }
+  });
+
+  test("preserves DOMException timeout name while stripping password", async () => {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      throw new DOMException(`Timed out fetching ${String(input)}`, "TimeoutError");
+    }) as unknown as typeof fetch;
+
+    const client = new BlueBubblesClient("http://127.0.0.1:1234", secret);
+    let caught: unknown = null;
+    try {
+      await client.sendText("iMessage;-;+15550001111", "hi", undefined, undefined, "k1");
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(DOMException);
+    expect((caught as DOMException).name).toBe("TimeoutError");
+    assertNoSecret(caught);
+  });
+
+  test("strips password from a real Bun ConnectionRefused error on an unreachable port", async () => {
+    // Bind and immediately close an ephemeral TCP port so Bun produces its real native ConnectionRefused error.
+    const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") });
+    const closedPort = probe.port;
+    probe.stop(true);
+
+    const client = new BlueBubblesClient(`http://127.0.0.1:${closedPort}`, secret);
+    let caught: unknown = null;
+    try {
+      await client.queryChats();
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    assertNoSecret(caught);
+    expect((caught as { path?: string }).path).toBe(`http://127.0.0.1:${closedPort}/api/v1/chat/query`);
   });
 });

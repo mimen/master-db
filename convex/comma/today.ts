@@ -4,11 +4,12 @@ import { v } from "convex/values";
 import { conversationFlags } from "../../apps/imsg/shared/chat-state";
 import { todayCandidateState, todayWindow } from "../../apps/imsg/shared/today";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import { todayCandidate, todayMode, todayQueue, todayRun, todayView, type TodayCandidate, type TodayMode, type TodayRun } from "../schema/comma/validators";
 
 import { sameSecret } from "./bridgeAuth";
+import { internalMutation, mutation } from "./changeLog";
 import { ruledOf } from "./conversationIdentity";
 import { expandFlags } from "./conversationView";
 import { listReader, stateOf, withConversationState } from "./queries";

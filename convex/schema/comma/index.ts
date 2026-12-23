@@ -126,3 +126,17 @@ export const comma_agent_commands = defineTable(agentCommandFields).index("by_st
 export const comma_today_queue = defineTable(todayQueueFields).index("by_day", ["day"]);
 
 export const comma_person_summaries = defineTable(personSummaryFields).index("by_personId", ["personId"]);
+
+/*
+ * The change log a device follows to keep its copy of Comma; convex/comma/changeLog.ts writes it and copy.ts reads it.
+ * `seq` counts a shard's log lines without gaps, and `floor` is the newest line already trimmed.
+ */
+export const comma_copy_heads = defineTable({ shard: v.number(), seq: v.number(), floor: v.number() }).index("by_shard", ["shard"]);
+export const comma_copy_log = defineTable({
+  shard: v.number(),
+  seq: v.number(),
+  /** The rows one mutation wrote. The rows themselves are read when a device asks, so a line never goes stale. */
+  changes: v.array(v.object({ table: v.string(), id: v.string(), deleted: v.optional(v.literal(true)) })),
+}).index("by_shard_seq", ["shard", "seq"]);
+/** One row. Raising `version` makes every device throw its copy away and fill again. */
+export const comma_copy_control = defineTable({ version: v.number() });

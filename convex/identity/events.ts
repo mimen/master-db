@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 
-import { action, mutation } from "../_generated/server";
+import { action } from "../_generated/server";
+import { mutation } from "../comma/changeLog";
 
 import { aufIdentityQuery } from "./aufConvex";
 import { groupConversation, groupCrm, groupOwner } from "./groupCrm";

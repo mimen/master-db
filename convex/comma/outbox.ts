@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { internalQuery, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import {
   commandReceipt, commandResult, legacyTriagePayload, outboxDoc, outboxLane, outboxPayload, outboxStatus,
@@ -10,6 +10,7 @@ import {
 
 import { settleDraftChat } from "./agent";
 import { sameSecret } from "./bridgeAuth";
+import { internalMutation, mutation } from "./changeLog";
 import { enqueueCommand } from "./enqueue";
 import { laneOf, laneOfRow, laneSpec, wakeLane } from "./lanes";
 import { claimPendingSend, completePendingSend, expireIfStale, strandPendingSend } from "./pendingSends";

@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 
-import { mutation } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
+
+import { mutation } from "./changeLog";
 
 export const generateAttachmentUploadUrl = mutation({
   args: {},

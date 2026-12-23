@@ -1,12 +1,13 @@
 import { v, type Infer } from "convex/values";
 
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, type QueryCtx } from "../_generated/server";
+import type { QueryCtx } from "../_generated/server";
 import { commandMessage, modelTextFields, platform, route } from "../schema/comma/validators";
 import { people } from "../schema/identity/people";
 
 import { soleAccountScope } from "./accounts";
 import { imessageCapabilities } from "./bridgeState";
+import { internalMutation } from "./changeLog";
 import { sendRoute } from "./conversationIdentity";
 import { conversationPeople } from "./conversationInfo";
 import { findAttachment, findMessage, shownInThread } from "./conversationLookup";
