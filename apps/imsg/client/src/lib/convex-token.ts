@@ -4,6 +4,8 @@ import type { OwnSession } from "./own-session";
 const RETRY_DELAYS_MS = [250, 750, 2000, 5000];
 /** A fetch to a Mini that is off the tailnet hangs on TCP for over a minute. */
 const MINI_TIMEOUT_MS = 5000;
+/** A laptop that just woke reaches Convex before the tailnet is back, so its own session starts here. */
+const SLOW_MINI_MS = 1000;
 
 const NO_OWN_SESSION: OwnSession = { renew: async () => null, keepFresh: async () => {} };
 
@@ -32,15 +34,22 @@ export async function fetchAccessToken(
     if (token !== null) return fromMini(token);
   }
   for (let attempt = 0; ; attempt++) {
-    const token = await readToken(fetchWithTimeout(fetcher, `${baseUrl}/api/convex-token${forceRefreshToken ? "?refresh=1" : ""}`));
-    if (token !== null) return fromMini(token);
+    const request = readToken(fetchWithTimeout(fetcher, `${baseUrl}/api/convex-token${forceRefreshToken ? "?refresh=1" : ""}`));
+    const answer = attempt === 0 ? await Promise.race([request, slowMini()]) : await request;
+    if (typeof answer === "string") return fromMini(answer);
     if (attempt === 0) {
       const ownToken = await own.renew();
       if (ownToken !== null) return ownToken;
+      const late = await request;
+      if (late !== null) return fromMini(late);
     }
     if (attempt >= RETRY_DELAYS_MS.length) return null;
     await sleep(RETRY_DELAYS_MS[attempt]);
   }
+}
+
+function slowMini(): Promise<null> {
+  return new Promise((resolve) => setTimeout(() => resolve(null), SLOW_MINI_MS));
 }
 
 function fetchWithTimeout(fetcher: typeof fetch, url: string): Promise<Response> {

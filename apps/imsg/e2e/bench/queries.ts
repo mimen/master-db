@@ -5,6 +5,7 @@
 import { chromium } from "@playwright/test";
 import { cachedChromium } from "../chromium";
 import { productionUrl } from "../../scripts/deployment/runtime";
+import { assertGuarded, readOnlyContext } from "./read-only";
 
 const args = new Map<string, string>();
 for (let i = 2; i < Bun.argv.length; i += 2) args.set(Bun.argv[i].replace(/^--/, ""), Bun.argv[i + 1]);
@@ -12,7 +13,8 @@ const url = args.get("url") ?? await productionUrl();
 const seconds = Number(args.get("seconds") ?? 8);
 
 const browser = await chromium.launch({ executablePath: cachedChromium() });
-const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+const context = await readOnlyContext(browser, url);
+const page = await context.newPage();
 const t0 = Date.now();
 const names = new Map<number, string>();
 const totals = new Map<string, { updates: number; bytes: number; firstMs: number }>();
@@ -39,6 +41,7 @@ page.on("websocket", (ws) => {
 });
 await page.goto(url);
 await page.getByTestId("conversation-row").first().waitFor({ timeout: 30_000 });
+assertGuarded(context, url);
 await page.waitForTimeout(seconds * 1000);
 await browser.close();
 const rows = [...totals].sort((a, b) => b[1].bytes - a[1].bytes);

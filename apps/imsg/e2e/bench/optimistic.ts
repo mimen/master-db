@@ -16,6 +16,7 @@
 import { chromium, type Browser, type Page } from "@playwright/test";
 import { cachedChromium } from "../chromium";
 import { FIXTURE_NOW } from "../fixture/world";
+import { requireLoopback } from "./read-only";
 
 interface Sample { case: string; target: string; run: number; ms: number | null; error: string | null }
 interface Case {
@@ -31,7 +32,7 @@ for (let i = 2; i < Bun.argv.length; i += 2) args.set(Bun.argv[i].replace(/^--/,
 const runs = Number(args.get("runs") ?? 9);
 const profile = args.get("profile") ?? "tailnet";
 const only = args.get("case");
-const targets = (args.get("url") ?? `http://127.0.0.1:${process.env.IMSG_FIXTURE_PORT ?? 8399}`).split(",");
+const targets = (args.get("url") ?? `http://127.0.0.1:${process.env.IMSG_FIXTURE_PORT ?? 8399}`).split(",").map(requireLoopback);
 
 /** Same tailnet approximation as load.ts: ~60 ms RTT, ~40 Mbit down. */
 const PROFILES: Record<string, { latency: number; downloadThroughput: number; uploadThroughput: number } | null> = {

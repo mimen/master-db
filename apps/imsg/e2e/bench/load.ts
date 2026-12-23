@@ -13,6 +13,7 @@
 import { chromium, webkit, type Browser, type Page } from "@playwright/test";
 import { cachedChromium } from "../chromium";
 import { productionUrl } from "../../scripts/deployment/runtime";
+import { assertGuarded, readOnlyContext } from "./read-only";
 
 type Target = "fixture" | "prod";
 interface Sample { run: number; listMs: number | null; openMs: number | null; jsKB: number; error: string | null }
@@ -40,7 +41,7 @@ const PROFILES: Record<string, { latency: number; downloadThroughput: number; up
 };
 
 async function sample(browser: Browser, run: number): Promise<Sample> {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+  const context = await readOnlyContext(browser, base);
   if (visit === "return") {
     const prime = await context.newPage();
     await prime.goto(base + "/");
@@ -74,6 +75,7 @@ async function sample(browser: Browser, run: number): Promise<Sample> {
     }, undefined, { timeout: 30_000, polling: "raf" })).jsonValue());
     // Correctness gate, not timed: the row really responds to input.
     await page.getByTestId("conversation-row").first().hover();
+    assertGuarded(context, base);
 
     if (idle > 0) await page.waitForTimeout(idle);
     const openMs = await openConversation(page);

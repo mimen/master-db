@@ -5,11 +5,12 @@
  */
 import { chromium } from "@playwright/test";
 import { cachedChromium } from "../chromium";
+import { assertGuarded, readOnlyContext } from "./read-only";
 
 const url = Bun.argv[2];
 const visit = Bun.argv[3] ?? "return";
 const browser = await chromium.launch({ executablePath: cachedChromium() });
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+const context = await readOnlyContext(browser, url);
 if (visit === "return") {
   const prime = await context.newPage();
   await prime.goto(url + "/");
@@ -45,6 +46,7 @@ await page.waitForFunction(() => {
   return row && Object.keys(row).some((k) => k.startsWith("__reactProps"));
 }, undefined, { polling: "raf" });
 log("list interactive");
+assertGuarded(context, url);
 await page.getByTestId("conversation-row").first().hover();
 await page.locator("body").click({ position: { x: 1400, y: 880 } });
 log("press j");

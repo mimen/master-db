@@ -35,6 +35,7 @@ import {
   setKeyboardRuntime,
   setListMode,
 } from "@/lib/keyboard/controller";
+import { markOpenStart } from "@/lib/open-timing";
 import { lensFilters } from "@/lib/palette/saved-views";
 import { conversationRoute, onSelectChat, type Selection } from "@/lib/selection";
 import { playReceive } from "@/lib/sounds";
@@ -120,6 +121,7 @@ export function MessagesWorkspace({
     target: JumpTarget | null = null,
     agent?: ChatSummary["agent"],
   ): void => {
+    if (selection.conversationId !== store.getState().messages.selection?.conversationId) markOpenStart(selection.conversationId);
     setJumpTarget(target);
     setSelectionIntent(intent);
     setSelectedId(selection.conversationId);
@@ -135,7 +137,7 @@ export function MessagesWorkspace({
       },
     });
     maybeAutoOpenAgent(agent);
-  }, [dispatch, maybeAutoOpenAgent]);
+  }, [dispatch, maybeAutoOpenAgent, store]);
 
   useReceiveSound(loading ? null : allChats, playReceive);
 

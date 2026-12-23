@@ -16,6 +16,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { api, type SearchHit } from "@/lib/api";
 import { formatListTimestamp } from "@/lib/format";
 import { conversationRoute, selectChat } from "@/lib/selection";
+import { startWait } from "@/lib/timings";
 
 const accountsApi = anyApi.comma.accounts as unknown as typeof convexApi.comma.accounts;
 
@@ -66,6 +67,7 @@ export function SearchContent({
     }
     // A search still in flight when the query changes lands nothing: an older query never overwrites a newer one.
     let current = true;
+    const landed = startWait("search");
     const handle = setTimeout(() => {
       setSearching(true);
       Promise.all([
@@ -76,6 +78,7 @@ export function SearchContent({
           if (!current) return;
           setMessages(messageResults);
           setContacts(contactResults.slice(0, 6));
+          landed();
         })
         .finally(() => current && setSearching(false));
     }, 350);
