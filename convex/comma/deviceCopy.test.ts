@@ -753,6 +753,36 @@ describe("the device copy ends where the server is", () => {
     copy.stop();
   }, 30_000);
 
+  test("a conversation on screen gets its answer though the disk failed once", async () => {
+    const w = world(rng(41));
+    const { does, chats } = life(w, rng(41));
+    await does.chat();
+    const stored = disk();
+    const net = w.connect();
+    const first = await start(w, stored.open().storage, net.server);
+    await net.push();
+    await quiet(first);
+    first.stop();
+    const { storage } = stored.open();
+    let failures = 0;
+    const offline = w.connect();
+    offline.up = false;
+    const copy = await start(w, { ...storage, get: async (store, key) => {
+      if (store === "messages" && failures++ === 0) throw new Error("The disk could not be read");
+      return await storage.get(store, key);
+    } }, offline.server);
+    // Starting asks for everything once more, so the conversation is opened after that.
+    await copy.idle();
+    await tick(50);
+    const question: Question = { ask: "messages", conversationId: chats[0]!.id, count: 5 };
+    const told: { value: unknown; complete: boolean }[] = [];
+    copy.follow(question, (answer) => { told.push(answer); });
+    await tick(100);
+    expect(failures).toBeGreaterThan(0);
+    expect(told.map((answer) => ({ ...answer, value: seen(answer.value) }))).toEqual([{ complete: true, value: seen(await serverSays(w, question)) }]);
+    copy.stop();
+  }, 30_000);
+
   test("revocation still erases the device copy when another window wrote meta last", async () => {
     const w = world(rng(12));
     const { does } = life(w, rng(12));

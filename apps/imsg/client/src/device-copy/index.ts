@@ -839,7 +839,14 @@ class Copy implements DeviceCopy {
   }
 
   private async tell(follower: { question: Question; onAnswer: (answer: Answer) => void; last: string | null }): Promise<void> {
-    const answer = await this.ask(follower.question);
+    let answer: Answer;
+    try {
+      answer = await this.ask(follower.question);
+    } catch {
+      // The disk could not be read just now, and nothing else asks for this until something changes.
+      this.cleanups.push(this.deps.after(RETRY_MS, () => { if (this.followers.has(follower)) void this.tell(follower); }));
+      return;
+    }
     const text = JSON.stringify(answer);
     if (this.stopped || !this.followers.has(follower) || text === follower.last) return;
     follower.last = text;
