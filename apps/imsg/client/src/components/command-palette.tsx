@@ -27,6 +27,7 @@ import { openPersonPane } from "@/lib/person-pane";
 import { openScheduledPane } from "@/lib/scheduled-pane";
 import { openSettingsPane } from "@/lib/settings-pane";
 import { selectChat } from "@/lib/selection";
+import { startWait } from "@/lib/timings";
 import { useTheme } from "@/hooks/use-theme";
 import { useToday } from "@/hooks/use-today";
 
@@ -173,6 +174,7 @@ function PaletteRoot({
       return;
     }
     setSearching(true);
+    const landed = startWait("search");
     searchTimerRef.current = setTimeout(() => {
       searchTimerRef.current = null;
       Promise.all([api.search(nextSearch).catch(() => []), api.contacts(nextSearch).catch(() => [])]).then(
@@ -181,6 +183,7 @@ function PaletteRoot({
           setMessages(messageHits);
           setContacts(contactHits);
           setSearching(false);
+          landed();
         },
       );
     }, 250);

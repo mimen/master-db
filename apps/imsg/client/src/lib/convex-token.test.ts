@@ -95,3 +95,21 @@ test("when the Mini is down, the device's own session keeps Convex signed in", a
   expect(await fetchAccessToken("", { forceRefreshToken: false }, up, async () => {}, () => undefined, own)).toBe("mini-token");
   expect(minted).toBe(1);
 });
+
+test("a Mini that hangs doesn't hold up a device with its own session", async () => {
+  const own = { renew: async () => "own-token", keepFresh: async () => {} };
+  const hanging = Object.assign(() => new Promise<Response>(() => {}), { preconnect: fetch.preconnect });
+  const start = performance.now();
+  expect(await fetchAccessToken("", { forceRefreshToken: true }, hanging, async () => {}, () => undefined, own)).toBe("own-token");
+  expect(performance.now() - start).toBeLessThan(2000);
+});
+
+test("a slow Mini's answer still counts when the device has no session of its own", async () => {
+  const slow = Object.assign(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    return Response.json({ token: "late-token" });
+  }, { preconnect: fetch.preconnect });
+  const waits: number[] = [];
+  expect(await fetchAccessToken("", { forceRefreshToken: true }, slow, async (ms) => { waits.push(ms); }, () => undefined)).toBe("late-token");
+  expect(waits).toEqual([]);
+});

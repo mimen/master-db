@@ -11,6 +11,7 @@ import {
   usableDeepMatches,
   type DeepSearchState,
 } from "@/lib/conversation-search";
+import { startWait } from "@/lib/timings";
 import {
   isDefaultStateLens,
   isDefaultTypeLens,
@@ -73,6 +74,7 @@ export function useConversationSearch(args: {
     cancelDeepSearch();
     if (nextNormalized.length < 2) return;
     const q = nextNormalized;
+    const landed = startWait("search");
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       dispatch({ type: "deep-pending", query: q });
@@ -83,6 +85,7 @@ export function useConversationSearch(args: {
           // The reducer drops results tagged with a query that is no longer
           // current, so a late landing can never pollute a newer view.
           dispatch({ type: "deep-ready", query: q, conversations: matching(messages), mail: matching(mail).size });
+          if (scheduledQueryRef.current === q) landed();
         })
         .catch(() => dispatch({ type: "deep-failed", query: q }));
     }, 250);

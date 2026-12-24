@@ -12,6 +12,7 @@ import { chromium, type Page } from "@playwright/test";
 import { cachedChromium } from "../chromium";
 import { census, REGIONS, type Shift } from "./census";
 import { productionUrl } from "../../scripts/deployment/runtime";
+import { assertGuarded, readOnlyContext } from "./read-only";
 
 const args = new Map<string, string>();
 for (let i = 2; i < Bun.argv.length; i += 2) args.set(Bun.argv[i].replace(/^--/, ""), Bun.argv[i + 1]);
@@ -34,7 +35,7 @@ async function phase(page: Page, value: string): Promise<void> {
 const browser = await chromium.launch({ executablePath: cachedChromium(), headless: true });
 const all: Shift[][] = [];
 for (let run = 0; run < runs; run++) {
-  const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: "block" });
+  const context = await readOnlyContext(browser, base, { viewport: { width, height: 900 } });
   if (target === "fixture") await context.request.post(`${base}/__fixture/reset`);
   if (visit === "return") {
     const prime = await context.newPage();
@@ -63,6 +64,7 @@ for (let run = 0; run < runs; run++) {
   }
   await page.goto(base + "/", { waitUntil: "commit" });
   await page.getByTestId("conversation-row").first().waitFor({ state: "visible", timeout: 30_000 });
+  assertGuarded(context, base);
   await phase(page, "list-settling");
   await page.waitForTimeout(2000);
   await phase(page, "open");

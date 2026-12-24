@@ -1,10 +1,11 @@
 import { useConvexConnectionState, usePaginatedQuery, useQuery } from "convex/react";
 import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Platform } from "react-native";
-import { bridgeSnapshot, readChatSnapshot, webStore, writeChatSnapshot } from "@/lib/chat-snapshot";
+import { bridgeSnapshot, readChatSnapshot, saveChatSnapshot, webStore } from "@/lib/chat-snapshot";
 import { agentApi } from "@/lib/agent-api";
 import { conversationToChat, withAgents, withDrafts, withTalk } from "@/lib/convex-adapters";
 import { commaApi, talkItemsApi } from "@/lib/convex-api";
+import { isCaughtUp } from "@/lib/live-socket";
 import { usePendingRenames } from "@/lib/pending-renames";
 import { useDirectoryWithPendingSends } from "@/lib/pending-sends";
 import { useAgentSettings } from "@/lib/settings";
@@ -51,7 +52,7 @@ export function useConvexChats(): { chats: ChatSummary[] | null } {
   // Read once per mount: the snapshot bridges the gap until the live list is complete.
   const [snapshot] = useState(() => readChatSnapshot(webStore()));
   useEffect(() => {
-    if (status === "Exhausted") writeChatSnapshot(webStore(), chats);
+    if (status === "Exhausted") saveChatSnapshot(chats);
   }, [status, chats]);
   const bridged = useMemo(() => (snapshot && status !== "Exhausted" ? bridgeSnapshot(chats, snapshot) : chats), [snapshot, status, chats]);
   return { chats: status === "LoadingFirstPage" ? snapshot : bridged };
@@ -91,11 +92,11 @@ export function useChats(state: StateFilter, type: TypeFilter, freezeMembership 
   const all = useMemo(() => directory ?? [], [directory]);
   const loading = directory === null;
   const refresh = useCallback(() => undefined, []);
-  // Convex reconnects on its own; this only surfaces the outage it is already riding out.
-  // Its socket takes about a minute to notice a dead network, so the browser's own signal leads.
-  const { isWebSocketConnected, hasEverConnected } = useConvexConnectionState();
+  // Convex reconnects on its own; this only surfaces the outage it is already riding out, until
+  // the list has caught up. The browser notices a lost network first.
+  const connection = useConvexConnectionState();
   const browserOnline = useBrowserOnline();
-  const error = hasEverConnected && (!isWebSocketConnected || !browserOnline) ? "offline" : null;
+  const error = connection.hasEverConnected && (!isCaughtUp(connection) || !browserOnline) ? "offline" : null;
 
   // Passive review lenses (Unread, Settled) freeze membership so an item does
   // not jump while it is being inspected. The active triage queues enumerated

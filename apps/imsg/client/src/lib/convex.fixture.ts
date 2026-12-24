@@ -213,5 +213,5 @@ export function useConvexAuth() {
 
 export function useConvexConnectionState() {
   const isWebSocketConnected = useSyncExternalStore(subscribeToConnectionState, online, online);
-  return { isWebSocketConnected, hasEverConnected: true };
+  return { isWebSocketConnected, hasEverConnected: true, connectionRetries: 0 };
 }

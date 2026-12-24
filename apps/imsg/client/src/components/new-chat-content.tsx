@@ -14,7 +14,8 @@ import { useTheme } from "@/hooks/use-theme";
 import { api } from "@/lib/api";
 import { runCommand } from "@/lib/convex-commands";
 import { messagingCommandError } from "@/lib/messaging-api";
-import { afterPaint } from "@/lib/open-timing";
+import { afterPaint } from "@/lib/after-paint";
+
 import { composeSections, type ComposeRow } from "@/lib/palette/compose-rows";
 import { draftBubble, pendingSends } from "@/lib/pending-sends";
 import { conversationRoute as threadHref, selectChat } from "@/lib/selection";
