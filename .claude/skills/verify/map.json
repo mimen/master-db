@@ -1,0 +1,120 @@
+{
+  "repo": "comma",
+  "aliases": {
+    "apps/imsg/client/|@/": "apps/imsg/client/src",
+    "apps/imsg/client/|@shared/": "apps/imsg/shared",
+    "apps/imsg/client/|expo-router": "apps/imsg/client/src/lib/web-router/index.web.tsx"
+  },
+  "apps": {
+    "comma": {
+      "roots": [
+        "apps/imsg/client/",
+        "apps/imsg/shared/"
+      ],
+      "pages": {
+        "dir": "apps/imsg/client/src/app",
+        "style": "expo"
+      },
+      "build": {
+        "cwd": "apps/imsg",
+        "cmd": [
+          "bun",
+          "run",
+          "fixture:build"
+        ],
+        "env": {
+          "NODE_ENV": "production",
+          "EXPO_OFFLINE": "1",
+          "EXPO_NO_TELEMETRY": "1"
+        }
+      },
+      "start": {
+        "cwd": "apps/imsg",
+        "cmd": [
+          "bun",
+          "--no-env-file",
+          "e2e/fixture/start.ts"
+        ],
+        "ready": "/api/health",
+        "env": {
+          "IMSG_FIXTURE_PORT": "{port}"
+        }
+      },
+      "examples": {
+        "[conversationId]": "fxaU1lc3NhZ2U7LTsrMTYxOTU1NTAxMDE",
+        "[guid]": "iMessage%3B-%3B%2B16195550101"
+      },
+      "main": [
+        "/",
+        "/c/[conversationId]",
+        "/mail",
+        "/contacts",
+        "/search",
+        "/new-chat"
+      ],
+      "minor": [
+        "/ui-gallery"
+      ],
+      "ordinary": [
+        "Agent: failed"
+      ],
+      "also": {
+        "/no-such-page": "web-router/|client/src/app/.*_layout"
+      },
+      "flows": {
+        "/no-such-page": [
+          "see Priya Shah"
+        ]
+      }
+    }
+  },
+  "convex": {
+    "from": [
+      "convex",
+      "apps/imsg/shared",
+      "package.json"
+    ],
+    "crons": "convex/crons.ts",
+    "env": {
+      "COMMA_BRIDGE_SECRET": "made-up-bridge-secret",
+      "APPLE_CONTACTS_INGEST_SECRET": "made-up-contacts-secret",
+      "IMSG_IDENTITY_KEY": "made-up-identity-key",
+      "COMMA_T3_SECRET": "made-up-t3-secret",
+      "IMSG_SERVER_SECRET": "made-up-server-secret"
+    }
+  },
+  "jobs": {
+    "readers": {
+      "what": "hub and the Messages bot can still read Comma's conversation list",
+      "cmd": [
+        "bun --no-env-file .claude/skills/verify/jobs/readers.ts"
+      ],
+      "expect": [
+        "comma_conversations +4"
+      ],
+      "when": "^convex/comma/(queries|conversationView|conversationState|names)|^apps/imsg/shared/(chat-state|platform-profile)"
+    },
+    "contacts": {
+      "what": "Apple Contacts names the people in the chats, extensions and all",
+      "cmd": [
+        "bun --no-env-file .claude/skills/verify/jobs/contacts.ts"
+      ],
+      "expect": [
+        "comma_conversations +4",
+        "people +2"
+      ],
+      "when": "^convex/identity/|^apps/imsg/(shared/address|server/identity)"
+    },
+    "triage": {
+      "what": "who is waiting for an answer, before and after settling a chat",
+      "cmd": [
+        "bun --no-env-file .claude/skills/verify/jobs/triage.ts"
+      ],
+      "expect": [
+        "comma_conversations +6",
+        "comma_conversation_state +1"
+      ],
+      "when": "^convex/comma/(triage|later|queries|internal)|^apps/imsg/shared/(chat-state|platform-profile)"
+    }
+  }
+}
