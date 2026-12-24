@@ -101,16 +101,33 @@ if (process.env.COMMA_UNMOUNT_REF_CHILD !== "1") {
       platform = os;
       const conversationId = `thread-${os}` as ConversationId;
       const source = { guid: "m1", name: "Sam Lee", date: 1, text: "Load in at 6?", from: { address: "sam@example.com", name: "Sam Lee" }, to: [], cc: [], isFromMe: false };
-      const composer = (text?: string) => createElement(EmailComposer, { conversationId, accountId: "a", mailboxes: [], subject: "Load-in", self: new Set<string>(),
-        hasDraft: false, onClose: () => {}, start: { mode: "replyAll", replyTo: source, ...(text ? { text } : {}) } } as never);
+      const composer = (text?: string, note?: string) => createElement(EmailComposer, { conversationId, accountId: "a", mailboxes: [], subject: "Load-in", self: new Set<string>(),
+        hasDraft: false, onClose: () => {}, start: { mode: "replyAll", replyTo: source, ...(text ? { text } : {}), ...(note ? { note } : {}) } } as never);
       const first = await mount(composer());
       await act(async () => type("Half of a long answer"));
       await first.unmount();
       expect(getSavedEmailReply(conversationId)).toMatchObject({ mode: "replyAll", text: "Half of a long answer" });
+      // Looked at again and left alone, it is still there.
+      await (await mount(composer("Half of a long answer"))).unmount();
+      expect(getSavedEmailReply(conversationId)).toMatchObject({ text: "Half of a long answer" });
       const second = await mount(composer("Half of a long answer"));
       await act(async () => type(""));
       await second.unmount();
       expect(getSavedEmailReply(conversationId)).toBeNull();
+    });
+
+    test(`${os}: an agent's draft left untouched is not kept, so its next version is what opens`, async () => {
+      platform = os;
+      const conversationId = `draft-${os}` as ConversationId;
+      const source = { guid: "m1", name: "Sam Lee", date: 1, text: "Load in at 6?", from: { address: "sam@example.com", name: "Sam Lee" }, to: [], cc: [], isFromMe: false };
+      const composer = createElement(EmailComposer, { conversationId, accountId: "a", mailboxes: [], subject: "Load-in", self: new Set<string>(),
+        hasDraft: true, onClose: () => {}, start: { mode: "reply", replyTo: source, text: "Six works.", note: "Check the time", files: [] } } as never);
+      await (await mount(composer)).unmount();
+      expect(getSavedEmailReply(conversationId)).toBeNull();
+      const edited = await mount(composer);
+      await act(async () => type("Six works, see you there."));
+      await edited.unmount();
+      expect(getSavedEmailReply(conversationId)).toMatchObject({ text: "Six works, see you there." });
     });
 
     test(`${os}: picking the only answer sends it, and leaving first does not`, async () => {

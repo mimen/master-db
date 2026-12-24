@@ -121,6 +121,11 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const email = { to: allTo.map(mailboxText), cc: allCc.map(mailboxText), subject: subjectText.trim(), ...(attachments.length ? { attachments } : {}) };
   const reply = (body: string) => ({ kind: "send" as const, text: body, replyToGuid: source!.guid, email });
   const finishedRef = useRef(false);
+  // What the composer opened with, so leaving without a change keeps nothing: an agent's draft still belongs to the agent,
+  // who may correct it or see it sent before the thread is opened again.
+  const [opened] = useState({ mode, to, cc, typed, subjectText, text, files });
+  const changed = mode !== opened.mode || to !== opened.to || cc !== opened.cc || typed !== opened.typed ||
+    subjectText !== opened.subjectText || text !== opened.text || files !== opened.files;
   const unsent: { draft: SavedEmailReply | null; save: boolean } = {
     draft:
       replying && source
@@ -147,7 +152,9 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   };
   const attachBody = useUnmountRef(() => {
     if (!conversationId) return;
-    if (!finishedRef.current && unsent.save && unsent.draft) setSavedEmailReply(conversationId, unsent.draft);
+    if (finishedRef.current) clearSavedEmailReply(conversationId);
+    else if (!changed) return;
+    else if (unsent.save && unsent.draft) setSavedEmailReply(conversationId, unsent.draft);
     else clearSavedEmailReply(conversationId);
   });
   const clearDraft = () => conversationId
