@@ -29,15 +29,15 @@ function patchRow(store: OptimisticLocalStore, conversationId: ConversationId, u
   for (const list of [commaApi.listConversations, commaApi.listEmailThreads]) {
     optimisticallyUpdateValueInPaginatedQuery(store, list, {}, (row) => (row._id === conversationId ? update(row) : row));
   }
-  if (restoreEmail && nextDetail?.platform === "gmail") {
-    const pages = store.getAllQueries(commaApi.listEmailThreads);
-    if (pages.length > 0 && !pages.some(({ value }) => value?.page.some((row) => row._id === conversationId))) {
-      const first = pages.find(({ args, value }) => value && args.paginationOpts.cursor === null) ?? pages[0]!;
-      if (first.value) {
-        const page = [nextDetail, ...first.value.page].sort((a, b) => (b.lastMessage?.dateCreated ?? 0) - (a.lastMessage?.dateCreated ?? 0));
-        store.setQuery(commaApi.listEmailThreads, first.args, { ...first.value, page });
-      }
-    }
+  if (!restoreEmail || nextDetail?.platform !== "gmail") return;
+  // Mail and Today each subscribe to the list, so the store holds one first page per subscriber, told apart by its id.
+  const pages = store.getAllQueries(commaApi.listEmailThreads);
+  for (const { args, value } of pages) {
+    const { cursor, id } = args.paginationOpts;
+    if (cursor !== null || !value) continue;
+    if (pages.some((other) => other.args.paginationOpts.id === id && other.value?.page.some((row) => row._id === conversationId))) continue;
+    const page = [nextDetail, ...value.page].sort((x, y) => (y.lastMessage?.dateCreated ?? 0) - (x.lastMessage?.dateCreated ?? 0));
+    store.setQuery(commaApi.listEmailThreads, args, { ...value, page });
   }
 }
 
