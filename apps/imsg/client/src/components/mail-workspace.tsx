@@ -50,7 +50,8 @@ import { api } from "@/lib/api";
 import { markChatUnread, readChat, undoLastAction } from "@/lib/chat-actions";
 import { hasEveryWord, normalizeSearchQuery } from "@/lib/conversation-search";
 import { conversationToChat } from "@/lib/convex-adapters";
-import { commaApi, pendingSendsApi } from "@/lib/convex-api";
+import { commaApi } from "@/lib/convex-api";
+import { mailSendActionsVia } from "@/lib/mail-send-optimistic";
 import { formatReceiptTime } from "@/lib/format";
 import { headerFace, toolbarTitle } from "@/lib/header-font";
 import { openExternalUrl } from "@/lib/external-link";
@@ -781,9 +782,9 @@ function SendState({ clientKey, state, onEdit }: { clientKey: string; state: Non
         : `Couldn't send${row?.error ? `: ${row.error}` : "."}`;
   const run = (change: (client: typeof import("@/lib/identity")["convexClient"]) => Promise<unknown>, fallback: string) =>
     void import("@/lib/identity").then(({ convexClient }) => change(convexClient)).catch((error: unknown) => showToast(messagingCommandError(error, fallback)));
-  const discard = () => run((client) => client.mutation(pendingSendsApi.cancelSend, { clientKey }), "Couldn't discard it.");
+  const discard = () => run((client) => mailSendActionsVia(client).cancel(clientKey), "Couldn't discard it.");
   const actions = !stranded ? [] : [
-    ...(row?.status === "unknown" ? [] : [{ label: "Retry", onPress: () => run((client) => client.mutation(pendingSendsApi.retrySend, { clientKey, retryKey: `send-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` }), "Couldn't send it again.") }]),
+    ...(row?.status === "unknown" ? [] : [{ label: "Retry", onPress: () => run((client) => mailSendActionsVia(client).retry(clientKey, `send-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`), "Couldn't send it again.") }]),
     ...(onEdit ? [{ label: "Edit and resend", onPress: () => { onEdit(); discard(); } }] : []),
     { label: "Discard", onPress: discard },
   ];

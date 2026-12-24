@@ -21,6 +21,7 @@ import { openDeferMenu } from "@/lib/later";
 import { canFollowUp, laterLines } from "@/lib/later-times";
 import { copyHandleAction } from "@/lib/copy-handle";
 import { pinChat, renameChat } from "@/lib/chat-actions";
+import { addParticipantOptimistic, removeParticipantOptimistic, type ChatInfoData } from "@/lib/chat-info-optimistic";
 import { contactService } from "@/lib/contact-service";
 import { useAddChatTag, useWhoIs } from "@/lib/identity";
 import { useLightbox } from "@/lib/lightbox";
@@ -51,12 +52,6 @@ import { Toggle } from "@/components/ui/toggle";
 const GRID_GAP = 4;
 const GRID_MAX = 6;
 
-interface ChatInfoData {
-  displayName: string | null;
-  isGroup: boolean;
-  participants: Contact[];
-}
-
 const chatInfoCache = new Map<ConversationId, ChatInfoData>();
 const chatInfoListeners = new Map<ConversationId, Set<() => void>>();
 
@@ -66,8 +61,12 @@ function notifyChatInfo(conversationId: ConversationId): void {
   for (const listener of listeners) listener();
 }
 
-function updateChatInfo(conversationId: ConversationId, updater: (current: ChatInfoData) => ChatInfoData): void {
-  const current = chatInfoCache.get(conversationId);
+function updateChatInfo(
+  conversationId: ConversationId,
+  updater: (current: ChatInfoData) => ChatInfoData,
+  seed?: ChatInfoData,
+): void {
+  const current = chatInfoCache.get(conversationId) ?? seed;
   if (!current) return;
   chatInfoCache.set(conversationId, updater(current));
   notifyChatInfo(conversationId);
@@ -194,10 +193,10 @@ export function ChatInfoContent({
     setRenaming(false);
     const next = name.trim();
     if (!next || next === info.displayName) return;
-    const previous = fetched?.displayName ?? null;
-    updateChatInfo(conversationId, (current) => ({ ...current, displayName: next }));
+    const previous = info.displayName;
+    updateChatInfo(conversationId, (current) => ({ ...current, displayName: next }), info);
     renameChat(conversationId, next).catch((error: unknown) => {
-      updateChatInfo(conversationId, (current) => ({ ...current, displayName: previous }));
+      updateChatInfo(conversationId, (current) => ({ ...current, displayName: previous }), info);
       showToast(messagingCommandError(error, "Couldn't rename the conversation. Try again."));
     });
   };
@@ -211,8 +210,16 @@ export function ChatInfoContent({
         ...gated(can("participants"), {
           label: "Remove from conversation",
           destructive: true,
-          onPress: () =>
-            runCommand(conversationId, { kind: "participant", address: p.address, action: "remove" }).then(load).catch((error: unknown) => showToast(messagingCommandError(error, `Couldn't remove ${p.name ?? formatAddress(p.address)}. Try again.`))),
+          onPress: () => {
+            const previous = info.participants;
+            updateChatInfo(conversationId, (current) => removeParticipantOptimistic(current, p.address), info);
+            runCommand(conversationId, { kind: "participant", address: p.address, action: "remove" })
+              .then(load)
+              .catch((error: unknown) => {
+                updateChatInfo(conversationId, (current) => ({ ...current, participants: previous }), info);
+                showToast(messagingCommandError(error, `Couldn't remove ${p.name ?? formatAddress(p.address)}. Try again.`));
+              });
+          },
         }),
       ],
     });
@@ -439,7 +446,16 @@ export function ChatInfoContent({
                   onSubmitEditing={() => {
                     const address = participantAddress.trim();
                     if (!address) return;
-                    void runCommand(conversationId, { kind: "participant", address, action: "add" }).then(() => { setParticipantAddress(""); setAddingParticipant(false); load(); }, (error: unknown) => showToast(messagingCommandError(error, "Could not add person")));
+                    const previous = info.participants;
+                    setParticipantAddress("");
+                    setAddingParticipant(false);
+                    updateChatInfo(conversationId, (current) => addParticipantOptimistic(current, address), info);
+                    void runCommand(conversationId, { kind: "participant", address, action: "add" }).then(load, (error: unknown) => {
+                      updateChatInfo(conversationId, (current) => ({ ...current, participants: previous }), info);
+                      setParticipantAddress(address);
+                      setAddingParticipant(true);
+                      showToast(messagingCommandError(error, "Could not add person"));
+                    });
                   }}
                   placeholder="Phone number or email"
                   placeholderTextColor={theme.textTertiary}
