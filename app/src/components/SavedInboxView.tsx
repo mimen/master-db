@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils"
 type SavedItem = FunctionReturnType<typeof typedApi.saved.public.list>["page"][number]
 type Status = NonNullable<FunctionArgs<typeof typedApi.saved.public.list>["status"]>
 type TagCount = FunctionReturnType<typeof typedApi.saved.public.tagCounts>[number]
+type TaggedResult = { items: SavedItem[]; hasMore: boolean }
 
 const STATUSES = ["new", "kept", "done", "dropped"] as const satisfies readonly Status[]
 const ACTIONS = [
@@ -28,13 +29,20 @@ const ACTIONS = [
 export function SavedInboxView() {
   const [status, setStatus] = useState<Status>("new")
   const [tag, setTag] = useState<string | undefined>()
-  const tags = useQuery(api.saved.public.tagCounts) as TagCount[] | undefined
+  const [tagLimit, setTagLimit] = useState(25)
+  const tags = useQuery(api.saved.public.tagCounts, { status }) as TagCount[] | undefined
   const { results, status: loadState, loadMore } = usePaginatedQuery(
     api.saved.public.list,
-    { status, tag },
+    tag ? "skip" : { status },
     { initialNumItems: 25 },
   )
-  const items = results as SavedItem[]
+  const tagged = useQuery(
+    api.saved.public.listByTag,
+    tag ? { status, tag, limit: tagLimit } : "skip",
+  ) as TaggedResult | undefined
+  const isLoading = tag ? tagged === undefined : loadState === "LoadingFirstPage"
+  const items = tag ? (tagged?.items ?? []) : (results as SavedItem[])
+  const canLoadMore = tag ? Boolean(tagged?.hasMore) : loadState === "CanLoadMore"
 
   return (
     <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">
@@ -53,7 +61,11 @@ export function SavedInboxView() {
             aria-selected={s === status}
             variant={s === status ? "default" : "outline"}
             size="sm"
-            onClick={() => setStatus(s)}
+            onClick={() => {
+              setStatus(s)
+              setTag(undefined)
+              setTagLimit(25)
+            }}
             className="capitalize"
           >
             {s}
@@ -64,7 +76,14 @@ export function SavedInboxView() {
       {tags && tags.length > 0 && (
         <div className="flex flex-wrap gap-1.5" aria-label="Tags">
           {tags.map(({ tag: t, count }) => (
-            <button key={t} type="button" onClick={() => setTag(t === tag ? undefined : t)}>
+            <button
+              key={t}
+              type="button"
+              onClick={() => {
+                setTag(t === tag ? undefined : t)
+                setTagLimit(25)
+              }}
+            >
               <Badge variant={t === tag ? "default" : "secondary"} className="font-normal">
                 {t} <span className="ml-1 opacity-60">{count}</span>
               </Badge>
@@ -73,7 +92,7 @@ export function SavedInboxView() {
         </div>
       )}
 
-      {loadState === "LoadingFirstPage" ? (
+      {isLoading ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : items.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing here.</p>
@@ -81,8 +100,12 @@ export function SavedInboxView() {
         items.map((item) => <SavedCard key={item._id} item={item} />)
       )}
 
-      {loadState === "CanLoadMore" && (
-        <Button variant="outline" className="w-full" onClick={() => loadMore(25)}>
+      {canLoadMore && (
+        <Button
+          variant="outline"
+          className="w-full"
+          onClick={() => (tag ? setTagLimit((n) => n + 25) : loadMore(25))}
+        >
           Load more
         </Button>
       )}

@@ -3707,6 +3707,50 @@ export declare const api: {
           splitCursor?: string | null;
         }
       >;
+      listByTag: FunctionReference<
+        "query",
+        "public",
+        {
+          limit?: number;
+          status?: "new" | "kept" | "done" | "dropped";
+          tag: string;
+        },
+        {
+          hasMore: boolean;
+          items: Array<{
+            _creationTime: number;
+            _id: Id<"saved_items">;
+            author?: string;
+            collections: Array<string>;
+            links: Array<string>;
+            media: Array<{
+              height?: number;
+              src: string;
+              storage_id?: Id<"_storage">;
+              type: "image" | "video";
+              url: string;
+              width?: number;
+            }>;
+            notes?: string;
+            platform: "x" | "instagram";
+            platform_id: string;
+            posted_at?: string;
+            processed_at?: string;
+            saved_at: string;
+            status: "new" | "kept" | "done" | "dropped";
+            suggestion?:
+              | "read later"
+              | "try this tool"
+              | "add to a project"
+              | "drop";
+            summary?: string;
+            tags: Array<string>;
+            text?: string;
+            triaged_at?: string;
+            url: string;
+          }>;
+        }
+      >;
       setNotes: FunctionReference<
         "mutation",
         "public",
@@ -3722,7 +3766,7 @@ export declare const api: {
       tagCounts: FunctionReference<
         "query",
         "public",
-        {},
+        { status?: "new" | "kept" | "done" | "dropped" },
         Array<{ count: number; tag: string }>
       >;
     };
