@@ -51,7 +51,7 @@ export async function startCopy(client: ConvexReactClient, WorkerClass = typeof 
         done.then((value: unknown) => name === "comma/copy:fill" ? void setTimeout(reply, FILL_PAUSE_MS, value) : reply(value), (error: unknown) => send({ type: "error", id, message: error instanceof Error ? error.message : String(error) }));
         return;
       }
-      case "watch": {
+      case "watch_log": {
         const watch = client.watchQuery(makeFunctionReference<"query">(message.name), message.args);
         const tell = () => {
           try {

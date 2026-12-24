@@ -1,5 +1,3 @@
-import { convexClient } from "./identity";
-
 const START_AFTER_MS = 3_000;
 
 let started = false;
@@ -9,11 +7,16 @@ let started = false;
  * Its code loads here, after the first paint. Nothing reads it yet: it fills, and follows the server.
  */
 export function startCopySoon(): void {
-  if (started || typeof document === "undefined") return;
+  if (started || typeof document === "undefined" || typeof Worker === "undefined") return;
   started = true;
-  setTimeout(() => {
-    void import("@/device-copy/link").then(({ startCopy }) => startCopy(convexClient)).catch(() => {
-      // Without its chunk there is no copy, and the app works as it did.
-    });
+  const timer = setTimeout(() => {
+    void Promise.all([import("./identity"), import("@/device-copy/link")])
+      .then(([{ convexClient }, { startCopy }]) => startCopy(convexClient))
+      .catch(() => {
+        // Without its chunk there is no copy, and the app works as it did.
+      });
   }, START_AFTER_MS);
+  if (typeof timer === "object" && timer !== null && "unref" in timer && typeof timer.unref === "function") {
+    timer.unref();
+  }
 }

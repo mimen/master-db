@@ -14,7 +14,7 @@ export type ToWorker =
   | { type: "unfollow"; id: number };
 
 export type FromWorker =
-  | { type: "query" | "mutate" | "watch"; id: number; name: string; args: Record<string, unknown> }
+  | { type: "query" | "mutate" | "watch_log"; id: number; name: string; args: Record<string, unknown> }
   | { type: "unwatch"; id: number }
   | { type: "status"; status: CopyStatus }
   | { type: "answer"; id: number; answer: Answer }

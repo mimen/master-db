@@ -30,7 +30,7 @@ export function pageServer(post: (message: FromWorker) => void): PageServer {
       watch: (name, args, onValue, onError) => {
         const id = next++;
         watches.set(id, { onValue, onError });
-        post({ type: "watch", id, name, args });
+        post({ type: "watch_log", id, name, args });
         return () => {
           watches.delete(id);
           post({ type: "unwatch", id });
