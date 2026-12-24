@@ -23,11 +23,11 @@ import { scopeOf } from "./messageShape";
 import { resolveConversationNames } from "./names";
 import { listReader, messagePage } from "./queries";
 import { slackNames } from "./slackPeople";
-import { baseline, baselineOf, delivery, isDirect, messagesSince, overall, partKey, partsOf, type Part } from "./t3DraftState";
+import { baseline, baselineOf, delivery, isDirect, latestReply, messagesSince, overall, partKey, partsOf, type Part } from "./t3DraftState";
 
 /**
  * T3 Code's window onto Comma drafts: an agent there places a draft, and the user edits, sends or discards it from a
- * card in T3. POST /comma/t3-drafts/<upload-url|read|history|status|prepare|update|send|discard>, Bearer COMMA_T3_SECRET. Each write is
+ * card in T3. POST /comma/t3-drafts/<upload-url|read|history|status|replies|prepare|update|send|discard>, Bearer COMMA_T3_SECRET. Each write is
  * one internal mutation, and a send queues exactly what Comma's composer would. T3 and Comma update separately, so a
  * request without the newer fields gets the answers it got before them.
  */
@@ -332,6 +332,26 @@ export const discard = internalMutation({
   },
 });
 
+/** Only the time and source of the reply leave Comma. The owning bot reads the exchange separately. */
+export const replies = internalQuery({
+  args: { items: v.array(v.object({ conversationId: v.string(), since: v.number() })) },
+  returns: v.object({ items: v.array(v.object({
+    conversationId: v.string(), platform: v.union(v.literal("imessage"), v.literal("slack")), at: v.number(),
+  })) }),
+  handler: async (ctx, { items }) => {
+    const found = await Promise.all(items.map(async ({ conversationId, since }) => {
+      const id = ctx.db.normalizeId("comma_conversations", conversationId);
+      const conversation = id ? await ctx.db.get(id) : null;
+      if (!conversation) return null;
+      const source = conversation.platform ?? "imessage";
+      if (source !== "imessage" && source !== "slack") return null;
+      const at = await latestReply(ctx, conversation._id, since);
+      return at === null ? null : { conversationId, platform: source, at } as const;
+    }));
+    return { items: found.filter((row) => row !== null) };
+  },
+});
+
 const statusItem = v.object({
   key: v.string(), conversationId: v.string(), draftId: v.string(), updatedAt: v.optional(v.number()),
   clientKey: v.optional(v.string()), baseline: v.optional(baseline),
@@ -388,7 +408,7 @@ export const handleT3Drafts = httpAction(async (ctx, request) => {
   if (denied) return denied;
   const route = new URL(request.url).pathname.replace(/^\/comma\/t3-drafts\//, "");
   if (route === "upload-url") return jsonResponse({ uploadUrl: await ctx.runMutation(internal.comma.drafts.generateUploadUrl, {}) });
-  if (route !== "read" && route !== "history" && route !== "status" && !Object.prototype.hasOwnProperty.call(ROUTES, route)) return jsonResponse({ error: "not_found" }, 404);
+  if (route !== "read" && route !== "history" && route !== "status" && route !== "replies" && !Object.prototype.hasOwnProperty.call(ROUTES, route)) return jsonResponse({ error: "not_found" }, 404);
   let body: unknown;
   try {
     body = await request.json();
@@ -399,12 +419,12 @@ export const handleT3Drafts = httpAction(async (ctx, request) => {
   try {
     // Each function's arg validator is the schema check for `body`.
     if (route === "history") result = await ctx.runQuery(internal.comma.t3Drafts.history, body as never);
-    else if (route === "status") {
+    else if (route === "status" || route === "replies") {
       const { items } = body as { items: { key: string }[] };
       if (!Array.isArray(items) || items.length > STATUS_ITEMS) return jsonResponse({ error: `items must be a list of at most ${STATUS_ITEMS}` }, 400);
       const batches = Array.from({ length: Math.ceil(items.length / STATUS_ITEMS_PER_QUERY) }, (_, i) => items.slice(i * STATUS_ITEMS_PER_QUERY, (i + 1) * STATUS_ITEMS_PER_QUERY));
-      const answers = await Promise.all(batches.map((batch) => ctx.runQuery(internal.comma.t3Drafts.status, { items: batch as never })));
-      result = { items: answers.flatMap((answer) => answer.items) };
+      const answers = await Promise.all(batches.map((batch) => ctx.runQuery(internal.comma.t3Drafts[route], { items: batch as never })));
+      result = { items: answers.map((answer) => answer.items).flat() };
     } else if (route === "read") result = await ctx.runQuery(internal.comma.t3Drafts.read, body as never);
     else result = await ctx.runMutation(ROUTES[route as keyof typeof ROUTES], body as never);
   } catch (error) {

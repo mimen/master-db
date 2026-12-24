@@ -26,7 +26,7 @@ afterEach(() => {
   else process.env.COMMA_T3_SECRET = previous;
 });
 
-const ROUTES = ["upload-url", "read", "history", "status", "prepare", "update", "send", "discard"] as const;
+const ROUTES = ["upload-url", "read", "history", "status", "replies", "prepare", "update", "send", "discard"] as const;
 
 async function setup() {
   const t = convexTest(schema, modules);
@@ -449,6 +449,28 @@ describe("what became of a draft", () => {
     });
     return { ...base, message, card, ids, send, status, settle };
   }
+
+  test("linked questions see only real external replies in Messages or Slack, even without a draft", async () => {
+    const { t, call, conversationId, message, card, outbox } = await drafted();
+    await t.run((ctx) => ctx.db.delete(card.draftId));
+    const replies = async (since: number) => (await call("replies", { items: [{ conversationId, since }, { conversationId: "unknown", since }] })).body;
+    await message(110);
+    await message(120, { clientKey: "scheduled-x" });
+    await message(130, { clientKey: "t3:comma-draft:1:2" });
+    await message(140, { sendState: "sending" });
+    await message(150, { retracted: true });
+    await message(160, { isGroupEvent: true });
+    await message(170, { sendState: "failed" });
+    for (let i = 0; i < 25; i++) await message(180 + i, { isFromMe: false });
+    expect(await replies(110)).toEqual({ items: [] });
+    expect(await replies(100)).toEqual({ items: [{ conversationId, platform: "imessage", at: 110 }] });
+    await t.run((ctx) => ctx.db.patch(conversationId, { platform: "slack" }));
+    await message(210, { platform: "slack" });
+    expect(await replies(110)).toEqual({ items: [{ conversationId, platform: "slack", at: 210 }] });
+    await t.run((ctx) => ctx.db.patch(conversationId, { platform: "gmail" }));
+    expect(await replies(100)).toEqual({ items: [] });
+    expect(await outbox()).toEqual([]);
+  });
 
   test("a card made before this change gets exactly the answers it got before", async () => {
     const { card, send, call, ids, message, settle } = await drafted();

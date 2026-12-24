@@ -58,6 +58,7 @@ export const comma_messages = defineTable(messageRowFields)
   /** Finds rows written before accounts; drop after the accounts backfill. */
   .index("by_guid", ["guid"])
   .index("by_conversation_date", ["conversationId", "dateCreated"])
+  .index("by_conversation_author_date", ["conversationId", "isFromMe", "dateCreated"])
   .index("by_sender_conversation_date", ["sender.address", "conversationId", "dateCreated"])
   .index("by_clientKey", ["clientKey"])
   /** An account's sent messages, newest last, for the reply voice. */

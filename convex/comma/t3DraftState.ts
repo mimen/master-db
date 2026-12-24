@@ -127,6 +127,19 @@ async function sentKey(ctx: QueryCtx, message: Message): Promise<string | undefi
 
 export type Since = { mine: { at: number } | null; theirs: { at: number; senderName: string } | null };
 
+/** An Inbox question can outlive a draft or have none. Count confirmed replies, never T3's own sends. */
+export async function latestReply(ctx: QueryCtx, conversationId: Id<"comma_conversations">, since: number): Promise<number | null> {
+  const rows = ctx.db.query("comma_messages")
+    .withIndex("by_conversation_author_date", (q) => q.eq("conversationId", conversationId).eq("isFromMe", true).gt("dateCreated", since))
+    .order("desc");
+  for await (const row of rows) {
+    if (!isReal(row)) continue;
+    const key = await sentKey(ctx, row);
+    if (!key?.startsWith("scheduled-") && !key?.startsWith("t3:")) return row.dateCreated;
+  }
+  return null;
+}
+
 /**
  * The user's and the other side's newest messages written after the baseline, by when they were written, so an old
  * message that syncs late changes nothing. The draft's own send and a scheduled one are not a reply.

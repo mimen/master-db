@@ -8303,6 +8303,12 @@ export declare const internal: {
       >;
     };
     t3Drafts: {
+      replies: FunctionReference<
+        "query",
+        "internal",
+        { items: Array<{ conversationId: string; since: number }> },
+        { items: Array<{ at: number; conversationId: string; platform: "imessage" | "slack" }> }
+      >;
       discard: FunctionReference<
         "mutation",
         "internal",
