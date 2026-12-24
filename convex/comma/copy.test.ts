@@ -222,6 +222,26 @@ describe("following", () => {
     expect(await refill([1, 2, 3])).toBe(true);
   });
 
+  test("weeks of changes to the same few rows come in parts, so no read goes on too long", async () => {
+    const { t, me, write } = setup();
+    const id = await write((ctx) => ctx.db.insert("people", person("Alex")));
+    const line = { changes: Array.from({ length: 1_000 }, () => ({ table: "people" as const, id })) };
+    await t.run(async (ctx) => {
+      const head = (await ctx.db.query("comma_copy_heads").first())!;
+      for (let i = 1; i <= 9; i++) await ctx.db.insert("comma_copy_log", { shard: head.shard, seq: head.seq + i, ...line });
+      await ctx.db.patch(head._id, { seq: head.seq + 9 });
+    });
+    let place = zero();
+    let parts = 0;
+    for (let more = true; more; parts++) {
+      const answer = await me.query(api.comma.copy.follow, { after: place });
+      expect(answer.place).not.toEqual(place);
+      ({ place, more } = answer);
+    }
+    expect(parts).toBeGreaterThan(2);
+    expect(place).toEqual((await me.query(api.comma.copy.follow, {})).place);
+  });
+
   test("raising the version shows in every answer", async () => {
     const { t, me } = setup();
     expect((await me.query(api.comma.copy.follow, {})).version).toBe(0);

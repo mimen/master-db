@@ -25,6 +25,11 @@ const READ_TOGETHER = 4;
 const encoder = new TextEncoder();
 /** Rows one answer carries at most; with `more`, the device asks again before it applies anything. */
 const FOLLOW_ROWS = 400;
+/**
+ * Changes one answer looks at. A busy row fills the log without adding to an answer, so after weeks away the rows and
+ * bytes given would never end the read, and Convex refuses one that goes on too long. A line holds at most 1,000.
+ */
+const FOLLOW_LOOKS = 4_000;
 const TRIM_LINES = 500;
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -100,6 +105,7 @@ export const follow = query({
     // The rows as they are now: a line says which row changed, never what it held.
     const rows = new Map<string, Row>();
     let bytes = 0;
+    let looked = 0;
     let cut: { shard: number; rows: number } | undefined;
     let more = false;
     for (let shard = 0; shard < SHARDS && !more; shard++) {
@@ -120,7 +126,9 @@ export const follow = query({
           if ((bytes >= ANSWER_BYTES || rows.size >= FOLLOW_ROWS) && i + READ_TOGETHER < changes.length) cut = { shard, rows: i + READ_TOGETHER };
         }
         if (!cut) reached[shard] = line.seq;
-        if (cut || bytes >= ANSWER_BYTES || rows.size >= FOLLOW_ROWS) {
+        // The line itself counts too, and by enough that a thousand small ones also end the read.
+        looked += Math.max(changes.length, 4);
+        if (cut || bytes >= ANSWER_BYTES || rows.size >= FOLLOW_ROWS || looked >= FOLLOW_LOOKS) {
           more = cut !== undefined || reached.some((seq, at) => seq !== now[at]);
           break;
         }
