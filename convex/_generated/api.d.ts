@@ -5163,9 +5163,15 @@ export declare const internal: {
         {
           accountId: Id<"comma_accounts">;
           historyId: string;
-          steps: Array<"inbox" | "recent">;
+          steps: Array<"inbox" | "recent" | "left">;
         },
         null
+      >;
+      dueUnreadable: FunctionReference<
+        "query",
+        "internal",
+        { accountId: Id<"comma_accounts">; now: number },
+        Array<string>
       >;
       filesBackfill: FunctionReference<
         "action",
@@ -5190,6 +5196,12 @@ export declare const internal: {
         "internal",
         { accountId: Id<"comma_accounts"> },
         string | null
+      >;
+      inboxThreads: FunctionReference<
+        "query",
+        "internal",
+        { accountId: Id<"comma_accounts"> },
+        Array<string>
       >;
       ingestThread: FunctionReference<
         "mutation",
@@ -5243,7 +5255,22 @@ export declare const internal: {
       saveHistory: FunctionReference<
         "mutation",
         "internal",
-        { accountId: Id<"comma_accounts">; historyId: string },
+        {
+          accountId: Id<"comma_accounts">;
+          failed: Array<{ error: string; threadId: string }>;
+          historyId: string;
+          read: Array<string>;
+        },
+        string
+      >;
+      saveUnreadable: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          accountId: Id<"comma_accounts">;
+          failed: Array<{ error: string; threadId: string }>;
+          read: Array<string>;
+        },
         null
       >;
       saveWatch: FunctionReference<

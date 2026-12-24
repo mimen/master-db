@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { gmailModelText, isBulk, newContent, parseAddresses, parseGmailMessage, type RawGmailMessage } from "./gmailMessage";
 
-const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text))).replace(/\+/g, "-").replace(/\//g, "_");
+const b64 = (text: string) => btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join("")).replace(/\+/g, "-").replace(/\//g, "_");
 
 describe("parseAddresses", () => {
   test("reads names, quoted names with commas, bare addresses, and lowercases", () => {
@@ -74,5 +74,27 @@ describe("parseGmailMessage", () => {
 
   test("gmailModelText falls back to the plain text, and names the thread", () => {
     expect(gmailModelText({ text: "Plain only", subject: "", threadId: "t9" })).toEqual({ threadRef: "t9" });
+  });
+});
+
+describe("an odd email still arrives", () => {
+  const raw = (parts: { mimeType: string; data: string }[], snippet = "Hello"): RawGmailMessage => ({
+    id: "m", threadId: "t", internalDate: "1", labelIds: ["INBOX"], snippet,
+    payload: { mimeType: "multipart/alternative", headers: [{ name: "From", value: "sam@x.co" }], parts: parts.map(({ mimeType, data }) => ({ mimeType, body: { data: b64(data) } })) },
+  });
+
+  test("HTML nested too deep to parse shows the plain text, or the snippet without one", () => {
+    const deep = `${"<div>".repeat(20_000)}Hi${"</div>".repeat(20_000)}`;
+    expect(parseGmailMessage(raw([{ mimeType: "text/plain", data: "Hi there" }, { mimeType: "text/html", data: deep }]))).toMatchObject({ text: "Hi there" });
+    const bare = parseGmailMessage(raw([{ mimeType: "text/html", data: deep }]));
+    expect(bare.text).toBe("Hello");
+    expect(bare.html).toBeUndefined();
+  });
+
+  test("a huge email is cut to what one document holds, for the reader and for models, never through an emoji", () => {
+    const message = parseGmailMessage(raw([{ mimeType: "text/html", data: `<p>${"a".repeat(19_999)}\u{1F389}${"b".repeat(400_000)}</p>` }]));
+    expect(message.text).toBe("a".repeat(19_999));
+    expect((message.model.modelText ?? "").length).toBeLessThanOrEqual(20_000);
+    expect(new TextEncoder().encode(JSON.stringify(message)).length).toBeLessThan(1024 * 1024);
   });
 });
