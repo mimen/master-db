@@ -28,56 +28,71 @@ type Page = {
   meta?: { next_token?: string };
 };
 
-const argv = process.argv.slice(2);
-const flag = (n: string) => { const i = argv.indexOf(n); return i < 0 ? undefined : argv[i + 1]; };
-
-const fromFile = flag("--from-file");
-if (fromFile) {
-  const rows = JSON.parse(readFileSync(fromFile, "utf8")) as FileRow[];
-  const r = await ingest(rows.map(fromFileRow).reverse());
-  console.log(`x backfill: ${rows.length} bookmarks from file, ${r.inserted} new, ${r.updated} updated, 0 API reads`);
-  process.exit(0);
+/** Parses --from-file so a missing value fails fast instead of falling through into paid live X API reads. */
+export function parseFromFileArg(argv: readonly string[]): string | undefined {
+  const idx = argv.indexOf("--from-file");
+  if (idx < 0) return undefined;
+  const value = argv[idx + 1];
+  if (!value || value.startsWith("--")) {
+    throw new Error("--from-file requires a file path");
+  }
+  return value;
 }
 
-const env = (k: string) => { const v = process.env[k]; if (!v) throw new Error(`${k} is not set`); return v; };
-const creds = { key: env("X_API_KEY"), secret: env("X_API_SECRET"), token: env("X_ACCESS_TOKEN"), tokenSecret: env("X_ACCESS_SECRET") };
-const userId = env("X_USER_ID");
-const maxRaw = flag("--max");
-const max = maxRaw === undefined ? 100 : Number(maxRaw);
-if (!Number.isInteger(max) || max <= 0) throw new Error(`--max must be a positive integer (got ${maxRaw})`);
-const PAGE = 10;
+let creds: { key: string; secret: string; token: string; tokenSecret: string };
 
-const fresh: SavedItemIn[] = [];
-let reads = 0, token: string | undefined, done = false;
-while (!done && fresh.length < max) {
-  const pageSize = Math.min(PAGE, max - fresh.length);
-  const q: Record<string, string> = {
-    max_results: String(pageSize),
-    expansions: "author_id,attachments.media_keys",
-    "user.fields": "username",
-    "tweet.fields": "created_at,author_id,entities,attachments",
-    "media.fields": "type,url,preview_image_url,variants,width,height",
-  };
-  if (token) q.pagination_token = token;
-  const page = await get<Page>(`/users/${userId}/bookmarks`, q);
-  const tweets = page.data ?? [];
-  reads += tweets.length;
-  const users = new Map((page.includes?.users ?? []).map((u) => [u.id, u.username]));
-  const media = new Map((page.includes?.media ?? []).map((m) => [m.media_key, m]));
-  const known = await knownIds("x", tweets.map((t) => t.id));
-  const cut = takeUntilKnown(tweets, (t) => t.id, known);
-  fresh.push(...cut.fresh.map((t) => fromApi(t, users, media)));
-  token = page.meta?.next_token;
-  done = cut.done || !token;
+if (import.meta.main) {
+  const argv = process.argv.slice(2);
+  const flag = (n: string) => { const i = argv.indexOf(n); return i < 0 ? undefined : argv[i + 1]; };
+
+  const fromFile = parseFromFileArg(argv);
+  if (fromFile) {
+    const rows = JSON.parse(readFileSync(fromFile, "utf8")) as FileRow[];
+    const r = await ingest(rows.map(fromFileRow).reverse());
+    console.log(`x backfill: ${rows.length} bookmarks from file, ${r.inserted} new, ${r.updated} updated, 0 API reads`);
+    process.exit(0);
+  }
+
+  const env = (k: string) => { const v = process.env[k]; if (!v) throw new Error(`${k} is not set`); return v; };
+  creds = { key: env("X_API_KEY"), secret: env("X_API_SECRET"), token: env("X_ACCESS_TOKEN"), tokenSecret: env("X_ACCESS_SECRET") };
+  const userId = env("X_USER_ID");
+  const maxRaw = flag("--max");
+  const max = maxRaw === undefined ? 100 : Number(maxRaw);
+  if (!Number.isInteger(max) || max <= 0) throw new Error(`--max must be a positive integer (got ${maxRaw})`);
+  const PAGE = 10;
+
+  const fresh: SavedItemIn[] = [];
+  let reads = 0, token: string | undefined, done = false;
+  while (!done && fresh.length < max) {
+    const pageSize = Math.min(PAGE, max - fresh.length);
+    const q: Record<string, string> = {
+      max_results: String(pageSize),
+      expansions: "author_id,attachments.media_keys",
+      "user.fields": "username",
+      "tweet.fields": "created_at,author_id,entities,attachments",
+      "media.fields": "type,url,preview_image_url,variants,width,height",
+    };
+    if (token) q.pagination_token = token;
+    const page = await get<Page>(`/users/${userId}/bookmarks`, q);
+    const tweets = page.data ?? [];
+    reads += tweets.length;
+    const users = new Map((page.includes?.users ?? []).map((u) => [u.id, u.username]));
+    const media = new Map((page.includes?.media ?? []).map((m) => [m.media_key, m]));
+    const known = await knownIds("x", tweets.map((t) => t.id));
+    const cut = takeUntilKnown(tweets, (t) => t.id, known);
+    fresh.push(...cut.fresh.map((t) => fromApi(t, users, media)));
+    token = page.meta?.next_token;
+    done = cut.done || !token;
+  }
+
+  if (!done) {
+    console.error(`x incremental: reached --max ${max} (${reads} posts read) before hitting a known bookmark; skipping ingest to avoid stranding older bookmarks. Re-run with a larger --max.`);
+    process.exit(1);
+  }
+
+  const r = await ingest(fresh.reverse());
+  console.log(`x incremental: ${r.inserted} new bookmarks, ${reads} posts read (~$${(reads * 0.001).toFixed(3)})`);
 }
-
-if (!done) {
-  console.error(`x incremental: reached --max ${max} (${reads} posts read) before hitting a known bookmark; skipping ingest to avoid stranding older bookmarks. Re-run with a larger --max.`);
-  process.exit(1);
-}
-
-const r = await ingest(fresh.reverse());
-console.log(`x incremental: ${r.inserted} new bookmarks, ${reads} posts read (~$${(reads * 0.001).toFixed(3)})`);
 
 function fromFileRow(b: FileRow): SavedItemIn {
   return {

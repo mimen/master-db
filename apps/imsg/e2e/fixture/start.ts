@@ -76,16 +76,20 @@ function seedOverlay(): void {
 
 function resetOverlay(): void {
   const sqlite = new Database(dbPath);
-  const tables = [
-    "attachment_transcript",
-    "ai_meta",
-    "suggestion_result_cache",
-    "suggestion_feedback",
-  ];
-  sqlite.transaction(() => {
-    for (const table of tables) sqlite.exec(`DELETE FROM ${table}`);
-  })();
-  sqlite.close();
+  try {
+    sqlite.exec("PRAGMA busy_timeout = 5000");
+    const tables = [
+      "attachment_transcript",
+      "ai_meta",
+      "suggestion_result_cache",
+      "suggestion_feedback",
+    ];
+    sqlite.transaction(() => {
+      for (const table of tables) sqlite.exec(`DELETE FROM ${table}`);
+    })();
+  } finally {
+    sqlite.close();
+  }
   seedOverlay();
 }
 
@@ -144,6 +148,7 @@ const { app, dispose } = await createApp({
     const resetConvex = registerConvexFixture(fixtureApp, { ...controls, ai }, bb, db, identity, {
       "comma/history:messageWindow": (args) => fixtureMessageWindow(bb, identity, args),
     });
+    let lastModelRequest: unknown = null;
     fixtureApp.get("/__fixture/identity", (c) => c.json({
       nonce: Bun.env.IMSG_FIXTURE_NONCE ?? null,
       port,
@@ -151,6 +156,7 @@ const { app, dispose } = await createApp({
     fixtureApp.post("/__fixture/reset", (c) => {
       bb.reset(fixtureSeed());
       ai.modelDelayMs = null;
+      lastModelRequest = null;
       resetOverlay();
       resetConvex();
       return c.json({ ok: true, now: FIXTURE_NOW });
@@ -197,7 +203,6 @@ const { app, dispose } = await createApp({
     });
 
     // The Anthropic messages route the live suggestion path calls; it answers after `/__fixture/model`'s delay.
-    let lastModelRequest: unknown = null;
     fixtureApp.get("/__fixture/model/last", (c) => c.json(lastModelRequest));
     fixtureApp.post("/__fixture/model/v1/messages", async (c) => {
       lastModelRequest = await c.req.json();

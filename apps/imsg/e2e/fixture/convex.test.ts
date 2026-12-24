@@ -439,3 +439,48 @@ test("fixture talk items support person-only upserts, listOpenPeople grouping, a
   await call("comma/talkItems:markDone", { ids: [afterOne[0]!.items[0]!._id] });
   expect(await call("comma/talkItems:listOpenPeople")).toEqual([]);
 });
+
+test("routeExecutorStatus resolves top-level slack and gmail platforms", async () => {
+  expect(await call("comma/bridgeState:routeExecutorStatus", { platform: "slack", accountId: null })).toMatchObject({
+    key: "slack:account-slack", connected: true, capabilities: { executor: "slack" },
+  });
+  expect(await call("comma/bridgeState:routeExecutorStatus", { platform: "gmail", accountId: null })).toMatchObject({
+    key: "gmail:account-gmail", connected: true, capabilities: { executor: "gmail" },
+  });
+});
+
+test("fixture reset drops in-flight sends so they cannot leak into the next test", async () => {
+  await fixture.app.request("/__fixture/latency", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "outbox:send", delayMs: 40 }),
+  });
+  const pending = command({ kind: "send", text: "stale across reset" }, CHAT_GUIDS.needs, "stale-reset-key");
+  await Bun.sleep(10);
+  reset();
+  await pending;
+  expect((await messages()).page.some((row) => row.text === "stale across reset")).toBe(false);
+  expect(await call("comma/outbox:outboxStatusFor", { clientKeys: ["stale-reset-key"] })).toEqual([]);
+});
+
+test("a held offline send that fails on reconnect keeps its temp message as failed", async () => {
+  await fixture.app.request("/__fixture/mini", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ online: false, notSentAfterMs: 60_000 }),
+  });
+  await command({ kind: "send", text: "held then fails" }, CHAT_GUIDS.needs, "held-fail-key");
+  expect((await messages()).page.find((row) => row.clientKey === "held-fail-key")).toMatchObject({ sendState: "queued" });
+  bb.setFault("sendText", "offline");
+  await fixture.app.request("/__fixture/mini", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ online: true }),
+  });
+  let status: Array<{ clientKey: string; status: string; error?: string }> = [];
+  for (let tries = 0; tries < 50; tries++) {
+    status = await call<typeof status>("comma/outbox:outboxStatusFor", { clientKeys: ["held-fail-key"] });
+    if (status[0]?.status === "failed") break;
+    await Bun.sleep(10);
+  }
+  bb.setFault(null);
+  expect(status).toEqual([{ clientKey: "held-fail-key", status: "failed", error: "offline" }]);
+  expect((await messages()).page.find((row) => row.clientKey === "held-fail-key")).toMatchObject({ sendState: "failed", error: 1 });
+});

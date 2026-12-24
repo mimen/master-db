@@ -10,7 +10,11 @@ const SERVER_DELAY_MS = 1_000;
 
 async function continueHeld(route: Route): Promise<void> {
   await route.continue().catch((error: unknown) => {
-    if (!String(error).includes("Route is already handled")) throw error;
+    const message = String(error);
+    if (message.includes("Route is already handled") || message.includes("Target page, context or browser has been closed") || message.includes("Target closed")) {
+      return;
+    }
+    throw error;
   });
 }
 
@@ -18,23 +22,52 @@ async function interceptConvex(
   page: Page,
   rule: (name: string, args: Record<string, unknown>) => "delay" | "refuse" | "pass",
 ): Promise<() => Promise<void>> {
+  const pending = new Set<{ timer: ReturnType<typeof setTimeout>; flush: () => void }>();
+  const inFlight = new Set<Promise<void>>();
+  const sleep = (ms: number) => new Promise<void>((resolve) => {
+    const entry = {
+      timer: setTimeout(() => {
+        pending.delete(entry);
+        resolve();
+      }, ms),
+      flush: () => {
+        clearTimeout(entry.timer);
+        pending.delete(entry);
+        resolve();
+      },
+    };
+    pending.add(entry);
+  });
+  const onClose = () => {
+    for (const entry of [...pending]) entry.flush();
+  };
+  page.once("close", onClose);
   const handler = async (route: Route) => {
-    const body = route.request().postDataJSON() as { name?: string; args?: Record<string, unknown> } | null;
-    const action = body?.name ? rule(body.name, body.args ?? {}) : "pass";
-    if (action === "delay") {
-      await new Promise((resolve) => setTimeout(resolve, SERVER_DELAY_MS));
+    const work = (async () => {
+      const body = route.request().postDataJSON() as { name?: string; args?: Record<string, unknown> } | null;
+      const action = body?.name ? rule(body.name, body.args ?? {}) : "pass";
+      if (action === "delay") {
+        await sleep(SERVER_DELAY_MS);
+        await continueHeld(route);
+        return;
+      }
+      if (action === "refuse") {
+        await sleep(250);
+        await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Server refused" }) }).catch(() => undefined);
+        return;
+      }
       await continueHeld(route);
-      return;
-    }
-    if (action === "refuse") {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Server refused" }) }).catch(() => undefined);
-      return;
-    }
-    await continueHeld(route);
+    })();
+    inFlight.add(work);
+    try { await work; } finally { inFlight.delete(work); }
   };
   await page.route("**/__fixture/convex", handler);
-  return () => page.unroute("**/__fixture/convex", handler);
+  return async () => {
+    page.off("close", onClose);
+    for (const entry of [...pending]) entry.flush();
+    await Promise.allSettled([...inFlight]);
+    await page.unroute("**/__fixture/convex", handler);
+  };
 }
 
 /** Starts an in-page clock on pointerdown or keydown and resolves at the first rAF where `predicateSource` holds. */
@@ -239,22 +272,31 @@ test("custom schedule Save and scheduled edit update before a 1 s server and rol
   await page.getByRole("button", { name: /^Scheduled/ }).click();
   await expect(page.getByText("Doors at 8")).toBeVisible({ timeout: 5_000 });
 
-  // 2. Edit scheduled message with 1 s delay: list updates to "Doors at 9" immediately.
-  await page.getByText("Doors at 8", { exact: true }).click();
+  // 2. Edit scheduled message with 1 s delay: list updates to "Doors at 9" immediately after editor closes.
+  // Click the left edge of the text so the right-aligned hover action pill cannot intercept the center of the row.
+  await page.getByText("Doors at 8", { exact: true }).click({ position: { x: 8, y: 12 } });
   const editInput = page.getByPlaceholder("Message", { exact: true });
   await editInput.fill("Doors at 9");
   unroute = await interceptConvex(page, (name) => (name === "comma/outbox:enqueue" ? "delay" : "pass"));
-  await armClock(page, "pointerdown", `() => document.body.textContent?.includes("Doors at 9") ?? false`);
+  const editSaved = page.waitForResponse((response) => {
+    if (!response.url().includes("/__fixture/convex")) return false;
+    const body = response.request().postDataJSON() as { name?: string; args?: { payload?: { kind?: string } } } | null;
+    return body?.name === "comma/outbox:enqueue" && body.args?.payload?.kind === "editScheduled";
+  });
+  // Check leaf <div> text (RNW <Text>) so <textarea> defaultValue cannot false-positive without waiting for OverlayShell's fade-out unmount.
+  await armClock(page, "pointerdown", `() => [...document.querySelectorAll("div")].some((el) => el.childElementCount === 0 && el.textContent === "Doors at 9")`);
   await page.getByRole("button", { name: "Save schedule" }).click();
   await readClock(page, "edit-scheduled-save");
   await unroute();
-  await page.waitForTimeout(1_200);
+  await editSaved;
+  await expect(editInput).toHaveCount(0, { timeout: 5_000 });
+  await expect(page.getByText("Doors at 9", { exact: true })).toBeVisible({ timeout: 5_000 });
 
   // 3. Refused scheduled edit rolls back to "Doors at 9" with error toast.
   unroute = await interceptConvex(page, (name) => (name === "comma/outbox:enqueue" ? "refuse" : "pass"));
-  await page.getByText("Doors at 9", { exact: true }).click();
+  await page.getByText("Doors at 9", { exact: true }).click({ position: { x: 8, y: 12 } });
   await page.getByPlaceholder("Message", { exact: true }).fill("Should roll back");
-  await armClock(page, "pointerdown", `() => document.body.textContent?.includes("Should roll back") ?? false`);
+  await armClock(page, "pointerdown", `() => [...document.querySelectorAll("div")].some((el) => el.childElementCount === 0 && el.textContent === "Should roll back")`);
   await page.getByRole("button", { name: "Save schedule" }).click();
   await readClock(page, "edit-scheduled-save (before refusal)");
   await expect(page.getByText("Doors at 9")).toBeVisible({ timeout: 5_000 });
