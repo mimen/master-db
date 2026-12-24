@@ -8,7 +8,7 @@ import { messageService } from "@shared/platform-profile";
 import { NOT_SENT_AFTER_MS, NOT_SENT_ERROR, pendingClientKey, pendingGuid, type PendingSendState } from "@shared/pending-send";
 import type { BridgeMessage, ChatSummary, ConversationId, Message, Platform } from "@shared/types";
 import type { ResultFor } from "./command-results";
-import { commaApi, pendingSendsApi } from "./convex-api";
+import { commaOutbox, pendingSendsApi } from "./convex-api";
 import { runCommandVia, watchCommandVia, type ResultCommandClient } from "./convex-commands";
 import { settleTemp, upsertMessage } from "./message-window";
 import { useRouteStatus } from "./presence-api";
@@ -294,6 +294,14 @@ async function deliver(conversationId: ConversationId, bubble: Message, client: 
   const ok = await reachable(client, clientKey, bubble.dateCreated + NOT_SENT_AFTER_MS);
   if (cancelled.has(clientKey)) throw new SendCancelledError();
   if (!ok) {
+    if (client.connectionState().isWebSocketConnected && client.query && kept.has(clientKey)) {
+      const [existing] = await client.query(commaOutbox.outboxStatusFor, { clientKeys: [clientKey] }).catch(() => []);
+      if (existing) {
+        pendingSends.retain(conversationId, (m) => m.guid !== bubble.guid);
+        forget(clientKey);
+        return bubble;
+      }
+    }
     neverQueued.add(clientKey);
     const error = new Error(NOT_SENT_ERROR);
     if (kept.has(clientKey)) keep(conversationId, stranded(bubble, "notSent"));
@@ -423,22 +431,7 @@ export const pendingSends = {
           const { conversationId, bubble } = send;
           pendingSends.upsert(conversationId, bubble);
           if (bubble.sendState === "notSent") neverQueued.add(clientKey);
-          else void (async () => {
-            // If the deadline passed while the app was closed, ask Convex first so an already-accepted send is not stranded as Not sent.
-            if (Date.now() >= bubble.dateCreated + NOT_SENT_AFTER_MS && via.connectionState().isWebSocketConnected && via.query) {
-              try {
-                const [existing] = await via.query(commaApi.outboxStatusFor, { clientKeys: [clientKey] });
-                if (existing) {
-                  pendingSends.retain(conversationId, (m) => m.guid !== bubble.guid);
-                  forget(clientKey);
-                  return;
-                }
-              } catch {
-                // Fall back to normal expiry handling below.
-              }
-            }
-            await deliver(conversationId, bubble, via, queueSend(via, conversationId, bubble));
-          })().catch(() => undefined);
+          else void deliver(conversationId, bubble, via, queueSend(via, conversationId, bubble)).catch(() => undefined);
         });
       });
     }

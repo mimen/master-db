@@ -11,9 +11,8 @@ const confirmed = new Map<ConversationId, string>();
 let hydration: Promise<void> | undefined;
 const touched = new Set<ConversationId>();
 const listeners = new Set<(conversationId: ConversationId, text: string) => void>();
-// v1 was keyed by chat GUID; v2 stored plain strings with no confirmed-remote marker.
-const KEY_V2 = "imsg.drafts.v2";
-const KEY = "imsg.drafts.v3";
+// v1 was keyed by chat GUID; v2 entries are plain strings (legacy) or `{ text, confirmed? }`.
+const KEY = "imsg.drafts.v2";
 
 type DraftStore = Pick<typeof AsyncStorage, "getItem" | "setItem">;
 let sealed: Promise<DraftStore> | null = null;
@@ -28,18 +27,16 @@ export function hydrateDrafts(): Promise<void> {
   return hydration ??= (async () => {
     try {
       const store = await draftStore();
-      const rawV3 = await store.getItem(KEY);
-      const raw = rawV3 ?? await store.getItem(KEY_V2);
+      const raw = await store.getItem(KEY);
       const stored: unknown = raw ? JSON.parse(raw) : null;
       if (stored && typeof stored === "object") {
         for (const [id, entry] of Object.entries(stored)) {
           const conversationId = id as ConversationId;
           if (touched.has(conversationId)) continue;
-          if (typeof entry === "string") {
-            memory.set(conversationId, entry);
-          } else if (entry && typeof entry === "object" && "text" in entry && typeof (entry as { text: unknown }).text === "string") {
-            const { text, confirmed: synced } = entry as { text: string; confirmed?: unknown };
-            memory.set(conversationId, text);
+          if (typeof entry === "string") memory.set(conversationId, entry);
+          else if (entry && typeof entry === "object") {
+            const { text, confirmed: synced } = entry as { text?: unknown; confirmed?: unknown };
+            if (typeof text === "string") memory.set(conversationId, text);
             if (typeof synced === "string") confirmed.set(conversationId, synced);
           }
         }
@@ -73,21 +70,21 @@ function scheduleFlush(): void {
   }, 400);
 }
 
+function setMap(map: Map<ConversationId, string>, id: ConversationId, text: string): void {
+  if (text.trim()) map.set(id, text);
+  else map.delete(id);
+}
+
 /** Records that Convex has confirmed `text` for this conversation, even if the composer already unmounted. */
 export function confirmDraft(conversationId: ConversationId, text: string): void {
-  if (text.trim()) confirmed.set(conversationId, text);
-  else confirmed.delete(conversationId);
+  setMap(confirmed, conversationId, text);
   scheduleFlush();
 }
 
 export function setDraft(conversationId: ConversationId, text: string, source: "local" | "remote" = "local"): void {
   touched.add(conversationId);
-  if (text.trim()) memory.set(conversationId, text);
-  else memory.delete(conversationId);
-  if (source === "remote") {
-    if (text.trim()) confirmed.set(conversationId, text);
-    else confirmed.delete(conversationId);
-  }
+  setMap(memory, conversationId, text);
+  if (source === "remote") setMap(confirmed, conversationId, text);
   scheduleFlush();
   if (source === "local") for (const listener of listeners) listener(conversationId, text);
 }
