@@ -1,7 +1,7 @@
 /**
  * Names the code that turns Comma's rows into what a screen shows: convex/comma/views.ts and all it imports.
- * The page and Convex each run that code, and are deployed apart. `convex/comma/viewsVersion.ts` holds the name, and
- * viewsVersion.test.ts fails when it is out of date.
+ * The page and Convex each run that code, and are deployed apart. `apps/imsg/shared/views-version.ts` holds the name, and
+ * convex/comma/viewsVersion.test.ts fails when it is out of date.
  *
  *   bun scripts/views-version.ts     writes the current name
  */
@@ -10,7 +10,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
-export const VERSION_FILE = join(ROOT, "convex/comma/viewsVersion.ts");
+export const VERSION_FILE = join(ROOT, "apps/imsg/shared/views-version.ts");
 const IMPORTS = /(?:^|\n)\s*(?:import|export)\s+(?!type\s)(?:[^;"']*?\sfrom\s+)?["']([^"']+)["']/g;
 
 /** Every file of ours that views.ts runs, found through its imports. Types leave nothing behind, so they do not count. */

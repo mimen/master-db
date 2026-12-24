@@ -1,5 +1,6 @@
 import { v, type Infer } from "convex/values";
 
+import { VIEWS_VERSION } from "../../apps/imsg/shared/views-version";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalQuery, query, type QueryCtx } from "../_generated/server";
@@ -7,7 +8,6 @@ import { assertAllowed } from "../_lib/authed";
 
 import { internalMutation } from "./changeLog";
 import { FOLLOWED, SHARDS, type FollowedTable } from "./followed";
-import { VIEWS_VERSION } from "./viewsVersion";
 
 /**
  * What a device needs to keep its own copy of Comma's rows and stay in step with them. Nothing here writes a message,

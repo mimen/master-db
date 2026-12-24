@@ -6,7 +6,7 @@
  * one-way hashed conversation IDs — never message text, names, handles, or raw IDs.
  */
 
-import { VIEWS_VERSION } from "../../../../../convex/comma/viewsVersion";
+import { VIEWS_VERSION } from "@shared/views-version";
 
 export const SIDE_BY_SIDE_KEY = "comma.sideBySide.v1";
 export const LONG_DIFF_MS = 10_000;
@@ -27,7 +27,7 @@ export interface SideBySideDay {
 
 /** What the server says about itself in `comma/copy:terms`. */
 export interface ServerTerms {
-  /** Which view code answers there (convex/comma/viewsVersion.ts). */
+  /** Which view code answers there (apps/imsg/shared/views-version.ts). */
   views: string;
   /** The copy version. An operator raises it to make every device fill again. */
   version: number;

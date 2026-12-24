@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { VIEWS_VERSION } from "../../apps/imsg/shared/views-version";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
@@ -13,7 +14,6 @@ import { normalizeModules } from "../test-utils.vitest";
 
 import { loggedDb } from "./changeLog";
 import { FOLLOWED, SHARDS } from "./followed";
-import { VIEWS_VERSION } from "./viewsVersion";
 
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
 
