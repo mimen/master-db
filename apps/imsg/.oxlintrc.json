@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["react", "typescript", "oxc"],
-  "jsPlugins": ["./lint/design-tokens.js"],
+  "jsPlugins": ["./lint/design-tokens.js", "./lint/device-copy-reads.js"],
   "rules": {
     "react/rules-of-hooks": "error",
     "react/only-export-components": ["warn", { "allowConstantExport": true }],
@@ -11,6 +11,10 @@
     {
       "files": ["client/src/components/ui/**"],
       "rules": { "design-tokens/no-raw-tokens": "error" }
+    },
+    {
+      "files": ["client/src/**"],
+      "rules": { "device-copy-reads/no-direct-convex-reads": "error" }
     }
   ]
 }

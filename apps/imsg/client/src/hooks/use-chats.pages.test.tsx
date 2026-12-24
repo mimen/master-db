@@ -39,6 +39,8 @@ if (process.env.COMMA_CHAT_PAGES_CHILD !== "1") {
   const arrived = new Map<string, unknown>();
   const client = {
     logger: { log: () => undefined, warn: () => undefined, error: () => undefined },
+    connectionState: () => ({ isWebSocketConnected: true, connectionRetries: 0 }),
+    subscribeToConnectionState: () => () => undefined,
     watchQuery: (_query: unknown, args: { paginationOpts: Opts }) => {
       const key = JSON.stringify(args.paginationOpts);
       const start = Number(args.paginationOpts.cursor ?? 0);
