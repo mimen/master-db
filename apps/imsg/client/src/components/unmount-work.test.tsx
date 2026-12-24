@@ -1,7 +1,7 @@
-import { createRequire } from "node:module";
-
 import { expect, mock, test } from "bun:test";
 import type { ReactNode, Ref } from "react";
+
+import type { TestPlatform } from "@/lib/platform-refs.fixture";
 
 if (process.env.COMMA_UNMOUNT_WORK_CHILD !== "1") {
   test("a contact's note and a sidebar drag finish when their component goes, and not before", async () => {
@@ -15,25 +15,26 @@ if (process.env.COMMA_UNMOUNT_WORK_CHILD !== "1") {
   const { JSDOM } = await import("jsdom");
   const { act, createElement, useState } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  // Loaded with require: react-native-web ships no types for its own modules.
-  const useMergeRefs = createRequire(import.meta.url)("react-native-web/dist/cjs/modules/useMergeRefs") as (...refs: unknown[]) => Ref<HTMLElement>;
+  const { useTextInputRef, useViewRef } = await import("@/lib/platform-refs.fixture");
   const dom = new JSDOM("<div id='root'></div>");
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, AbortController: dom.window.AbortController });
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
-  /** The iPhone hands a ref straight to React. The web passes it through react-native-web's own merge, which drops a returned cleanup. */
-  let platform: "ios" | "web" = "ios";
-  type Host = { ref?: Ref<HTMLElement>; children?: ReactNode; onChangeText?: (text: string) => void; onResponderGrant?: (event: object) => void };
+  let platform: TestPlatform = "ios";
+  type Host = { ref?: Ref<HTMLElement>; children?: ReactNode; editable?: boolean; onChangeText?: (text: string) => void; onResponderGrant?: (event: object) => void };
   let type: (text: string) => void = () => {};
   let grant: (event: object) => void = () => {};
-  function Host({ ref, children, onChangeText, onResponderGrant }: Host) {
-    const merged = useMergeRefs(ref);
-    type = onChangeText ?? type;
+  function Host({ ref, children, onResponderGrant }: Host) {
     grant = onResponderGrant ?? grant;
-    return createElement("div", { ref: platform === "web" ? merged : ref }, typeof children === "function" ? null : children);
+    return createElement("div", { ref: useViewRef(platform, ref) }, typeof children === "function" ? null : children);
+  }
+  function TextInput({ ref, editable = true, onChangeText }: Host) {
+    const [letters, setLetters] = useState(0);
+    type = (text) => { if (!editable) return; onChangeText?.(text); setLetters((count) => count + 1); };
+    return createElement("textarea", { ref: useTextInputRef(platform, ref, letters) });
   }
   mock.module("react-native", () => ({
-    View: Host, Text: Host, Pressable: Host, TextInput: Host, ScrollView: Host, ActivityIndicator: () => null, Platform: { get OS() { return platform; } },
+    View: Host, Text: Host, Pressable: Host, TextInput, ScrollView: Host, ActivityIndicator: () => null, Platform: { get OS() { return platform; } },
     StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
   }));
   mock.module("@expo/vector-icons/Ionicons", () => ({ default: () => null }));
@@ -61,15 +62,27 @@ if (process.env.COMMA_UNMOUNT_WORK_CHILD !== "1") {
   const { PersonRelationship } = await import("./person-relationship");
   const { SidebarResizeHandle } = await import("./sidebar/sidebar-resize-handle");
 
+  const card = (note: { notes: string | undefined; notesLoaded: boolean }) =>
+    createElement(PersonRelationship, { personId: "p", isFavorite: false, tags: [], events: [], grouped: false, guest: { events: [] }, ...note } as never);
+
   for (const os of ["ios", "web"] as const) {
     test(`${os}: a note is saved once when its card closes, not on every letter`, async () => {
       platform = os;
       saved.length = 0;
-      const unmount = await mount(createElement(PersonRelationship, { personId: "p", isFavorite: false, tags: [], events: [], notes: "Door", grouped: false, guest: { events: [] } } as never));
+      const unmount = await mount(card({ notes: "Door", notesLoaded: true }));
       for (const text of ["Door c", "Door co", "Door code"]) await act(async () => type(text));
       expect(saved).toEqual([]);
       await unmount();
       expect(saved).toEqual(["Door code"]);
+    });
+
+    test(`${os}: typing before the stored note has loaded can't replace it`, async () => {
+      platform = os;
+      saved.length = 0;
+      const unmount = await mount(card({ notes: undefined, notesLoaded: false }));
+      await act(async () => type("Door code"));
+      await unmount();
+      expect(saved).toEqual([]);
     });
   }
 

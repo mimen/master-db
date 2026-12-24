@@ -31,13 +31,15 @@ export interface PersonRelationshipProps {
   readonly events: EventLink[];
   readonly notes: string | undefined;
   readonly notesUpdatedAt: string | undefined;
+  /** The stored note has arrived. Until then the field is read-only, so typing can't replace a note nobody has seen. */
+  readonly notesLoaded: boolean;
   readonly guest: GuestPerson;
   /** Phone: each block sits in an inset grouped card. */
   readonly grouped: boolean;
 }
 
 /** The relationship column: Favorite, Priority, Tags, Notes, Linked events and Milad's upcoming guest lists. */
-export function PersonRelationship({ personId, isFavorite, priority, tags, events, notes, notesUpdatedAt, guest, grouped }: PersonRelationshipProps) {
+export function PersonRelationship({ personId, isFavorite, priority, tags, events, notes, notesUpdatedAt, notesLoaded, guest, grouped }: PersonRelationshipProps) {
   const colors = useTheme();
   const setFavorite = useSetFavorite();
   const setPriority = useSetPriority();
@@ -95,7 +97,7 @@ export function PersonRelationship({ personId, isFavorite, priority, tags, event
           <TagChips personId={personId} tags={tags} />
         </View>
       )}
-      <NotesBlock personId={personId} notes={notes} updatedAt={notesUpdatedAt} />
+      <NotesBlock personId={personId} notes={notes} updatedAt={notesUpdatedAt} loaded={notesLoaded} />
       <LinkedEvents personId={personId} events={events} grouped={grouped} />
       <GuestLists person={guest} grouped={grouped} />
     </View>
@@ -177,7 +179,7 @@ function TagChips({ personId, tags }: { readonly personId: string; readonly tags
   );
 }
 
-function NotesBlock({ personId, notes, updatedAt }: { readonly personId: string; readonly notes: string | undefined; readonly updatedAt: string | undefined }) {
+function NotesBlock({ personId, notes, updatedAt, loaded }: { readonly personId: string; readonly notes: string | undefined; readonly updatedAt: string | undefined; readonly loaded: boolean }) {
   const colors = useTheme();
   const setNotes = useSetNotes();
   const [draft, setDraft] = useState(notes ?? "");
@@ -193,12 +195,12 @@ function NotesBlock({ personId, notes, updatedAt }: { readonly personId: string;
   // Closing the card takes the field away without a blur.
   const saveOnClose = useUnmountRef(save);
   return (
-    <View>
+    <View ref={saveOnClose}>
       <SectionHeader title="Notes" />
       <Card style={styles.notes}>
         <TextInput
-          ref={saveOnClose}
           accessibilityLabel="Notes"
+          editable={loaded}
           multiline
           value={draft}
           onChangeText={setDraft}
