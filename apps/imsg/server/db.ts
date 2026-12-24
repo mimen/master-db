@@ -183,12 +183,53 @@ export class OverlayDb {
         opened_at INTEGER NOT NULL
       );
     `);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS comma_message_version (
+        guid TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, version INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS comma_cursor (
+        target TEXT PRIMARY KEY, cursor INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS comma_contact_photo (
+        address TEXT PRIMARY KEY, hash TEXT NOT NULL, storage_id TEXT NOT NULL, matched INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS comma_outbox_sends (
+        client_key TEXT PRIMARY KEY, created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS comma_media_queue (
+        guid TEXT PRIMARY KEY, mime_type TEXT, filename TEXT, created_at INTEGER NOT NULL,
+        thumb_done INTEGER NOT NULL DEFAULT 0, original_done INTEGER NOT NULL DEFAULT 0,
+        attempts INTEGER NOT NULL DEFAULT 0, retry_after INTEGER NOT NULL DEFAULT 0,
+        thumb_attempts INTEGER NOT NULL DEFAULT 0, thumb_retry_after INTEGER NOT NULL DEFAULT 0,
+        original_attempts INTEGER NOT NULL DEFAULT 0, original_retry_after INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+      );
+    `);
+    const mediaCols = new Set(
+      this.db.query<{ name: string }, []>("PRAGMA table_info(comma_media_queue)").all().map((c) => c.name),
+    );
+    if (!mediaCols.has("retry_after")) {
+      this.db.exec("ALTER TABLE comma_media_queue ADD COLUMN retry_after INTEGER NOT NULL DEFAULT 0");
+    }
+    const hadPerStage = mediaCols.has("thumb_attempts");
+    for (const col of ["thumb_attempts", "thumb_retry_after", "original_attempts", "original_retry_after"]) {
+      if (!mediaCols.has(col)) {
+        this.db.exec(`ALTER TABLE comma_media_queue ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
+      }
+    }
+    if (!hadPerStage) {
+      this.db.exec(`
+        UPDATE comma_media_queue
+        SET thumb_attempts = CASE WHEN thumb_done = 0 THEN attempts ELSE 0 END,
+            thumb_retry_after = CASE WHEN thumb_done = 0 THEN retry_after ELSE 0 END,
+            original_attempts = CASE WHEN original_done = 0 AND thumb_done = 1 THEN attempts ELSE 0 END,
+            original_retry_after = CASE WHEN original_done = 0 AND thumb_done = 1 THEN retry_after ELSE 0 END
+        WHERE attempts > 0 OR retry_after > 0
+      `);
+    }
   }
 
   bridgeVersion(guid: string, fingerprint: string, baseVersion: number): number {
-    this.db.exec(`CREATE TABLE IF NOT EXISTS comma_message_version (
-      guid TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, version INTEGER NOT NULL
-    );`);
     const prior = this.db.query<{ fingerprint: string; version: number }, [string]>(
       "SELECT fingerprint, version FROM comma_message_version WHERE guid = ?",
     ).get(guid);
@@ -204,28 +245,22 @@ export class OverlayDb {
   }
 
   getBridgeCursor(target: string): number | null {
-    this.db.exec("CREATE TABLE IF NOT EXISTS comma_cursor (target TEXT PRIMARY KEY, cursor INTEGER NOT NULL);");
     return this.db.query<{ cursor: number }, [string]>("SELECT cursor FROM comma_cursor WHERE target = ?")
       .get(target)?.cursor ?? null;
   }
 
   setBridgeCursor(target: string, cursor: number): void {
-    this.getBridgeCursor(target);
     this.db.query(`INSERT INTO comma_cursor (target, cursor) VALUES (?, ?)
       ON CONFLICT(target) DO UPDATE SET cursor = excluded.cursor`).run(target, cursor);
   }
 
   getBridgePhoto(address: string): { hash: string; storageId: string; matched: number } | null {
-    this.db.exec(`CREATE TABLE IF NOT EXISTS comma_contact_photo (
-      address TEXT PRIMARY KEY, hash TEXT NOT NULL, storage_id TEXT NOT NULL, matched INTEGER NOT NULL
-    );`);
     return this.db.query<{ hash: string; storageId: string; matched: number }, [string]>(
       "SELECT hash, storage_id AS storageId, matched FROM comma_contact_photo WHERE address = ?",
     ).get(address);
   }
 
   setBridgePhoto(address: string, hash: string, storageId: string, matched: boolean): void {
-    this.getBridgePhoto(address);
     this.db.query(`INSERT INTO comma_contact_photo (address, hash, storage_id, matched) VALUES (?, ?, ?, ?)
       ON CONFLICT(address) DO UPDATE SET hash = excluded.hash, storage_id = excluded.storage_id, matched = excluded.matched`)
       .run(address, hash, storageId, Number(matched));
@@ -402,62 +437,62 @@ export class OverlayDb {
 
   // ----------------------------------------------------- comma media queue
 
-  private mediaTable(): void {
-    this.db.exec(`CREATE TABLE IF NOT EXISTS comma_media_queue (
-      guid TEXT PRIMARY KEY, mime_type TEXT, filename TEXT, created_at INTEGER NOT NULL,
-      thumb_done INTEGER NOT NULL DEFAULT 0, original_done INTEGER NOT NULL DEFAULT 0,
-      attempts INTEGER NOT NULL DEFAULT 0, retry_after INTEGER NOT NULL DEFAULT 0, last_error TEXT
-    );`);
-    const cols = this.db.query<{ name: string }, []>("PRAGMA table_info(comma_media_queue)").all();
-    if (!cols.some((c) => c.name === "retry_after")) {
-      this.db.exec("ALTER TABLE comma_media_queue ADD COLUMN retry_after INTEGER NOT NULL DEFAULT 0");
-    }
-  }
-
   /**
    * Queues attachments for Convex upload. An already-queued guid is left alone unless the bridge now
    * observes it on disk (`isOnDisk: true`), which resets exhausted retries so an iCloud download that
    * arrived late still uploads.
    */
   enqueueMedia(items: { guid: string; mimeType: string | null; filename: string | null; createdAt: number; isOnDisk?: boolean }[]): void {
-    this.mediaTable();
+    if (!items.length) return;
     const insert = this.db.query(`INSERT INTO comma_media_queue (guid, mime_type, filename, created_at)
       VALUES (?, ?, ?, ?) ON CONFLICT(guid) DO NOTHING`);
     const reset = this.db.query(`UPDATE comma_media_queue
-      SET attempts = 0, retry_after = 0, last_error = NULL
-      WHERE guid = ? AND (thumb_done = 0 OR original_done = 0) AND (attempts > 0 OR retry_after > 0)`);
-    for (const item of items) {
-      insert.run(item.guid, item.mimeType, item.filename, item.createdAt);
-      if (item.isOnDisk === true) reset.run(item.guid);
-    }
+      SET thumb_attempts = CASE WHEN thumb_done = 0 THEN 0 ELSE thumb_attempts END,
+          thumb_retry_after = CASE WHEN thumb_done = 0 THEN 0 ELSE thumb_retry_after END,
+          original_attempts = CASE WHEN original_done = 0 THEN 0 ELSE original_attempts END,
+          original_retry_after = CASE WHEN original_done = 0 THEN 0 ELSE original_retry_after END,
+          attempts = 0, retry_after = 0, last_error = NULL
+      WHERE guid = ? AND (thumb_done = 0 OR original_done = 0)
+        AND (thumb_attempts > 0 OR thumb_retry_after > 0 OR original_attempts > 0 OR original_retry_after > 0 OR attempts > 0 OR retry_after > 0)`);
+    this.db.transaction(() => {
+      for (const item of items) {
+        insert.run(item.guid, item.mimeType, item.filename, item.createdAt);
+        if (item.isOnDisk === true) reset.run(item.guid);
+      }
+    })();
   }
 
   /** Newest first. Thumbnails drain before any original. Skips items backing off or past maxAttempts. */
   nextMedia(stage: "thumb" | "original", limit: number, now = Date.now(), maxAttempts = 8): { guid: string; mimeType: string | null; filename: string | null; attempts: number }[] {
-    this.mediaTable();
-    const column = stage === "thumb" ? "thumb_done" : "original_done";
+    const doneCol = stage === "thumb" ? "thumb_done" : "original_done";
+    const attemptsCol = stage === "thumb" ? "thumb_attempts" : "original_attempts";
+    const retryCol = stage === "thumb" ? "thumb_retry_after" : "original_retry_after";
     return this.db.query<{ guid: string; mimeType: string | null; filename: string | null; attempts: number }, [number, number, number]>(
-      `SELECT guid, mime_type AS mimeType, filename, attempts FROM comma_media_queue
-       WHERE ${column} = 0 AND attempts < ? AND retry_after <= ? ORDER BY created_at DESC LIMIT ?`,
+      `SELECT guid, mime_type AS mimeType, filename, ${attemptsCol} AS attempts FROM comma_media_queue
+       WHERE ${doneCol} = 0 AND ${attemptsCol} < ? AND ${retryCol} <= ? ORDER BY created_at DESC LIMIT ?`,
     ).all(maxAttempts, now, limit);
   }
 
   markMedia(guid: string, stage: "thumb" | "original", error?: string, retryAfter = 0): void {
-    this.mediaTable();
-    const column = stage === "thumb" ? "thumb_done" : "original_done";
+    const doneCol = stage === "thumb" ? "thumb_done" : "original_done";
+    const attemptsCol = stage === "thumb" ? "thumb_attempts" : "original_attempts";
+    const retryCol = stage === "thumb" ? "thumb_retry_after" : "original_retry_after";
     if (error) {
-      this.db.query("UPDATE comma_media_queue SET attempts = attempts + 1, retry_after = ?, last_error = ? WHERE guid = ?").run(retryAfter, error, guid);
+      this.db.query(
+        `UPDATE comma_media_queue SET ${attemptsCol} = ${attemptsCol} + 1, ${retryCol} = ?, last_error = ? WHERE guid = ?`,
+      ).run(retryAfter, error, guid);
     } else {
-      this.db.query(`UPDATE comma_media_queue SET ${column} = 1, attempts = 0, retry_after = 0, last_error = NULL WHERE guid = ?`).run(guid);
+      this.db.query(
+        `UPDATE comma_media_queue SET ${doneCol} = 1, ${attemptsCol} = 0, ${retryCol} = 0, last_error = NULL WHERE guid = ?`,
+      ).run(guid);
     }
   }
 
   /** Counts items currently due so one backed-off thumbnail never blocks ready originals. */
   mediaCounts(now = Date.now(), maxAttempts = 8): { thumbsPending: number; originalsPending: number } {
-    this.mediaTable();
     const row = this.db.query<{ thumbs: number; originals: number }, [number, number, number, number]>(
-      `SELECT SUM(thumb_done = 0 AND attempts < ? AND retry_after <= ?) AS thumbs,
-              SUM(original_done = 0 AND attempts < ? AND retry_after <= ?) AS originals
+      `SELECT SUM(thumb_done = 0 AND thumb_attempts < ? AND thumb_retry_after <= ?) AS thumbs,
+              SUM(original_done = 0 AND original_attempts < ? AND original_retry_after <= ?) AS originals
        FROM comma_media_queue`,
     ).get(maxAttempts, now, maxAttempts, now);
     return { thumbsPending: row?.thumbs ?? 0, originalsPending: row?.originals ?? 0 };
@@ -465,11 +500,15 @@ export class OverlayDb {
 
   /** Earliest future retry timestamp among incomplete items still under maxAttempts, or null. */
   nextMediaRetryAt(now = Date.now(), maxAttempts = 8): number | null {
-    this.mediaTable();
-    const row = this.db.query<{ next: number | null }, [number, number]>(
-      `SELECT MIN(retry_after) AS next FROM comma_media_queue
-       WHERE (thumb_done = 0 OR original_done = 0) AND attempts < ? AND retry_after > ?`,
-    ).get(maxAttempts, now);
+    const row = this.db.query<{ next: number | null }, [number, number, number, number]>(
+      `SELECT MIN(next_retry) AS next FROM (
+         SELECT thumb_retry_after AS next_retry FROM comma_media_queue
+         WHERE thumb_done = 0 AND thumb_attempts < ? AND thumb_retry_after > ?
+         UNION ALL
+         SELECT original_retry_after AS next_retry FROM comma_media_queue
+         WHERE original_done = 0 AND original_attempts < ? AND original_retry_after > ?
+       )`,
+    ).get(maxAttempts, now, maxAttempts, now);
     return row?.next ?? null;
   }
 
@@ -479,16 +518,8 @@ export class OverlayDb {
     ).all();
   }
 
-  private outboxSendsTable(): void {
-    this.db.exec(`CREATE TABLE IF NOT EXISTS comma_outbox_sends (
-      client_key TEXT PRIMARY KEY,
-      created_at INTEGER NOT NULL
-    );`);
-  }
-
   /** Persists a sent outbox clientKey so late BlueBubbles echoes still correlate after a Mini restart. */
   rememberOutboxSend(clientKey: string, now = Date.now()): void {
-    this.outboxSendsTable();
     this.db.transaction(() => {
       this.db.query(
         `INSERT INTO comma_outbox_sends (client_key, created_at) VALUES (?, ?)
@@ -502,7 +533,6 @@ export class OverlayDb {
   }
 
   hasOutboxSend(clientKey: string): boolean {
-    this.outboxSendsTable();
     return this.db.query<{ ok: number }, [string]>(
       "SELECT 1 AS ok FROM comma_outbox_sends WHERE client_key = ?",
     ).get(clientKey) !== null;

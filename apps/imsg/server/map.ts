@@ -170,11 +170,12 @@ function messageMentions(m: BBMessage, text: string): MentionAnnotation[] {
       ? [m.attributedBody]
       : [];
   for (const body of bodies) {
+    if (typeof body?.string !== "string") continue;
     const leadingTrim = body.string.length - body.string.trimStart().length;
     if (body.string.trim() !== text) continue;
     for (const run of body.runs ?? []) {
       const address = run.attributes?.__kIMMentionConfirmedMention?.trim();
-      if (!address) continue;
+      if (!address || !Array.isArray(run.range) || run.range.length < 2) continue;
       const [rawStart, length] = run.range;
       const start = rawStart - leadingTrim;
       if (start < 0 || length <= 0 || start + length > text.length) continue;
@@ -253,7 +254,7 @@ export function mapMessage(
 /** BlueBubbles leaves dateRetracted unset on an unsend; it reports an edit that emptied the message. */
 function isRetracted(m: BBMessage): boolean {
   if (m.dateRetracted) return true;
-  return Boolean(m.dateEdited) && !m.text && !m.attachments?.length;
+  return Boolean(m.dateEdited) && !cleanText(m) && !m.attachments?.length;
 }
 
 /**
@@ -278,7 +279,7 @@ export function buildThread(
   }
 
   const messages = raw
-    .filter((m) => !isTapback(m) && !m.dateRetracted)
+    .filter((m) => !isTapback(m) && !isRetracted(m))
     .map((m) => mapMessage(m, chatGuid, contacts))
     .sort((a, b) => a.dateCreated - b.dateCreated);
 
@@ -320,7 +321,7 @@ export function isGenuineUnreadInbound(m: BBMessage): boolean {
   return (
     m.isFromMe !== true &&
     !m.dateRead &&
-    !m.dateRetracted &&
+    !isRetracted(m) &&
     (m.dateCreated ?? 0) > 0 &&
     !isGroupEvent(m) &&
     !isTapback(m)

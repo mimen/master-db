@@ -86,6 +86,7 @@ export class IdentitySync {
         },
         // contacts() is the whole address book, so a handle missing here has left it.
         body: JSON.stringify({ source: "apple_contact", contacts, complete: true }),
+        signal: AbortSignal.timeout(60_000),
       });
       if (!res.ok) {
         console.error(`identity-sync: ingest failed with status ${res.status}`);

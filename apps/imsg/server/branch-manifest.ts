@@ -1,4 +1,4 @@
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 
 export function withBranchManifest(
   appFetch: (request: Request) => Response | Promise<Response>,
@@ -47,18 +47,25 @@ export function createActivityRecorder(
   intervalMs = 60_000,
 ): () => Promise<void> {
   let lastRecordedAt = 0;
+  let inFlight: Promise<void> | null = null;
   return async (): Promise<void> => {
     const timestamp = now();
-    if (timestamp - lastRecordedAt < intervalMs) return;
-    try {
-      const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { lastActivityAt?: string };
-      manifest.lastActivityAt = new Date(timestamp).toISOString();
-      const temporary = `${manifestPath}.${process.pid}.tmp`;
-      await writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`);
-      await rename(temporary, manifestPath);
-      lastRecordedAt = timestamp;
-    } catch (error) {
-      console.error(`Could not record scratch preview activity: ${String(error)}`);
-    }
+    if (inFlight || timestamp - lastRecordedAt < intervalMs) return;
+    const temporary = `${manifestPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    inFlight = (async () => {
+      try {
+        const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { lastActivityAt?: string };
+        manifest.lastActivityAt = new Date(timestamp).toISOString();
+        await writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`);
+        await rename(temporary, manifestPath);
+        lastRecordedAt = timestamp;
+      } catch (error) {
+        await rm(temporary, { force: true }).catch(() => undefined);
+        console.error(`Could not record scratch preview activity: ${String(error)}`);
+      } finally {
+        inFlight = null;
+      }
+    })();
+    await inFlight;
   };
 }

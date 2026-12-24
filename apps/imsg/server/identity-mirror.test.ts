@@ -285,4 +285,31 @@ describe("IdentityMirror chatCrm / personCrm", () => {
     expect(mirror.chatCrm("g1")).toEqual({ is_favorite: true, tags: [], events: [] });
     expect(mirror.lookup("+16266522285")).toBe("Alex Renamed");
   });
+
+  test("a slower older refresh cannot overwrite a newer concurrent refresh", async () => {
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let nameCalls = 0;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const { path } = JSON.parse(String(init?.body ?? "{}")) as { path: string };
+      if (path === "identity/queries:chatCrm") {
+        return new Response(JSON.stringify({ status: "success", value: {} }), { status: 200 });
+      }
+      const call = ++nameCalls;
+      if (call === 1) await firstGate;
+      const name = call === 1 ? "Stale Name" : "Fresh Name";
+      return new Response(JSON.stringify({
+        status: "success",
+        value: [{ normalized: "+16266522285", display_name: name, terms: [], crm: {} }],
+      }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const mirror = new IdentityMirror({ convexCloudUrl: "https://x.convex.cloud", identityKey: "k" });
+    const first = mirror.refresh();
+    await mirror.refresh();
+    expect(mirror.lookup("+16266522285")).toBe("Fresh Name");
+    releaseFirst();
+    await first;
+    expect(mirror.lookup("+16266522285")).toBe("Fresh Name");
+  });
 });
