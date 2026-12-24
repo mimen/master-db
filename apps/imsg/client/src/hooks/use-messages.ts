@@ -1,10 +1,9 @@
 import { usePaginatedQuery, useQuery } from "convex/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Question } from "@/device-copy/port";
 import type { SideBySidePlatform } from "@/device-copy/side-by-side";
 import { mergeConvexMessages, messageToMessage, type ConvexMessage } from "@/lib/convex-adapters";
 import { commaApi } from "@/lib/convex-api";
-import { shouldUseCopy, useCopyFollow, useCopyStatus, useSideBySideFallenBack } from "@/lib/copy-start";
+import { shouldUseCopy, useCopyStatus } from "@/lib/copy-start";
 import { messageWindow } from "@/lib/history-api";
 import { pendingSends, usePendingSends } from "@/lib/pending-sends";
 import { reconcileWindow, sortThread, hideSelfEchoes } from "@/lib/message-window";
@@ -14,6 +13,7 @@ import { applyPendingEdits, retirePendingEdits, type PendingEdit, type PendingEd
 import { isPendingGuid } from "@shared/pending-send";
 import type { ConversationId, Message } from "@shared/types";
 import { useConversation } from "./use-chat-directory";
+import { useCopyPage } from "./use-copy-page";
 import { useMessageWindow } from "./use-message-window";
 
 const PAGE_SIZE = 50;
@@ -41,11 +41,6 @@ export interface UseMessagesResult {
   newestMessages: Message[];
 }
 
-interface CopyMessagesValue {
-  rows: ConvexMessage[];
-  done: boolean;
-}
-
 /**
  * Read path for an open thread. Follows `{ ask: "messages", conversationId, count }` from the
  * device copy when complete, while keeping `listMessages` beside it when connected to feed the
@@ -57,20 +52,8 @@ function useConvexMessages(
   newest: readonly Message[],
   platform?: SideBySidePlatform,
 ): UseMessagesResult {
-  const [pageState, setPageState] = useState<{ conversationId: ConversationId | null; count: number }>(() => ({
-    conversationId,
-    count: PAGE_SIZE,
-  }));
-  const count = pageState.conversationId === conversationId ? pageState.count : PAGE_SIZE;
-
-  const fallenBack = useSideBySideFallenBack();
   const copyStatus = useCopyStatus();
-  const copyQuestion = useMemo<Question | null>(
-    () => (conversationId && !fallenBack ? { ask: "messages", conversationId, count } : null),
-    [conversationId, fallenBack, count],
-  );
-  const copyAnswer = useCopyFollow(copyQuestion);
-  const copyPage = !fallenBack && copyAnswer?.complete ? (copyAnswer.value as CopyMessagesValue) : null;
+  const { count, answer: copyAnswer, page: copyPage, showMore } = useCopyPage(conversationId, PAGE_SIZE);
 
   const { results, status, loadMore } = usePaginatedQuery(
     commaApi.listMessages,
@@ -81,25 +64,27 @@ function useConvexMessages(
 
   const usingCopy = useMemo(() => {
     if (!copyPage || !conversationId) return false;
+    // While a longer page is read, whichever side holds more of the thread is on screen.
+    if (!copyAnswer) return status !== "Exhausted" && results.length < copyPage.rows.length;
     if (status === "LoadingFirstPage") return true;
     // Wait until Convex has loaded at least the same page size (or exhausted) before comparing.
-    if (status !== "Exhausted" && results.length < copyPage.rows.length) return true;
-    const liveComparable = !copyPage.done && results.length > copyPage.rows.length
-      ? results.slice(0, copyPage.rows.length)
+    if (status !== "Exhausted" && results.length < copyAnswer.rows.length) return true;
+    const liveComparable = !copyAnswer.done && results.length > copyAnswer.rows.length
+      ? results.slice(0, copyAnswer.rows.length)
       : results;
-    const liveDone = status === "Exhausted" && results.length <= copyPage.rows.length;
+    const liveDone = status === "Exhausted" && results.length <= copyAnswer.rows.length;
     // Convex `.filter(shownInThread).paginate()` can return `CanLoadMore` when remaining raw rows are
     // filtered-out tapbacks/retractions while local-db returns `done: true` with identical visible rows.
-    const skipDone = status === "CanLoadMore" && copyPage.done && results.length === copyPage.rows.length;
+    const skipDone = status === "CanLoadMore" && copyAnswer.done && results.length === copyAnswer.rows.length;
     return shouldUseCopy({
       key: `messages:${conversationId}:${count}`,
       conversationIds: [conversationId],
       platforms: platform ? [platform] : undefined,
-      copyValue: skipDone ? { rows: copyPage.rows } : { rows: copyPage.rows, done: copyPage.done },
+      copyValue: skipDone ? { rows: copyAnswer.rows } : { rows: copyAnswer.rows, done: copyAnswer.done },
       liveValue: skipDone ? { rows: liveComparable } : { rows: liveComparable, done: liveDone },
       ready: copyStatus.caughtUp,
     });
-  }, [copyPage, conversationId, copyStatus.caughtUp, status, results, count, platform]);
+  }, [copyPage, copyAnswer, conversationId, copyStatus.caughtUp, status, results, count, platform]);
 
   const readyToRender = copyPage !== null || status !== "LoadingFirstPage";
   useEffect(() => {
@@ -133,10 +118,10 @@ function useConvexMessages(
   const noop = useCallback(() => undefined, []);
   const loadOlder = useCallback(() => {
     if (conversationId && usingCopy && copyPage && !copyPage.done) {
-      setPageState({ conversationId, count: count + PAGE_SIZE });
+      showMore(PAGE_SIZE);
     }
     if (status === "CanLoadMore") loadMore(PAGE_SIZE);
-  }, [conversationId, usingCopy, copyPage, count, status, loadMore]);
+  }, [conversationId, usingCopy, copyPage, showMore, status, loadMore]);
   return {
     messages,
     loading: !usingCopy && status === "LoadingFirstPage" && conversationId !== null && messages.length === 0,
