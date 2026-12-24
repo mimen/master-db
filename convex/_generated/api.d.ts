@@ -5091,12 +5091,13 @@ export declare const internal: {
         { size: number; storageId: Id<"_storage"> }
       >;
     };
-    gmailFiles: {
+    gmailFileDownload: {
       downloadFiles: FunctionReference<
         "action",
         "internal",
         {
           accountId: Id<"comma_accounts">;
+          attempt?: number;
           messageId: string;
           parts: Array<{
             attachmentId: Id<"comma_attachments">;
@@ -5105,6 +5106,14 @@ export declare const internal: {
           }>;
         },
         null
+      >;
+    };
+    gmailFiles: {
+      getAccessToken: FunctionReference<
+        "action",
+        "internal",
+        { accountId: Id<"comma_accounts"> },
+        string | null
       >;
     };
     gmailLane: {
@@ -8027,6 +8036,26 @@ export declare const internal: {
       >;
     };
     slackEvents: {
+      applyDeferredEvent: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          accountId: Id<"comma_accounts">;
+          attempt: number;
+          event:
+            | { channel: string; kind: "deleted"; ts: string }
+            | {
+                at: number;
+                channel: string;
+                kind: "reaction";
+                name: string;
+                removed: boolean;
+                ts: string;
+                user: string;
+              };
+        },
+        null
+      >;
       receive: FunctionReference<
         "mutation",
         "internal",
@@ -8087,6 +8116,7 @@ export declare const internal: {
         "internal",
         {
           accountId: Id<"comma_accounts">;
+          attempt?: number;
           downloads: Array<{
             attachmentId: Id<"comma_attachments">;
             mimeType?: string;
@@ -8174,17 +8204,23 @@ export declare const internal: {
         {},
         Array<{
           accountId: Id<"comma_accounts">;
+          knownDms?: Array<string>;
           refs: Array<
             | { channel: string; type: "im" | "mpim" | "channel" }
             | { channel: string; threadTs: string; type: "thread" }
           >;
           since: number;
+          skip: Array<string>;
         }>
       >;
       finishBackstop: FunctionReference<
         "mutation",
         "internal",
-        { accountId: Id<"comma_accounts">; at: number },
+        {
+          accountId: Id<"comma_accounts">;
+          at: number;
+          knownDms?: Array<string>;
+        },
         null
       >;
       ingestBatch: FunctionReference<
@@ -8281,6 +8317,15 @@ export declare const internal: {
         "internal",
         { accountId: Id<"comma_accounts"> },
         { channels: number; threads: number }
+      >;
+      unheldDms: FunctionReference<
+        "query",
+        "internal",
+        {
+          accountId: Id<"comma_accounts">;
+          candidates: Array<{ id: string; type: "im" | "mpim" }>;
+        },
+        Array<string>
       >;
       unknownUsers: FunctionReference<
         "query",
