@@ -12,6 +12,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { pressAnchor, useActionSheet } from "@/lib/action-sheet";
 import { CommandExecutionError, UnknownCommandError } from "@/lib/command-results";
 import { commaDraftsApi, scheduledSendsApi } from "@/lib/convex-api";
+import { optimisticMailSend } from "@/lib/mail-send-optimistic";
 import { runCommand } from "@/lib/convex-commands";
 import { formatReceiptTime } from "@/lib/format";
 import type { MailFile } from "@/lib/mail";
@@ -85,7 +86,8 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const email = { to: allTo.map(mailboxText), cc: allCc.map(mailboxText), subject: subjectText.trim(), ...(attachments.length ? { attachments } : {}) };
   const reply = (body: string) => ({ kind: "send" as const, text: body, replyToGuid: source!.guid, email });
   const clearDraft = () => conversationId
-    ? import("@/lib/identity").then(({ convexClient }) => convexClient.mutation(commaDraftsApi.clearDraft, { conversationId }))
+    ? import("@/lib/identity").then(({ convexClient }) =>
+      convexClient.mutation(commaDraftsApi.clearDraft, { conversationId }, { optimisticUpdate: optimisticMailSend.clearDraft }))
     : Promise.resolve(null);
 
   /** Reply and Reply all swap the recipients each fills in, and keep the ones the user added. */

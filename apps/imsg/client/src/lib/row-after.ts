@@ -49,6 +49,27 @@ export const rowAfter = {
       later: { ...(row.later?.followUp ? { followUp: row.later.followUp } : {}), snoozedUntil: until },
     };
   },
+  unsnooze: (row: Row): Row => {
+    if (row.later?.snoozedUntil === undefined) return row;
+    const { later: _prevLater, ...withoutLater } = row;
+    const base: Row = row.later.followUp
+      ? { ...withoutLater, later: { followUp: row.later.followUp } }
+      : withoutLater;
+    return rowAfter.unsettle(base);
+  },
+  followUp: (row: Row, at: number): Row => {
+    if (!row.lastMessage?.isFromMe) return row;
+    return {
+      ...row,
+      later: { ...(row.later ?? {}), followUp: { at, since: row.lastMessage.dateCreated, due: false } },
+    };
+  },
+  clearFollowUp: (row: Row): Row => {
+    if (!row.later?.followUp) return row;
+    const { later, ...rest } = row;
+    const { followUp: _removed, ...remaining } = later;
+    return Object.keys(remaining).length > 0 ? { ...rest, later: remaining } : rest;
+  },
   read: (row: Row, at: number): Row => {
     const lastMessageAt = row.lastMessage?.dateCreated ?? 0;
     const unreadCount = at >= lastMessageAt ? 0 : (row.unreadCount ?? 0);

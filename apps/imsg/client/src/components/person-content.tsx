@@ -18,7 +18,7 @@ import {
   type HandleRow,
 } from "@/lib/contact-order";
 import { openExternalUrl } from "@/lib/external-link";
-import { type Person, useAddHandle, useRenamePerson, useSetPrimaryHandle } from "@/lib/identity";
+import { type ContactListRow, type Person, useAddHandle, useRenamePerson, useSetPrimaryHandle } from "@/lib/identity";
 import { showToast } from "@/lib/toast";
 import { ChatAvatar, PersonAvatar } from "./avatar";
 import { ContactAddPanel } from "./contacts-add-panel";
@@ -32,6 +32,8 @@ import { PersonRelationship } from "./person-relationship";
 export interface PersonContentProps {
   address: string;
   name?: string;
+  /** Already-loaded contact row from Contacts, painted immediately while live whoIs refines notes/identities. */
+  initialPerson?: ContactListRow | null;
   /** The narrow auxiliary pane wants its own header with a back or close control. */
   showHeader?: boolean;
   onClose?: () => void;
@@ -58,10 +60,10 @@ const TWO_COLUMN_MIN = 820;
  * Conversations, and the relationship column. Shared by the desktop Contacts
  * pane, the phone /person screen and the narrow auxiliary person pane.
  */
-export function PersonContent({ address, name, showHeader = false, onClose, onBack, backLabel = "Back", onBackToList }: PersonContentProps) {
+export function PersonContent({ address, name, initialPerson, showHeader = false, onClose, onBack, backLabel = "Back", onBackToList }: PersonContentProps) {
   const colors = useTheme();
   const chats = useChatDirectory();
-  const { result, sortedChats, canCall, handleMessage, handleCall, openChat } = usePersonView(address, name);
+  const { result, sortedChats, canCall, handleMessage, handleCall, openChat } = usePersonView(address, name, initialPerson);
   const [width, setWidth] = useState(0);
   const twoColumn = width >= TWO_COLUMN_MIN;
   const narrow = width > 0 && !twoColumn;
@@ -361,8 +363,11 @@ function HandlesSection({ person, identities, chats, firstName, grouped }: {
     setAdding(false);
     setDraft("");
     if (handle) {
-      void addHandle({ personId: person._id, handle }).catch((e: unknown) =>
-        showToast(e instanceof Error && e.message.includes("another contact") ? "That handle belongs to another contact." : "Couldn't add the handle. Try again."));
+      void addHandle({ personId: person._id, handle }).catch((e: unknown) => {
+        setDraft(handle);
+        setAdding(true);
+        showToast(e instanceof Error && e.message.includes("another contact") ? "That handle belongs to another contact." : "Couldn't add the handle. Try again.");
+      });
     }
   };
   const visible = grouped ? rows.filter((r) => r.reachable) : rows;

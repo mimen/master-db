@@ -4,7 +4,8 @@ import { Linking } from "react-native";
 import { matchesAnyAddress } from "@shared/address";
 import type { ChatSummary } from "@shared/types";
 import { useChatDirectory } from "./use-chat-directory";
-import { type WhoIsResult, useWhoIs } from "@/lib/identity";
+import { type ContactListRow, type WhoIsResult, useWhoIs } from "@/lib/identity";
+import { fallbackWhoIsFromContact } from "@/lib/identity-optimistic";
 import { conversationRoute, selectChat } from "@/lib/selection";
 
 function useSharedChats(knownAddresses: string[]): ChatSummary[] {
@@ -31,8 +32,12 @@ export interface PersonView {
  * (Message, Call) that depend on that matching. Kept separate from
  * PersonContent so this logic is unit-testable without rendering anything.
  */
-export function usePersonView(address: string, name?: string): PersonView {
-  const result = useWhoIs(address);
+export function usePersonView(address: string, name?: string, initialPerson?: ContactListRow | null): PersonView {
+  const live = useWhoIs(address);
+  const result = useMemo(
+    () => live ?? fallbackWhoIsFromContact(address, initialPerson),
+    [live, address, initialPerson],
+  );
 
   const phones = result?.found ? result.person.normalized_phones : [];
   const emails = result?.found ? result.person.normalized_emails : [];

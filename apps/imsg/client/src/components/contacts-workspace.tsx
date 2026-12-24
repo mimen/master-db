@@ -18,11 +18,13 @@ export function ContactsWorkspace({ wide }: { readonly wide: boolean }): JSX.Ele
   const colors = useTheme();
   const shell = useDesktopShellContext();
   const selection = useDesktopShellState((state) => state.contacts.selection);
+  const [selectedPerson, setSelectedPerson] = useState<ContactListRow | null>(null);
   const [mode, setMode] = useState<Mode>("person");
 
   const select = useCallback((person: ContactListRow) => {
     const address = primaryHandle(person);
     if (!address) return;
+    setSelectedPerson(person);
     setMode("person");
     if (!wide) {
       router.push({ pathname: "/person", params: { address, name: person.display_name } });
@@ -73,7 +75,12 @@ export function ContactsWorkspace({ wide }: { readonly wide: boolean }): JSX.Ele
   const detail = mode === "merge" ? (
     <ContactsMerge wide onExit={exitMode} onMerged={(kept) => select(kept)} />
   ) : mode === "add" ? addPane : selection ? (
-    <PersonContent key={selection.personId ?? selection.address} address={selection.address} name={selection.name} />
+    <PersonContent
+      key={selection.personId ?? selection.address}
+      address={selection.address}
+      name={selection.name}
+      initialPerson={selectedPerson?._id === selection.personId ? selectedPerson : null}
+    />
   ) : (
     <View style={[styles.fill, styles.empty, { backgroundColor: colors.thread }]}>
       <Text style={{ color: colors.textTertiary, fontSize: 13 }}>Select a contact</Text>

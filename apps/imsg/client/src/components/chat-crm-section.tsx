@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ConversationId } from "@shared/types";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   type Priority,
@@ -44,7 +44,6 @@ export function ChatCrmSection({ conversationId }: ChatCrmSectionProps) {
   const linkEvent = useLinkEvent();
   const unlinkEvent = useUnlinkEvent();
   const [tagInput, setTagInput] = useState("");
-  const [addingTag, setAddingTag] = useState(false);
 
   if (!crm) return null;
 
@@ -59,18 +58,14 @@ export function ChatCrmSection({ conversationId }: ChatCrmSectionProps) {
     setPriority({ conversationId, priority: value === NO_PRIORITY ? null : value }).catch(() => showToast("Couldn't update the priority. Try again."));
   };
 
-  const submitTag = async () => {
+  const submitTag = () => {
     const tag = tagInput.trim();
     if (!tag) return;
-    setAddingTag(true);
-    try {
-      await addTag({ conversationId, tag });
-      setTagInput("");
-    } catch {
+    setTagInput("");
+    addTag({ conversationId, tag }).catch(() => {
+      setTagInput(tag);
       showToast("Couldn't add the tag. Try again.");
-    } finally {
-      setAddingTag(false);
-    }
+    });
   };
 
   return (
@@ -133,14 +128,10 @@ export function ChatCrmSection({ conversationId }: ChatCrmSectionProps) {
               returnKeyType="done"
               style={[styles.tagInput, { color: theme.text }]}
             />
-            {addingTag ? (
-              <ActivityIndicator size="small" />
-            ) : (
-              tagInput.trim().length > 0 && (
-                <Pressable accessibilityRole="button" accessibilityLabel="Add tag" hitSlop={6} onPress={submitTag} style={({ hovered, pressed }) => [(hovered || pressed) && { opacity: HOVER_DIM }]}>
-                  <Ionicons name="add-circle" size={16} color={theme.text} />
-                </Pressable>
-              )
+            {tagInput.trim().length > 0 && (
+              <Pressable accessibilityRole="button" accessibilityLabel="Add tag" hitSlop={6} onPress={submitTag} style={({ hovered, pressed }) => [(hovered || pressed) && { opacity: HOVER_DIM }]}>
+                <Ionicons name="add-circle" size={16} color={theme.text} />
+              </Pressable>
             )}
           </View>
         </View>

@@ -16,6 +16,7 @@ import { useKeyboardHeight } from "@/hooks/use-keyboard-height";
 import { useTheme } from "@/hooks/use-theme";
 import { useTypeRamp } from "@/hooks/use-type";
 import { agentApi, agentItemKey, type AgentAttachmentMeta, type AgentChatId, type AgentItem, type AgentItemId } from "@/lib/agent-api";
+import { agentActionsVia } from "@/lib/agent-optimistic";
 import type { PaneSelection } from "@/lib/agent-chats";
 import { agentModelChoice, type AgentModelChoice } from "@/lib/agent-models";
 import { attachmentPreviews, showAgentChat } from "@/lib/agent-pane";
@@ -122,7 +123,7 @@ export function AgentPane({ conversationId, requestedChatId, onClose }: {
 
   const actions = useMemo<TranscriptActions>(() => ({
     onAnswer: async (requestId, answers) => {
-      if (chatId) await convex.mutation(agentApi.answer, { chatId, requestId, answers });
+      if (chatId) await agentActionsVia(convex).answer(chatId, requestId, answers);
     },
     onUseDraft: async (item) => {
       await convex.mutation(agentApi.useDraft, { itemId: item._id });
@@ -143,10 +144,10 @@ export function AgentPane({ conversationId, requestedChatId, onClose }: {
     follow();
   };
   const settle = () => {
-    if (chatId) convex.mutation(agentApi.settle, { chatId }).catch(() => showToast("Couldn't settle the chat. Try again."));
+    if (chatId) agentActionsVia(convex).settle(chatId).catch(() => showToast("Couldn't settle the chat. Try again."));
   };
   const reopen = () => {
-    if (chatId) convex.mutation(agentApi.reopen, { chatId }).catch(() => showToast("Couldn't reopen the chat. Try again."));
+    if (chatId) agentActionsVia(convex).reopen(chatId).catch(() => showToast("Couldn't reopen the chat. Try again."));
   };
 
   return (

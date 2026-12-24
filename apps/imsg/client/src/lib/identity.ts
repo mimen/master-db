@@ -4,6 +4,7 @@ import { useCallback } from "react";
 import type { ConversationId } from "@shared/types";
 
 import { bootWebSocket } from "./boot-handoff";
+import { identityOptimistic } from "./identity-optimistic";
 import { browserHost, isCaughtUp, liveWebSocket } from "./live-socket";
 import { requireConvexUrl } from "./public-env";
 import { startWait } from "./timings";
@@ -345,7 +346,7 @@ export function useListPeople(): ContactListRow[] | undefined {
 }
 
 export function useCreatePerson() {
-  const mutate = useMutation(createPersonRef);
+  const mutate = useMutation(createPersonRef).withOptimisticUpdate(identityOptimistic.createPerson);
   return (args: {
     handle: string;
     display_name?: string;
@@ -376,7 +377,7 @@ export function useAddPersonFromAirtable() {
 }
 
 export function useRenamePerson() {
-  const mutate = useMutation(renamePersonRef);
+  const mutate = useMutation(renamePersonRef).withOptimisticUpdate(identityOptimistic.renamePerson);
   return (args: {
     personId: string;
     display_name?: string;
@@ -388,22 +389,22 @@ export function useRenamePerson() {
 }
 
 export function useSetFavorite() {
-  const mutate = useMutation(setFavoriteRef);
+  const mutate = useMutation(setFavoriteRef).withOptimisticUpdate(identityOptimistic.setFavorite);
   return (args: { personId: string; is_favorite: boolean }) => mutate(args);
 }
 
 export function useSetPriority() {
-  const mutate = useMutation(setPriorityRef);
+  const mutate = useMutation(setPriorityRef).withOptimisticUpdate(identityOptimistic.setPriority);
   return (args: { personId: string; priority?: Priority | null }) => mutate(args);
 }
 
 export function useAddTag() {
-  const mutate = useMutation(addTagRef);
+  const mutate = useMutation(addTagRef).withOptimisticUpdate(identityOptimistic.addTag);
   return (args: { personId: string; tag: string }) => mutate(args);
 }
 
 export function useRemoveTag() {
-  const mutate = useMutation(removeTagRef);
+  const mutate = useMutation(removeTagRef).withOptimisticUpdate(identityOptimistic.removeTag);
   return (args: { personId: string; tag: string }) => mutate(args);
 }
 
@@ -421,22 +422,22 @@ export function useChatCrm(conversationId: ConversationId | null): ChatCrm | und
 }
 
 export function useSetChatFavorite() {
-  const mutate = useMutation(setChatFavoriteRef);
+  const mutate = useMutation(setChatFavoriteRef).withOptimisticUpdate(identityOptimistic.setChatFavorite);
   return (args: { conversationId: ConversationId; is_favorite: boolean }) => mutate(args);
 }
 
 export function useSetChatPriority() {
-  const mutate = useMutation(setChatPriorityRef);
+  const mutate = useMutation(setChatPriorityRef).withOptimisticUpdate(identityOptimistic.setChatPriority);
   return (args: { conversationId: ConversationId; priority?: Priority | null }) => mutate(args);
 }
 
 export function useAddChatTag() {
-  const mutate = useMutation(addChatTagRef);
+  const mutate = useMutation(addChatTagRef).withOptimisticUpdate(identityOptimistic.addChatTag);
   return (args: { conversationId: ConversationId; tag: string }) => mutate(args);
 }
 
 export function useRemoveChatTag() {
-  const mutate = useMutation(removeChatTagRef);
+  const mutate = useMutation(removeChatTagRef).withOptimisticUpdate(identityOptimistic.removeChatTag);
   return (args: { conversationId: ConversationId; tag: string }) => mutate(args);
 }
 
@@ -446,7 +447,7 @@ export function useSearchEvents() {
 }
 
 export function useLinkEvent() {
-  const mutate = useMutation(linkEventRef);
+  const mutate = useMutation(linkEventRef).withOptimisticUpdate(identityOptimistic.linkEvent);
   return (args: { personId?: string; conversationId?: ConversationId; airtable_event_id: string; event_name: string; start_date?: string }) =>
     mutate(args);
 }
@@ -462,32 +463,32 @@ export function useAddToGuestList() {
 }
 
 export function useSetNotes() {
-  const mutate = useMutation(setNotesRef);
+  const mutate = useMutation(setNotesRef).withOptimisticUpdate(identityOptimistic.setNotes);
   return (args: { personId: string; notes: string }) => mutate(args);
 }
 
 export function useSetPrimaryHandle() {
-  const mutate = useMutation(setPrimaryHandleRef);
+  const mutate = useMutation(setPrimaryHandleRef).withOptimisticUpdate(identityOptimistic.setPrimaryHandle);
   return (args: { personId: string; handle: string }) => mutate(args);
 }
 
 export function useAddHandle() {
-  const mutate = useMutation(addHandleRef);
+  const mutate = useMutation(addHandleRef).withOptimisticUpdate(identityOptimistic.addHandle);
   return (args: { personId: string; handle: string }) => mutate(args);
 }
 
 export function useMergePeople() {
-  const mutate = useMutation(mergePeopleRef);
+  const mutate = useMutation(mergePeopleRef).withOptimisticUpdate(identityOptimistic.mergePeople);
   return (args: { keepId: string; mergeId: string }) => mutate(args);
 }
 
 export function useMarkNotDuplicate() {
-  const mutate = useMutation(markNotDuplicateRef);
+  const mutate = useMutation(markNotDuplicateRef).withOptimisticUpdate(identityOptimistic.markNotDuplicate);
   return (args: { personId: string; otherId: string }) => mutate(args);
 }
 
 export function useUnlinkEvent() {
-  const mutate = useMutation(unlinkEventRef);
+  const mutate = useMutation(unlinkEventRef).withOptimisticUpdate(identityOptimistic.unlinkEvent);
   return (args: { linkId: string }) => mutate(args);
 }
 

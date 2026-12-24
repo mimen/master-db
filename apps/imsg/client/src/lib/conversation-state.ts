@@ -20,10 +20,23 @@ export interface ConversationStateClient extends Pick<ResultCommandClient, "watc
   mutation<Ref extends Mutation>(ref: Ref, args: FunctionArgs<Ref>, options?: { optimisticUpdate?: OptimisticUpdate<FunctionArgs<Ref>> }): Promise<FunctionReturnType<Ref>>;
 }
 
-/** Messages lists conversations, Mail and Today's mail rows list email threads; one id is in one of them. */
-function patchRow(store: OptimisticLocalStore, conversationId: ConversationId, update: (row: Row) => Row): void {
+/** Messages lists conversations, Mail and Today's mail rows list email threads; getConversation backs open readers. */
+function patchRow(store: OptimisticLocalStore, conversationId: ConversationId, update: (row: Row) => Row, restoreEmail = false): void {
+  const detail = store.getQuery(commaApi.getConversation, { conversationId });
+  const nextDetail = detail ? update(detail) : null;
+  if (nextDetail) store.setQuery(commaApi.getConversation, { conversationId }, nextDetail);
   for (const list of [commaApi.listConversations, commaApi.listEmailThreads]) {
     optimisticallyUpdateValueInPaginatedQuery(store, list, {}, (row) => (row._id === conversationId ? update(row) : row));
+  }
+  if (restoreEmail && nextDetail?.platform === "gmail") {
+    const pages = store.getAllQueries(commaApi.listEmailThreads);
+    if (pages.length > 0 && !pages.some(({ value }) => value?.page.some((row) => row._id === conversationId))) {
+      const first = pages.find(({ args, value }) => value && args.paginationOpts.cursor === null) ?? pages[0]!;
+      if (first.value) {
+        const page = [nextDetail, ...first.value.page].sort((a, b) => (b.lastMessage?.dateCreated ?? 0) - (a.lastMessage?.dateCreated ?? 0));
+        store.setQuery(commaApi.listEmailThreads, first.args, { ...first.value, page });
+      }
+    }
   }
 }
 
@@ -49,13 +62,16 @@ export const optimistic = {
     dropAgentChats(store, conversationId);
   }) satisfies OptimisticUpdate<FunctionArgs<typeof triageApi.settle>>,
   unsettle: ((store, { conversationId }) => {
-    patchRow(store, conversationId, rowAfter.unsettle);
+    patchRow(store, conversationId, rowAfter.unsettle, true);
     patchCleared(store, conversationId, null);
   }) satisfies OptimisticUpdate<FunctionArgs<typeof triageApi.unsettle>>,
   settleAgents: ((store, { conversationId }) => dropAgentChats(store, conversationId)) satisfies OptimisticUpdate<FunctionArgs<typeof agentApi.settleConversationAgents>>,
   pin: ((store, { conversationId, pinned }) => patchRow(store, conversationId, (row) => rowAfter.pin(row, pinned))) satisfies OptimisticUpdate<FunctionArgs<typeof triageApi.setPinned>>,
   markUnread: ((store, { conversationId }) => patchRow(store, conversationId, rowAfter.markUnread)) satisfies OptimisticUpdate<FunctionArgs<typeof triageApi.markUnread>>,
   snooze: ((store, { conversationId, until }) => patchRow(store, conversationId, (row) => rowAfter.snooze(row, until))) satisfies OptimisticUpdate<FunctionArgs<typeof laterApi.snooze>>,
+  unsnooze: ((store, { conversationId }) => patchRow(store, conversationId, rowAfter.unsnooze, true)) satisfies OptimisticUpdate<FunctionArgs<typeof laterApi.unsnooze>>,
+  followUp: ((store, { conversationId, at }) => patchRow(store, conversationId, (row) => rowAfter.followUp(row, at))) satisfies OptimisticUpdate<FunctionArgs<typeof laterApi.setFollowUp>>,
+  clearFollowUp: ((store, { conversationId }) => patchRow(store, conversationId, rowAfter.clearFollowUp)) satisfies OptimisticUpdate<FunctionArgs<typeof laterApi.clearFollowUp>>,
   read: ((store, { conversationId, at }) => patchRow(store, conversationId, (row) => rowAfter.read(row, at))) satisfies OptimisticUpdate<FunctionArgs<typeof triageApi.markRead>>,
 };
 
@@ -87,13 +103,13 @@ export function conversationStateVia(client: ConversationStateClient) {
       await client.mutation(laterApi.snooze, { conversationId, until }, { optimisticUpdate: optimistic.snooze });
     },
     async unsnooze(conversationId: ConversationId): Promise<void> {
-      await client.mutation(laterApi.unsnooze, { conversationId });
+      await client.mutation(laterApi.unsnooze, { conversationId }, { optimisticUpdate: optimistic.unsnooze });
     },
     async followUp(conversationId: ConversationId, at: number): Promise<void> {
-      await client.mutation(laterApi.setFollowUp, { conversationId, at });
+      await client.mutation(laterApi.setFollowUp, { conversationId, at }, { optimisticUpdate: optimistic.followUp });
     },
     async clearFollowUp(conversationId: ConversationId): Promise<void> {
-      await client.mutation(laterApi.clearFollowUp, { conversationId });
+      await client.mutation(laterApi.clearFollowUp, { conversationId }, { optimisticUpdate: optimistic.clearFollowUp });
     },
     /** Reads in Convex at once; resolves when the Mini has sent iMessage's read receipt, and rejects if it could not. */
     async read(conversationId: ConversationId): Promise<void> {

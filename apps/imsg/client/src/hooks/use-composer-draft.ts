@@ -6,6 +6,7 @@ import type { ConversationId } from "@shared/types";
 import { commaApi, commaDraftsApi } from "@/lib/convex-api";
 import { useConvexAuth } from "@/lib/convex-auth";
 import { createDraftSync } from "@/lib/draft-sync";
+import { optimisticDraft } from "@/lib/draft-optimistic";
 import { getDraft, setDraft, subscribeDrafts } from "@/lib/drafts";
 import { convexClient } from "@/lib/identity";
 import { showToast } from "@/lib/toast";
@@ -61,7 +62,8 @@ export function useComposerDraft(
     /** The conversation's stored draft, for its note and attachments. The text flows through onRemote. */
     draft: remote && remote.conversationId === conversationId ? remote : null,
     removeAttachment: (storageId: GenericId<"_storage">) => {
-      void convexClient.mutation(commaDraftsApi.removeDraftAttachment, { conversationId, storageId })
+      void convexClient
+        .mutation(commaDraftsApi.removeDraftAttachment, { conversationId, storageId }, { optimisticUpdate: optimisticDraft.removeAttachment })
         .catch(() => showToast("Couldn't remove the drafted attachment."));
     },
     onFocus: () => { focused.current = true; sync.current?.focus(); },
