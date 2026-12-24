@@ -3,105 +3,107 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 // Metro turns these into URLs; bun would parse the audio as code.
 mock.module("../../assets/sounds/send.wav", () => ({ default: "send.wav" }));
 mock.module("../../assets/sounds/receive.wav", () => ({ default: "receive.wav" }));
-const { playSend } = await import("./sounds.web");
+const { playReceive, playSend } = await import("./sounds.web");
 
-const saved = { Audio: globalThis.Audio, document: globalThis.document, raf: globalThis.requestAnimationFrame, now: performance.now, date: Date.now };
-let plays = 0;
-let blockMs = 0;
-let clock = 0;
+const saved = { AudioContext: globalThis.AudioContext, document: globalThis.document, raf: globalThis.requestAnimationFrame, fetch: globalThis.fetch };
+let starts = 0;
+let open = 0;
 let stuck = false;
 let refused = false;
+let offline = false;
 let end = () => {};
 let frames: Array<() => void> = [];
 const page = { visibilityState: "visible" };
 
-/** Runs the frame the page asked for, then the task after it. */
+/** Runs the frame the page asked for, then what follows it. */
 const paint = async () => {
   for (const frame of frames.splice(0)) frame();
-  await Bun.sleep(1);
+  await Bun.sleep(5);
 };
 
 beforeEach(() => {
   end();
-  plays = 0;
-  blockMs = 0;
+  starts = 0;
+  open = 0;
   stuck = false;
   refused = false;
+  offline = false;
   frames = [];
   page.visibilityState = "visible";
-  clock += 60 * 60_000; // past any quiet spell an earlier test started
-  performance.now = () => clock;
-  Date.now = () => clock;
   Object.assign(globalThis, {
     document: page,
     requestAnimationFrame: (fn: () => void) => frames.push(fn),
-    Audio: class {
-      currentTime = 0;
-      onended: (() => void) | null = null;
-      play() {
-        plays++;
-        clock += blockMs;
-        end = () => this.onended?.();
-        if (refused) return Promise.reject(new Error("autoplay"));
-        if (!stuck) queueMicrotask(() => this.onended?.());
-        return Promise.resolve();
+    fetch: () => (offline ? Promise.reject(new Error("offline")) : Promise.resolve(new Response(new Uint8Array(8)))),
+    AudioContext: class {
+      state = refused ? "suspended" : "running";
+      constructor() { open++; }
+      resume() { return Promise.resolve(); }
+      close() { open--; return Promise.resolve(); }
+      decodeAudioData() { return Promise.resolve({}); }
+      createBufferSource() {
+        const source = {
+          onended: null as (() => void) | null,
+          connect() {},
+          start() {
+            starts++;
+            end = () => source.onended?.();
+            if (!stuck) queueMicrotask(() => source.onended?.());
+          },
+        };
+        return source;
       }
     },
   });
 });
 
 afterEach(() => {
-  performance.now = saved.now;
-  Date.now = saved.date;
-  Object.assign(globalThis, { Audio: saved.Audio, document: saved.document, requestAnimationFrame: saved.raf });
+  Object.assign(globalThis, { AudioContext: saved.AudioContext, document: saved.document, requestAnimationFrame: saved.raf, fetch: saved.fetch });
 });
 
 test("the sound waits until the sent message has been drawn", async () => {
   playSend();
-  expect(plays).toBe(0);
+  await Bun.sleep(5);
+  expect(starts).toBe(0);
   await paint();
-  expect(plays).toBe(1);
+  expect(starts).toBe(1);
+  expect(open).toBe(0);
 });
 
-test("a hidden window still sounds, though it never paints", () => {
+test("a hidden window still sounds, though it never paints", async () => {
   page.visibilityState = "hidden";
   playSend();
-  expect(plays).toBe(1);
+  await Bun.sleep(5);
+  expect(starts).toBe(1);
 });
 
-test("sound that blocked the page goes quiet for ten minutes, then comes back", async () => {
-  blockMs = 3_000;
-  playSend();
-  await paint();
-  blockMs = 0;
-  playSend();
-  await paint();
-  expect(plays).toBe(1);
-  clock += 10 * 60_000;
-  playSend();
-  await paint();
-  expect(plays).toBe(2);
-});
-
-test("nothing plays until the last sound has ended, since that play() would block the page", async () => {
+test("nothing plays until the last sound has ended, since that would freeze the page", async () => {
   stuck = true;
   playSend();
   await paint();
   playSend();
   await paint();
-  expect(plays).toBe(1);
+  expect(starts).toBe(1);
+  expect(open).toBe(1);
   stuck = false;
   end();
   playSend();
   await paint();
-  expect(plays).toBe(2);
+  expect(starts).toBe(2);
 });
 
-test("a refused sound does not silence the next one", async () => {
+test("a refused or missing sound does not silence the next one", async () => {
   refused = true;
   playSend();
   await paint();
+  expect(starts).toBe(0);
+  expect(open).toBe(0);
+  refused = false;
+  offline = true;
+  playReceive();
+  await paint();
+  expect(starts).toBe(0);
+  offline = false;
   playSend();
   await paint();
-  expect(plays).toBe(2);
+  expect(starts).toBe(1);
 });
