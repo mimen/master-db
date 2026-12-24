@@ -83,6 +83,13 @@ describe("reactionWrites", () => {
     expect(reactionWrites([fire], state())).toEqual([{ row: undefined, state: state({ removed: true }) }]);
   });
 
+  test("an add older than a newer removed reaction lands as a tombstone instead of resurrecting an old reaction", () => {
+    const newerRemoved = state({ key: "like", emoji: "👍", at: 30, removed: true });
+    expect(reactionWrites([newerRemoved], state({ key: "love", at: 10, removed: false }))).toEqual([
+      { row: undefined, state: state({ key: "love", at: 10, removed: true }) },
+    ]);
+  });
+
   test("a removal touches only its own key; other senders are never touched", () => {
     const peer = state({ senderAddress: "+15550002222" });
     expect(reactionWrites([state(), peer], fire)).toHaveLength(2);

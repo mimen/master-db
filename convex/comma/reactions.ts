@@ -76,13 +76,14 @@ const keepsOne = (platform: CommaPlatform) => PROFILES[platform].oneReactionPerS
 export function reactionWrites<R extends CommaReactionState>(
   rows: readonly R[], event: CommaReactionState, onePerSender = keepsOne(event.platform),
 ): { row?: R; state: CommaReactionState }[] {
-  const others = onePerSender ? rows.filter((row) => sameSender(row, event) && row.key !== event.key && !row.removed) : [];
-  const stale = !event.removed && others.some((row) => row.at > event.at);
+  const sameSenderOthers = onePerSender ? rows.filter((row) => sameSender(row, event) && row.key !== event.key) : [];
+  const liveOthers = sameSenderOthers.filter((row) => !row.removed);
+  const stale = !event.removed && sameSenderOthers.some((row) => row.at > event.at);
   const next = stale ? { ...event, removed: true } : event;
   const own = rows.find((row) => sameReaction(row, event));
   const writes: { row?: R; state: CommaReactionState }[] = supersedes(next, own) ? [{ row: own, state: next }] : [];
   if (next.removed) return writes;
-  return [...writes, ...others.map((row) => ({ row, state: { ...stateOf(row), at: event.at, removed: true } }))];
+  return [...writes, ...liveOthers.map((row) => ({ row, state: { ...stateOf(row), at: event.at, removed: true } }))];
 }
 
 function stateOf(row: CommaReactionState): CommaReactionState {

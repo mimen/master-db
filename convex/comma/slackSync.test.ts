@@ -171,6 +171,20 @@ describe("the Events webhook", () => {
     expect((await messages(t))[0]).toMatchObject({ retracted: true, text: "" });
   });
 
+  test("deleting a thread root via message_changed tombstone retracts the message", async () => {
+    const { t } = await connected();
+    const ts = ago(5);
+    await post(t, eventCallback("EvRoot1", { type: "message", channel: "D1", channel_type: "im", user: SAM, text: "root with replies", ts }));
+    await settle(t);
+    expect((await messages(t))[0]).toMatchObject({ text: "root with replies", retracted: false });
+    await post(t, eventCallback("EvRootTomb", {
+      type: "message", subtype: "message_changed", channel: "D1", channel_type: "im",
+      message: { type: "message", subtype: "tombstone", text: "This message was deleted.", ts, thread_ts: ts },
+    }));
+    await settle(t);
+    expect((await messages(t))[0]).toMatchObject({ retracted: true, text: "" });
+  });
+
   test("bot messages and joins are not kept", async () => {
     const { t } = await connected();
     slack.channel({ id: "D1", type: "im", user: SAM });

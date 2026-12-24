@@ -15,6 +15,11 @@ describe("slackDisplayText", () => {
     expect(slackDisplayText("<@U9|dana> <@U8> <!here> <!subteam^S1|@ops> <mailto:a@b.co|a@b.co> <https://x.test>", names).text)
       .toBe("@dana @Slack user @here @ops a@b.co https://x.test");
   });
+
+  test("preserves pipes in link labels, treats empty labels as absent, and decodes entities in non-link labels", () => {
+    expect(slackDisplayText("<https://x.test|A | B | C> <#C1|> <@U9|> <#C1|r&amp;d> <@U9|A &amp; B> <!subteam^S1|>", names).text)
+      .toBe("A | B | C #channel @Slack user #r&d @A & B @team");
+  });
 });
 
 describe("slackModelText", () => {

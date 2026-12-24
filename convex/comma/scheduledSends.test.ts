@@ -210,6 +210,20 @@ describe("what Comma refuses to schedule", () => {
       .rejects.toThrow("An email needs someone to send it to");
   });
 
+  test("an email whose attachments exceed Gmail's 25 MB limit is refused at schedule time", async () => {
+    const { t, as, conversationId } = await connected();
+    const big = await t.run((ctx) => ctx.storage.store(new Blob([new Uint8Array(26 * 1024 * 1024)])));
+    await expect(as.mutation(api.comma.scheduledSends.schedule, {
+      conversationId,
+      sendAt: Date.now() + HOUR,
+      payload: {
+        kind: "send",
+        text: "attached",
+        email: { to: [SAM], cc: [], subject: "Big", attachments: [{ storageId: big, filename: "big.bin", mimeType: "application/octet-stream" }] },
+      },
+    })).rejects.toThrow("The files are over Gmail's 25 MB limit");
+  });
+
   test("an iMessage row's edit, cancel or send now, which go to BlueBubbles", async () => {
     const { t, as } = await connected();
     const bb = await t.run((ctx) => ctx.db.insert("comma_scheduled", { bbId: 7, chatGuid: "iMessage;-;+15550001111", text: "hi", sendAt: 5, status: "pending", updatedAt: 1 }));
