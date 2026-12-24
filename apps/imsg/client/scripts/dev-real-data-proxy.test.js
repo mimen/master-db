@@ -96,4 +96,28 @@ describe("development real-data proxy", () => {
     }
     expect(upstreamRequests).toBe(0);
   });
+
+  test("rejects protocol-relative, backslash, absolute-form, and malformed request targets without SSRF or crashing", () => {
+    for (const bad of ["//evil.example/api/convex-token", "/\\evil.example/api/convex-token", "http://169.254.169.254/api/health", "//"]) {
+      expect(shouldProxy(bad)).toBe(false);
+    }
+    let upstreamHit = false;
+    let metroHit = false;
+    const middleware = createDevRealDataMiddleware(() => { metroHit = true; }, "http://127.0.0.1:9");
+    for (const bad of ["//evil.example/api/convex-token", "/\\evil.example/api/health", "http://127.0.0.1:9/api/health", "//"]) {
+      let status = 0;
+      let body = "";
+      middleware(
+        { method: "GET", url: bad, headers: {} },
+        {
+          writeHead: (code) => { status = code; },
+          end: (chunk) => { body = String(chunk ?? ""); },
+        },
+      );
+      expect(status).toBe(400);
+      expect(JSON.parse(body)).toEqual({ error: "Bad request" });
+    }
+    expect(upstreamHit).toBe(false);
+    expect(metroHit).toBe(false);
+  });
 });
