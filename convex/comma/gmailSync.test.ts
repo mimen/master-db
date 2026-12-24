@@ -9,6 +9,7 @@ import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
 
 import { ALIAS, FakeGmail, MAILBOX, PUSH_TOPIC, pushBody, stubGmailEnv, type FakeMail } from "./fakeGmail.vitest";
+import { decodeGmailAttachment } from "./gmailFileDownload";
 import { parseGmailMessage, type RawGmailMessage } from "./gmailMessage";
 import { GMAIL_SCOPES } from "./googleAuth";
 
@@ -600,6 +601,30 @@ describe("attachments", () => {
     expect(stored.every((row) => row.originalStorageId !== undefined)).toBe(true);
     const [message] = await t.run((ctx) => ctx.db.query("comma_messages").filter((q) => q.eq(q.field("guid"), "m-inv")).collect());
     expect(message!.attachmentGuids).toHaveLength(3);
+  });
+
+  test("retries transient Gmail attachment download 500s and decodes large base64url payloads accurately", async () => {
+    const sample = "A".repeat(128 * 1024) + "hello-world!";
+    const encoded = btoa(sample).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    expect(new TextDecoder().decode(decodeGmailAttachment(encoded))).toBe(sample);
+
+    invoice();
+    const { t, as } = await setup();
+    let failCount = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (String(input).includes("/attachments/") && failCount < 2) {
+        failCount++;
+        return new Response(JSON.stringify({ error: { code: 500, status: "INTERNAL" } }), { status: 500 });
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    await connect(t, as);
+    expect(failCount).toBe(2);
+    const stored = await rows(t);
+    expect(stored).toHaveLength(3);
+    expect(stored.every((row) => row.originalStorageId !== undefined)).toBe(true);
   });
 });
 

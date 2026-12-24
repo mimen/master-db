@@ -291,7 +291,7 @@ export async function applySlackResult(ctx: MutationCtx, row: OutboxRow): Promis
 const FIRST_CHECK_MS = 20_000;
 const LAST_CHECK_MS = 2 * 60_000;
 /** How far before its enqueue a send's message may be dated, for clock skew between Convex and Slack. */
-const SKEW_MS = 60_000;
+const SKEW_MS = 15_000;
 
 /** Schedules the check for a Slack send or attachment send that ended unknown. Every other row passes through. */
 export async function checkUnknownSend(ctx: MutationCtx, row: OutboxRow): Promise<void> {
