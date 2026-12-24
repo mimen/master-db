@@ -847,6 +847,14 @@ describe("the backstop cron", () => {
     expect(parsed?.text).toBe("Quoted message body\n\nFallback line");
   });
 
+  test("a link preview is never stored as something the sender typed", () => {
+    const parsed = parseSlackMessage({
+      ts: "100.1", user: SAM, text: "look <https://news.test/a>",
+      attachments: [{ from_url: "https://news.test/a", title: "An article", text: "A long article description.", fallback: "An article" }],
+    });
+    expect(parsed?.text).toBe("look <https://news.test/a>");
+  });
+
   test("backfill retries a transient network error instead of stopping permanently", async () => {
     const { t, accountId } = await connected();
     slack.channel({ id: "D1", type: "im", user: SAM, messages: [{ ts: ago(5), user: SAM, text: "recovered" }] });

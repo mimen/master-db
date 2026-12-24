@@ -86,7 +86,7 @@ export const handleGmailPush = httpAction(async (ctx, request) => {
 });
 
 /** A nudge for a connected mailbox schedules its history sync. */
-// ponytail: a burst of pushes schedules a sync each; they read the same history and write nothing twice. Coalesce if bursts cost.
+// A push that lands while the mailbox is syncing only asks for another run (gmailSync's beginSync).
 export const receivePush = internalMutation({
   args: { emailAddress: v.string() },
   returns: v.null(),

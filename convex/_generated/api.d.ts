@@ -5178,6 +5178,24 @@ export declare const internal: {
       >;
     };
     gmailSync: {
+      beginSync: FunctionReference<
+        "mutation",
+        "internal",
+        { accountId: Id<"comma_accounts"> },
+        string | null
+      >;
+      endSync: FunctionReference<
+        "mutation",
+        "internal",
+        { accountId: Id<"comma_accounts">; id: string; more: boolean },
+        null
+      >;
+      heldThreadHistory: FunctionReference<
+        "query",
+        "internal",
+        { accountId: Id<"comma_accounts">; threadIds: Array<string> },
+        Record<string, string>
+      >;
       backfill: FunctionReference<
         "action",
         "internal",
@@ -5242,6 +5260,7 @@ export declare const internal: {
         "internal",
         {
           accountId: Id<"comma_accounts">;
+          headersOnly?: boolean;
           historyId?: string;
           messages: Array<{
             attachments?: Array<{
@@ -5272,7 +5291,7 @@ export declare const internal: {
           quiet: boolean;
           threadId: string;
         },
-        { skipped: number; written: number }
+        { needsBodies?: boolean; skipped: number; written: number }
       >;
       mailboxes: FunctionReference<
         "query",

@@ -79,9 +79,11 @@ const participantsOf = (account: Doc<"comma_accounts">, messages: readonly Gmail
  * Writes one thread: the conversation, new messages, senders as identities, and the settle its Inbox label implies.
  * Gmail never changes a message once sent, so a message already stored is skipped. `quiet`: a backfill or resync,
  * whose settles leave no clear in the log. `historyId`: the read's, so one older than the thread's last write is dropped.
+ * `headersOnly`: the messages were read without bodies, so when one to store has a body, nothing is written and the
+ * answer asks for a full read.
  */
 export async function writeGmailThread(ctx: MutationCtx, accountId: Id<"comma_accounts">, threadId: string, raw: readonly GmailMessageValue[], quiet: boolean,
-  historyId?: string) {
+  historyId?: string, headersOnly = false): Promise<{ written: number; skipped: number; needsBodies?: boolean }> {
   const account = await gmailAccount(ctx, accountId);
   const messages = raw.filter((message) => !message.labelIds.includes("DRAFT")).sort((a, b) => a.internalDate - b.internalDate);
   const scope = { platform: "gmail" as const, accountId };
@@ -94,6 +96,11 @@ export async function writeGmailThread(ctx: MutationCtx, accountId: Id<"comma_ac
     if (existing) await retractAbsent(ctx, scope, existing._id, await threadMessages(ctx, existing._id), new Set());
     return { written: 0, skipped: 0 };
   }
+  // One read of the thread serves both the held-message lookups and the retract scan. A new conversation holds nothing yet.
+  const rows = existing ? await threadMessages(ctx, existing._id) : [];
+  const byGuid = new Map(rows.filter((row) => row.platform === "gmail" && row.accountId === accountId).map((row) => [row.guid, row]));
+  // Bulk mail is stored from its headers alone.
+  if (headersOnly && messages.some((message) => !message.bulk && !byGuid.has(message.id))) return { written: 0, skipped: 0, needsBodies: true };
   const inInbox = messages.some((message) => message.labelIds.includes("INBOX"));
   // A reply is never bulk, so replying to a thread lifts it out.
   const bulk = messages.every((message) => message.bulk);
@@ -119,9 +126,6 @@ export async function writeGmailThread(ctx: MutationCtx, accountId: Id<"comma_ac
     // Most reads only move Gmail's bookmark, which no screen shows, so no device is told.
     else if (newest !== held) await patchUnseen(ctx, existing._id, { gmail: fields.gmail, updatedAt: Date.now() });
   }
-  // One read of the thread serves both the held-message lookups and the retract scan. A new conversation holds nothing yet.
-  const rows = existing ? await threadMessages(ctx, existing._id) : [];
-  const byGuid = new Map(rows.filter((row) => row.platform === "gmail" && row.accountId === accountId).map((row) => [row.guid, row]));
   const written = await insertGmailMessages(ctx, account, conversationId, messages, { held: byGuid });
   const retracted = await retractAbsent(ctx, scope, conversationId, rows, new Set(messages.map((message) => message.id)));
   // Archived in Gmail is settled in Comma. Only a live archive the user made in Gmail counts as cleared today. A thread
@@ -213,9 +217,11 @@ export const forgetThread = internalMutation({
 });
 
 export const ingestThread = internalMutation({
-  args: { accountId: v.id("comma_accounts"), threadId: v.string(), messages: v.array(gmailMessageValue), quiet: v.boolean(), historyId: v.optional(v.string()) },
-  returns: v.object({ written: v.number(), skipped: v.number() }),
-  handler: async (ctx, { accountId, threadId, messages, quiet, historyId }) => await writeGmailThread(ctx, accountId, threadId, messages, quiet, historyId),
+  args: { accountId: v.id("comma_accounts"), threadId: v.string(), messages: v.array(gmailMessageValue), quiet: v.boolean(), historyId: v.optional(v.string()),
+    headersOnly: v.optional(v.boolean()) },
+  returns: v.object({ written: v.number(), skipped: v.number(), needsBodies: v.optional(v.boolean()) }),
+  handler: async (ctx, { accountId, threadId, messages, quiet, historyId, headersOnly }) =>
+    await writeGmailThread(ctx, accountId, threadId, messages, quiet, historyId, headersOnly),
 });
 
 /**
@@ -247,14 +253,46 @@ const threadUrl = (threadId: string, format: "metadata" | "full") => {
   return `${GMAIL_API}/threads/${encodeURIComponent(threadId)}?${params}`;
 };
 
+/** What Google charges for a call, out of the 6,000 units a user may spend each minute. */
+const COST = { list: 10, metadata: 40, full: 120 } as const;
+/** A sync leaves Google's last quarter alone, so a reply or an archive still goes through while it works. */
+const UNITS_A_MINUTE = 4_500;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
+/** Paces one sync's calls to its share of each minute. */
+class Quota {
+  private since = Date.now();
+  private used = 0;
+
+  async take(units: number): Promise<void> {
+    if (Date.now() - this.since < 60_000 && this.used + units > UNITS_A_MINUTE) await this.nextMinute();
+    if (Date.now() - this.since >= 60_000) [this.since, this.used] = [Date.now(), 0];
+    this.used += units;
+  }
+
+  async nextMinute(): Promise<void> {
+    await sleep(Math.max(0, this.since + 60_000 - Date.now()));
+  }
+}
+
+/** `bodies`: read them even when Comma holds every message, which the files backfill needs. */
+type ReadOptions = { quota?: Quota; bodies?: boolean };
+
 /**
- * Reads a thread and writes it. Headers come first; bodies are read only when some message is not bulk mail, so a
- * newsletter costs one small read. Returns the thread's newest change, or undefined when Gmail no longer has it.
+ * Reads a thread and writes it. Headers come first. Bodies cost three times as much, and are read only when Comma has
+ * a message to store that isn't bulk mail, so a newsletter or a moved label costs one small read. Returns the thread's
+ * newest change, or undefined when Gmail no longer has it.
  */
-async function readThread(ctx: ActionCtx, token: string, accountId: Id<"comma_accounts">, threadId: string, quiet: boolean, self: readonly string[]): Promise<string | undefined> {
+async function readThread(ctx: ActionCtx, token: string, accountId: Id<"comma_accounts">, threadId: string, quiet: boolean, self: readonly string[],
+  { quota, bodies = false }: ReadOptions = {}): Promise<string | undefined> {
+  const read = async (format: "metadata" | "full") => {
+    await quota?.take(COST[format]);
+    return await googleApi<RawThread>(threadUrl(threadId, format), { token });
+  };
   let thread: RawThread;
   try {
-    thread = await googleApi<RawThread>(threadUrl(threadId, "metadata"), { token });
+    thread = await read("metadata");
   } catch (error) {
     if (error instanceof GoogleApiError && error.status === 404) {
       await ctx.runMutation(internal.comma.gmailSync.forgetThread, { accountId, threadId });
@@ -269,8 +307,12 @@ async function readThread(ctx: ActionCtx, token: string, accountId: Id<"comma_ac
     addresses: [...new Set(messages.flatMap((message) => [message.from, ...message.to, ...message.cc].map((address) => address.address)))],
   });
   if (!keep) return thread.historyId;
+  if (!bodies) {
+    const { needsBodies } = await ctx.runMutation(internal.comma.gmailSync.ingestThread, { accountId, threadId, messages, quiet, historyId: thread.historyId, headersOnly: true });
+    if (!needsBodies) return thread.historyId;
+  }
   if (fromMe || messages.some((message) => !message.bulk)) {
-    thread = await googleApi<RawThread>(threadUrl(threadId, "full"), { token });
+    thread = await read("full");
     messages = (thread.messages ?? []).map(parseGmailMessage);
   }
   await ctx.runMutation(internal.comma.gmailSync.ingestThread, { accountId, threadId, messages, quiet, historyId: thread.historyId });
@@ -283,11 +325,16 @@ const HISTORY_KEY = "gmail:history";
 const BACKFILL_KEY = "gmail:backfill";
 const WATCH_KEY = "gmail:watch";
 const UNREADABLE_KEY = "gmail:unreadable";
+const SYNCING_KEY = "gmail:syncing";
 const HEARTBEAT_MS = 60_000;
 /** Changes read before a sync saves its place. */
 const HISTORY_PAGE = 25;
 /** A sync starts no new page after this long and leaves the rest to the next one, so it ends before the next backstop and well inside Convex's action limit. */
 const SYNC_BUDGET_MS = 4 * 60_000;
+/** A sync that died frees its mailbox after this. A live one ends within a minute's wait of its budget. */
+const SYNCING_MS = SYNC_BUDGET_MS + 3 * 60_000;
+/** The newest inbox threads a sync looks at before each page of a backlog. */
+const NEWEST = 25;
 
 // ---- Threads that could not be read: noted here so none holds back the mail behind it, and read again later. ----
 
@@ -331,11 +378,11 @@ export const dueUnreadable = internalQuery({
  * thread, so it ends the read. `through` gets each thread's newest change its read covered.
  */
 async function readThreads(ctx: ActionCtx, token: string, accountId: Id<"comma_accounts">, threadIds: Iterable<string>, quiet: boolean, self: readonly string[],
-  through?: Map<string, bigint>): Promise<ReadResult> {
+  { through, quota }: { through?: Map<string, bigint>; quota?: Quota } = {}): Promise<ReadResult> {
   const result: ReadResult = { read: [], failed: [] };
   for (const threadId of threadIds) {
     try {
-      const newest = await readThread(ctx, token, accountId, threadId, quiet, self);
+      const newest = await readThread(ctx, token, accountId, threadId, quiet, self, { quota });
       if (newest) through?.set(threadId, BigInt(newest));
       result.read.push(threadId);
     } catch (error) {
@@ -381,47 +428,164 @@ type HistoryPage = {
   historyId?: string;
 };
 
-/**
- * Reads whole every thread history.list names since the cursor, a page at a time, and saves its place after each page.
- * A cleanup in Gmail can change thousands of threads at once, so a sync that runs out of time or meets a rate limit
- * leaves the rest to the next one. A cursor Gmail forgot (404) resyncs the inbox.
- */
-export async function syncMailbox(ctx: ActionCtx, accountId: Id<"comma_accounts">, budgetMs = SYNC_BUDGET_MS): Promise<void> {
-  const stopAt = Date.now() + budgetMs;
-  const token = await gmailToken(ctx, accountId);
-  let cursor = await ctx.runQuery(internal.comma.gmailSync.historyCursor, { accountId });
-  if (!token || !cursor) return;
-  const self = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
+const threadsOf = (entry: NonNullable<HistoryPage["history"]>[number]) => [...new Set([...(entry.messages ?? []),
+  ...[...(entry.messagesAdded ?? []), ...(entry.labelsAdded ?? []), ...(entry.labelsRemoved ?? [])].map((change) => change.message)].map((message) => message.threadId))];
+
+/** The historyId Comma last read each of these threads at; a thread it doesn't hold is left out. */
+export const heldThreadHistory = internalQuery({
+  args: { accountId: v.id("comma_accounts"), threadIds: v.array(v.string()) },
+  returns: v.record(v.string(), v.string()),
+  handler: async (ctx, { accountId, threadIds }) => {
+    const rows = await Promise.all(threadIds.map((threadId) => findByKey(ctx, { platform: "gmail", accountId }, gmail.conversationKey(threadId))));
+    return Object.fromEntries(rows.flatMap((row) => row?.gmail?.historyId ? [[row.gmail.threadId, row.gmail.historyId]] : []));
+  },
+});
+
+type SyncRun = { ctx: ActionCtx; accountId: Id<"comma_accounts">; self: readonly string[]; quota: Quota;
   /** A cleanup changes a thread several times over; one read covers every change up to the thread's own historyId. */
-  const through = new Map<string, bigint>();
+  through: Map<string, bigint>;
+  /** Threads this run is done with whatever changes come later in the list: gone from Gmail, or unreadable and noted. */
+  finished: Set<string> };
+
+/** The inbox's newest threads that changed since Comma read them, so mail that arrives behind a long backlog doesn't wait for it. */
+async function readNewest({ ctx, accountId, self, quota, through }: SyncRun, token: string): Promise<void> {
+  await quota.take(COST.list);
+  const params = new URLSearchParams({ q: STEP_QUERY.inbox, maxResults: String(NEWEST) });
+  const { threads = [] } = await googleApi<{ threads?: { id: string; historyId?: string }[] }>(`${GMAIL_API}/threads?${params}`, { token });
+  const held = await ctx.runQuery(internal.comma.gmailSync.heldThreadHistory, { accountId, threadIds: threads.map((thread) => thread.id) });
+  const changed = threads.filter(({ id, historyId }) => !held[id] || !historyId || BigInt(historyId) > BigInt(held[id]));
+  if (!changed.length) return;
+  const result = await readThreads(ctx, token, accountId, changed.map((thread) => thread.id), false, self, { through, quota });
+  await ctx.runMutation(internal.comma.gmailSync.saveUnreadable, { accountId, ...result });
+}
+
+async function readDue({ ctx, accountId, self, quota }: SyncRun, token: string): Promise<void> {
+  const due = await ctx.runQuery(internal.comma.gmailSync.dueUnreadable, { accountId, now: Date.now() });
+  if (due.length) await ctx.runMutation(internal.comma.gmailSync.saveUnreadable, { accountId, ...await readThreads(ctx, token, accountId, due, false, self, { quota }) });
+}
+
+/**
+ * Reads the threads history.list names since the cursor, oldest change first, and saves its place as it goes: after
+ * each page, and partway through one when it has to stop. A cleanup in Gmail can change thousands of threads at once,
+ * so with more than a page waiting, the newest inbox mail is read before every page. Returns whether changes are left.
+ */
+async function followHistory(ctx: ActionCtx, accountId: Id<"comma_accounts">, stopAt: number): Promise<boolean> {
+  const run: SyncRun = { ctx, accountId, self: await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId }), quota: new Quota(), through: new Map(), finished: new Set() };
+  let cursor = await ctx.runQuery(internal.comma.gmailSync.historyCursor, { accountId });
   let pageToken: string | undefined;
-  do {
-    const params = new URLSearchParams({ startHistoryId: cursor, maxResults: String(HISTORY_PAGE), ...(pageToken ? { pageToken } : {}) });
-    for (const type of ["messageAdded", "messageDeleted", "labelAdded", "labelRemoved"]) params.append("historyTypes", type);
-    let page: HistoryPage;
+  let behind = false;
+  while (cursor) {
+    // Asked for each time round: a long run outlasts the token it began with.
+    const token = await gmailToken(ctx, accountId);
+    if (!token) return false;
     try {
-      page = await googleApi<HistoryPage>(`${GMAIL_API}/history?${params}`, { token });
+      if (behind) await readNewest(run, token);
+      const params: URLSearchParams = new URLSearchParams({ startHistoryId: cursor, maxResults: String(HISTORY_PAGE), ...(pageToken ? { pageToken } : {}) });
+      for (const type of ["messageAdded", "messageDeleted", "labelAdded", "labelRemoved"]) params.append("historyTypes", type);
+      const page: HistoryPage | null = await googleApi<HistoryPage>(`${GMAIL_API}/history?${params}`, { token }).catch((error: unknown) => {
+        if (error instanceof GoogleApiError && error.status === 404) return null;
+        throw error;
+      });
+      if (!page) {
+        await ctx.runAction(internal.comma.gmailSync.startBackfill, { accountId, resync: true });
+        return false;
+      }
+      if (page.nextPageToken && !behind) {
+        behind = true;
+        await readNewest(run, token);
+        await readDue(run, token);
+      }
+      const { reached, stopped, ...result } = await readChanges(run, token, page.history ?? [], stopAt);
+      const all = stopped === undefined;
+      // A page's own historyId is the mailbox's newest, so only the last page may save it. An earlier page saves its last change.
+      const historyId = all && !page.nextPageToken ? page.historyId ?? cursor : reached;
+      if (historyId) cursor = await ctx.runMutation(internal.comma.gmailSync.saveHistory, { accountId, historyId, ...result });
+      // A page of changes Comma doesn't follow has no change to go on from, only Gmail's token.
+      pageToken = historyId ? undefined : all ? page.nextPageToken : pageToken;
+      if (stopped !== undefined && stopped !== "time") throw stopped;
+      if (all && !page.nextPageToken) {
+        await readDue(run, token);
+        return false;
+      }
     } catch (error) {
-      if (!(error instanceof GoogleApiError && error.status === 404)) throw error;
-      await ctx.runAction(internal.comma.gmailSync.startBackfill, { accountId, resync: true });
-      return;
+      if (!(error instanceof GoogleApiError && error.rateLimited)) throw error;
+      if (Date.now() + 60_000 >= stopAt) return true;
+      await run.quota.nextMinute();
     }
-    const entries = page.history ?? [];
-    const threads = new Set(entries.flatMap((entry) => [...(entry.messages ?? []), ...(entry.messagesAdded ?? []).map((added) => added.message),
-      ...(entry.labelsAdded ?? []).map((added) => added.message), ...(entry.labelsRemoved ?? []).map((removed) => removed.message)]
-      .flatMap(({ threadId }) => (through.get(threadId) ?? 0n) >= BigInt(entry.id) ? [] : [threadId])));
-    const result = await readThreads(ctx, token, accountId, threads, false, self, through);
-    // A page's own historyId is the mailbox's newest, so only the last page may save it. An earlier page saves its last change.
-    const reached: string | undefined = page.nextPageToken ? entries[entries.length - 1]?.id : page.historyId ?? cursor;
-    if (reached) cursor = await ctx.runMutation(internal.comma.gmailSync.saveHistory, { accountId, historyId: reached, ...result });
-    if (!page.nextPageToken) {
-      const due = await ctx.runQuery(internal.comma.gmailSync.dueUnreadable, { accountId, now: Date.now() });
-      if (due.length) await ctx.runMutation(internal.comma.gmailSync.saveUnreadable, { accountId, ...await readThreads(ctx, token, accountId, due, false, self) });
-      return;
+    if (Date.now() >= stopAt) return true;
+  }
+  return false;
+}
+
+/** Reads a page's changes in order. `reached` is the last change whose threads were all read; `stopped`, why the page wasn't finished. */
+async function readChanges({ ctx, accountId, self, quota, through, finished }: SyncRun, token: string, entries: NonNullable<HistoryPage["history"]>, stopAt: number):
+  Promise<ReadResult & { reached?: string; stopped?: unknown }> {
+  const result: ReadResult & { reached?: string } = { read: [], failed: [] };
+  for (const entry of entries) {
+    if (Date.now() >= stopAt) return { ...result, stopped: "time" };
+    const threadIds = threadsOf(entry).filter((threadId) => !finished.has(threadId) && (through.get(threadId) ?? 0n) < BigInt(entry.id));
+    for (const threadId of threadIds) {
+      try {
+        const { read, failed } = await readThreads(ctx, token, accountId, [threadId], false, self, { through, quota });
+        result.read.push(...read);
+        result.failed.push(...failed);
+        if (!through.has(threadId)) finished.add(threadId);
+      } catch (error) {
+        return { ...result, stopped: error };
+      }
     }
-    // A page of changes Comma doesn't follow has no change to go on from, only Gmail's token.
-    pageToken = reached ? undefined : page.nextPageToken;
-  } while (Date.now() < stopAt);
+    result.reached = entry.id;
+  }
+  return result;
+}
+
+type Syncing = { id: string; until: number; again?: boolean };
+const syncingOf = (row: { cursor?: string } | null): Syncing | null => row?.cursor ? JSON.parse(row.cursor) as Syncing : null;
+
+/**
+ * Takes the mailbox for one sync, or answers null when one has it, which then runs again once it ends. Every push asks
+ * for a sync, and several at once would read the same threads and spend the quota without any of them getting further.
+ */
+export const beginSync = internalMutation({
+  args: { accountId: v.id("comma_accounts") },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, { accountId }) => {
+    const now = Date.now();
+    const current = syncingOf(await syncRow(ctx, accountId, SYNCING_KEY));
+    if (current && current.until > now) {
+      if (!current.again) await writeSync(ctx, accountId, SYNCING_KEY, { cursor: JSON.stringify({ ...current, again: true }) });
+      return null;
+    }
+    const id = `${now}-${Math.random().toString(36).slice(2)}`;
+    await writeSync(ctx, accountId, SYNCING_KEY, { cursor: JSON.stringify({ id, until: now + SYNCING_MS }) });
+    return id;
+  },
+});
+
+/** Lets the mailbox go, and starts the next sync at once when changes are left or something asked meanwhile. */
+export const endSync = internalMutation({
+  args: { accountId: v.id("comma_accounts"), id: v.string(), more: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { accountId, id, more }) => {
+    const current = syncingOf(await syncRow(ctx, accountId, SYNCING_KEY));
+    if (current?.id !== id) return null;
+    await writeSync(ctx, accountId, SYNCING_KEY, { cursor: JSON.stringify({ id, until: 0 }) });
+    if (more || current.again) await ctx.scheduler.runAfter(0, internal.comma.gmailSync.sync, { accountId });
+    return null;
+  },
+});
+
+/** Brings the mailbox up to date, or as far as `budgetMs` allows; the rest goes straight to another run. A cursor Gmail forgot (404) resyncs the inbox. */
+export async function syncMailbox(ctx: ActionCtx, accountId: Id<"comma_accounts">, budgetMs = SYNC_BUDGET_MS): Promise<void> {
+  if (!(await gmailToken(ctx, accountId))) return;
+  const id = await ctx.runMutation(internal.comma.gmailSync.beginSync, { accountId });
+  if (!id) return;
+  let more = false;
+  try {
+    more = await followHistory(ctx, accountId, Date.now() + budgetMs);
+  } finally {
+    await ctx.runMutation(internal.comma.gmailSync.endSync, { accountId, id, more });
+  }
 }
 
 export const sync = internalAction({
@@ -655,7 +819,7 @@ export const filesBackfill = internalAction({
     const page = await ctx.runQuery(internal.comma.gmailSync.heldThreads, { accountId, cursor });
     const self = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
     try {
-      for (const threadId of page.threadIds) await readThread(ctx, token, accountId, threadId, true, self);
+      for (const threadId of page.threadIds) await readThread(ctx, token, accountId, threadId, true, self, { bodies: true });
     } catch (error) {
       if (!(error instanceof GoogleApiError && error.rateLimited)) throw error;
       await ctx.scheduler.runAfter(rateLimitWait(rateLimits, 30_000), internal.comma.gmailSync.filesBackfill, { accountId, cursor, rateLimits: rateLimits + 1 });

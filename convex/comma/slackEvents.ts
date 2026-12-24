@@ -81,18 +81,19 @@ export function parseSlackMessage(raw: unknown): SlackMessage | null {
   const sent = isObject(raw.metadata) && raw.metadata.event_type === COMMA_SEND_EVENT && isObject(raw.metadata.event_payload)
     ? text(raw.metadata.event_payload.clientKey) : undefined;
   const files = Array.isArray(raw.files) ? raw.files.flatMap(parseSlackFile) : [];
-  // Shared/forwarded Slack messages carry the quoted message body inside `attachments[].text` or `fallback`.
-  const shared = Array.isArray(raw.attachments)
+  // A message forwarded without a comment has no text of its own, only the quoted body in `attachments`. Slack puts link
+  // previews in the same list, so text the sender typed always stands alone: what is stored is what Edit opens with, and
+  // what a lost send is looked for by.
+  const typed = text(raw.text) ?? "";
+  const shared = !typed.trim() && Array.isArray(raw.attachments)
     ? raw.attachments.flatMap((item) => {
         if (!isObject(item)) return [];
         const body = (text(item.text) ?? text(item.fallback) ?? "").trim();
         return body ? [body] : [];
       })
     : [];
-  const mainText = text(raw.text) ?? "";
-  const combined = shared.length ? (mainText.trim() ? `${mainText}\n\n${shared.join("\n\n")}` : shared.join("\n\n")) : mainText;
   return {
-    ts, user, text: combined, ...(threadTs ? { threadTs } : {}), ...(editedTs ? { editedTs } : {}), ...(sent ? { clientKey: sent } : {}),
+    ts, user, text: shared.length ? shared.join("\n\n") : typed, ...(threadTs ? { threadTs } : {}), ...(editedTs ? { editedTs } : {}), ...(sent ? { clientKey: sent } : {}),
     ...(files.length ? { files } : {}),
   };
 }

@@ -307,6 +307,26 @@ describe("rate-limited sends", () => {
     expect(await run("rl1", reply("hi"))).toMatchObject({ status: "sent" });
     expect(google.sent).toHaveLength(1);
   }, 15_000);
+
+  test("a reply and an archive wait out a rate limit on the read before them", async () => {
+    const { t, as, run, conversationId, thread } = await connected();
+    let refuse = true;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (/\/threads\/t-doors\?/.test(String(input)) && refuse) {
+        refuse = false;
+        globalThis.setImmediate(() => vi.advanceTimersByTime(2_000));
+        return Response.json({ error: { code: 403, status: "PERMISSION_DENIED", errors: [{ reason: "rateLimitExceeded" }] } }, { status: 403 });
+      }
+      return await google.fetch(input, init);
+    });
+    expect(await run("rl2", reply("hi"))).toMatchObject({ status: "sent" });
+    refuse = true;
+    await as.mutation(api.comma.triage.settle, { conversationId });
+    await settle(t);
+    expect(refuse).toBe(false);
+    expect((await thread())!.gmail).toMatchObject({ inInbox: false });
+    expect((await thread())!.gmail?.archiveError).toBeUndefined();
+  }, 15_000);
 });
 
 describe("unknown sends", () => {
