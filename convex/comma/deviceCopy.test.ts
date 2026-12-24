@@ -454,6 +454,67 @@ describe("the device copy ends where the server is", () => {
     copy.stop();
   }, 30_000);
 
+  test("access taken away while a change is being read leaves nothing on the disk", async () => {
+    for (const told of [false, true]) {
+      const w = world(rng(32));
+      const { step } = life(w, rng(32));
+      for (let i = 0; i < 20; i++) await step();
+      const stored = disk();
+      const net = w.connect();
+      let deny = false;
+      const server: DeviceServer = { ...net.server, query: (name, args) => {
+        if (deny) net.denied = true;
+        return net.server.query(name, args);
+      } };
+      const copy = await start(w, stored.open().storage, server);
+      await net.push();
+      await quiet(copy);
+      expect(stored.data.size).toBeGreaterThan(5);
+      // The live read brings news that takes another read to settle, and that one is refused.
+      deny = true;
+      await w.t.mutation(internal.comma.copy.raiseVersion, {});
+      await net.push();
+      for (let i = 0; i < 500 && !net.denied; i++) await tick(1);
+      expect(net.denied).toBe(true);
+      // Convex says no more on a live read until something it read changes, so the copy may not count on hearing of it.
+      for (let i = 0; i < 9; i++) { if (told) await net.push(); await tick(100); }
+      expect({ told, records: stored.data.size }).toEqual({ told, records: 0 });
+      copy.stop();
+    }
+  }, 30_000);
+
+  test("access taken away while a change is being saved leaves nothing on the disk", async () => {
+    const w = world(rng(33));
+    const { step, does } = life(w, rng(33));
+    for (let i = 0; i < 20; i++) await step();
+    const stored = disk();
+    const [one, two] = [stored.open().storage, stored.open().storage];
+    let hold: Promise<void> | null = null;
+    let writing = false;
+    const [net, otherNet] = [w.connect(), w.connect()];
+    const copy = await start(w, { ...one, commit: async (...args) => { if (hold) { writing = true; await hold; } return await one.commit(...args); } }, net.server);
+    await net.push();
+    await quiet(copy);
+    const other = await start(w, two, otherNet.server);
+    await quiet(other);
+    let land = () => {};
+    hold = new Promise<void>((resolve) => { land = resolve; });
+    await does.chat();
+    await net.push();
+    for (let i = 0; i < 500 && !writing; i++) await tick(1);
+    expect(writing).toBe(true);
+    for (const one of [net, otherNet]) { one.denied = true; await one.push(); }
+    // The other window erases the disk while this one's write is still on its way.
+    for (let i = 0; i < 9; i++) { await net.push(); await otherNet.push(); await tick(100); }
+    expect(stored.data.size).toBe(0);
+    hold = null;
+    land();
+    for (let i = 0; i < 9; i++) { await net.push(); await tick(100); }
+    expect(stored.data.size).toBe(0);
+    copy.stop();
+    other.stop();
+  }, 30_000);
+
   test("a sign-in refused a few times in a moment, as while it renews, erases nothing", async () => {
     const w = world(rng(5));
     const { step } = life(w, rng(5));

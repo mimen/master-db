@@ -330,6 +330,7 @@ class Copy implements DeviceCopy {
     const cancel = () => { stop?.(); stop = null; };
     stop = this.deps.server.watch(FOLLOW, { after }, (value) => {
       if (failed) return;
+      this.refusals = 0;
       void this.enqueue(() => this.receive(value as Followed, after));
     }, (error) => {
       // The server refused the read, for example while it deploys. A failed read repeats itself, so it is let go.
@@ -380,7 +381,6 @@ class Copy implements DeviceCopy {
 
   /** `after` is the place it was asked from: it holds only what changed since then. */
   private async receive(first: Followed, after: Place): Promise<void> {
-    this.refusals = 0;
     const meta = this.meta;
     if (!meta?.filled) return await this.fillAndWatch();
     // Reading the disk again can land on an older place than this was asked from. Applied there, it would skip every
