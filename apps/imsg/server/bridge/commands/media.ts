@@ -15,13 +15,20 @@ export async function postMedia(ingest: Pick<ConvexIngest, "post">, request: Med
   return post.call(ingest, "media", { request });
 }
 
+/**
+ * The lane runs one command at a time and a text behind this one is given up after NOT_SENT_AFTER_MS (three minutes), so
+ * the download and BlueBubbles' two minutes for the send have to fit inside that together. A download that runs out of
+ * time fails cleanly: nothing was sent, and sending again is safe.
+ */
+const DOWNLOAD_TIMEOUT_MS = 45_000;
+
 export function createMediaHandlers(deps: { fetch: typeof fetch; post: typeof postMedia } = { fetch, post: postMedia }) {
   return {
     sendAttachment: { longRunning: true, execute: async (ctx, payload) => {
       const chatGuid = requireChat(ctx);
       const url = await deps.post(ctx.writer.deps.ingest, { kind: "upload", commandId: ctx.row._id, storageId: payload.storageId });
       if (typeof url !== "string") throw new Error("Upload URL is unavailable");
-      const downloadSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(120_000)]);
+      const downloadSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)]);
       const response = await deps.fetch(url, { signal: downloadSignal });
       if (!response.ok) throw new Error(`Attachment download HTTP ${response.status}`);
       const bytes = new Uint8Array(await response.arrayBuffer());

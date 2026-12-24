@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 
+import { NOT_SENT_AFTER_MS } from "../shared/pending-send";
 import { BlueBubblesClient, redactBlueBubblesSecret } from "./bluebubbles";
+import { createAndSendFaceTimeLink } from "./facetime";
 
 const originalFetch = globalThis.fetch;
 
@@ -162,6 +164,34 @@ describe("BlueBubblesClient createChat", () => {
     returnedPrefix = "iMessage";
     const mismatch = await client.createChat(["+15550002222"], "Hi", "SMS");
     expect(mismatch).toEqual({ ok: false, error: "created chat is not a one-to-one SMS chat", unknown: true });
+  });
+});
+
+describe("BlueBubblesClient slow sends", () => {
+  /** The time limits one operation set, in order. */
+  async function limitsOf(run: (client: BlueBubblesClient) => Promise<unknown>): Promise<number[]> {
+    const limits = spyOn(AbortSignal, "timeout");
+    const transport = spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({ status: 200, data: { link: "https://facetime.apple.com/join#x", guid: "m1" } })) as unknown as typeof fetch);
+    try {
+      await run(new BlueBubblesClient("http://127.0.0.1:1234", "test-password"));
+      return limits.mock.calls.map(([ms]) => ms);
+    } finally {
+      limits.mockRestore();
+      transport.mockRestore();
+    }
+  }
+  const sum = (limits: number[]) => limits.reduce((total, ms) => total + ms, 0);
+
+  test("a new chat and a FaceTime link outlast the default limit, but never a text waiting behind them", async () => {
+    const [text] = await limitsOf((client) => client.sendText("chat-guid", "hi"));
+    const newChat = await limitsOf((client) => client.createChat(["+15550001111"], "Hello"));
+    const faceTime = await limitsOf((client) => createAndSendFaceTimeLink(client, "chat-guid"));
+    expect(newChat).toHaveLength(1);
+    expect(newChat[0]).toBeGreaterThan(text!);
+    expect(faceTime).toHaveLength(2);
+    expect(faceTime[0]).toBeGreaterThan(text!);
+    for (const held of [sum(newChat), sum(faceTime)]) expect(held).toBeLessThan(NOT_SENT_AFTER_MS);
   });
 });
 

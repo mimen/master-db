@@ -13,6 +13,11 @@ import { RetryWork } from "./retry";
 export type OutboxRow = Results["claim"][number];
 const pendingOutbox = makeFunctionReference<"query", { bridgeKey: string; lane: CommaOutboxLane }, OutboxRow[]>("comma/outbox:pendingOutbox");
 const LEASE_MS = 60_000;
+/**
+ * Refusals of one receipt before a plainer one is tried. With the ingest's own retries and RetryWork's backoff that is
+ * about 35 seconds, well inside the three minutes a text waits behind it.
+ */
+const RECEIPT_REFUSALS = 5;
 
 type LaneBase = Pick<IMessageContext, "row" | "signal" | "withLeaseRenewal">;
 /** One lane this process executes: which commands renew their lease while they run, and how a row runs. */
@@ -23,6 +28,17 @@ export interface LaneExecutor {
 }
 
 /**
+ * What to record when Convex refuses the receipt of a command that ran. A text that went out stays sent, so a retry
+ * can't send it twice; it loses only its result. A client waits on every other result, so without it those end unknown.
+ */
+function plainerReceipts(row: OutboxRow, { result: _result, ...sent }: Bodies["complete"], reason: string): Bodies["complete"][] {
+  return [
+    ...(row.payload.kind === "send" ? [sent] : []),
+    { ...sent, status: "unknown", error: `Completion rejected by Convex: ${reason}` },
+  ];
+}
+
+/**
  * One lane's executor. It claims only its lane's rows and runs them one at a time, so a slow command
  * holds back only its own lane: a transcription never delays a send.
  */
@@ -30,6 +46,7 @@ class LaneDrain {
   readonly work: RetryWork;
   claimed: OutboxRow[] = [];
   private completion: Bodies["complete"] | null = null;
+  private refusals = 0;
   private stopped = false;
   private lease: CommandLease | null = null;
 
@@ -77,23 +94,8 @@ class LaneDrain {
         this.deps.executed();
       }
       // Keep the receipt and the batch until acknowledged; never repeat the side effect.
-      // A permanent HTTP 400 validator rejection can never succeed on replay; fail the command cleanly instead of wedging the lane forever.
-      try {
-        await ingest.post("complete", this.completion);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (!/\bHTTP 400\b/.test(message)) throw error;
-        console.error(`outbox:${this.lane} permanent complete rejection for ${row.clientKey}: ${message}`);
-        if (this.completion.status === "sent") {
-          // The side effect already ran before Convex rejected the completion payload; mark unknown rather than failed so clients never retry blindly.
-          await ingest.post("complete", {
-            clientKey: row.clientKey,
-            claimToken: row.claimToken ?? "",
-            status: "unknown",
-            error: `Completion rejected by Convex: ${message}`,
-          }).catch((fallbackError) => console.error(`outbox:${this.lane} unknown-fallback error: ${String(fallbackError)}`));
-        }
-      }
+      await this.record(row, this.completion);
+      this.refusals = 0;
       this.lease?.stop();
       this.lease = null;
       this.completion = null;
@@ -102,12 +104,47 @@ class LaneDrain {
     if (hadRows && !this.stopped) this.work.request();
   }
 
+  /**
+   * Tells Convex how a command ended, and throws while the receipt still has to be kept. Convex refusing it (HTTP 400,
+   * or a 5xx again and again) must not wedge the lane, so a plainer receipt is tried. An outage refuses that too, and
+   * then a command that ran keeps its receipt. One that did not has no outcome to lose: its lease expires instead.
+   */
+  private async record(row: OutboxRow, completion: Bodies["complete"]): Promise<void> {
+    const { ingest } = this.deps;
+    try {
+      await ingest.post("complete", completion);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const refused = /\bHTTP 400\b/.test(message) || (/\bHTTP 5\d\d\b/.test(message) && ++this.refusals >= RECEIPT_REFUSALS);
+      if (!refused) throw error;
+      console.error(`outbox:${this.lane} completion refused for ${row.clientKey}: ${message}`);
+      if (completion.status !== "sent") return;
+      for (const receipt of plainerReceipts(row, completion, message)) {
+        try {
+          await ingest.post("complete", receipt);
+          return;
+        } catch (plainerError) {
+          console.error(`outbox:${this.lane} ${receipt.status} receipt refused for ${row.clientKey}: ${String(plainerError)}`);
+        }
+      }
+      throw error;
+    }
+  }
+
   stop(): void {
     this.stopped = true;
     this.lease?.stop();
     this.work.stop();
   }
 }
+
+/**
+ * The kinds that read the chat directory: they act on every service chat of a conversation, or check what arrived since
+ * they were queued. Any other kind waiting for it would only hold up the texts behind it.
+ */
+const NEEDS_CHATS: ReadonlySet<CommandKind> = new Set([
+  "markRead", "react", "delete", "deleteChat", "schedule", "editScheduled", "cancelScheduled", "sendScheduledNow",
+]);
 
 /** The iMessage lane: every command runs through the route Convex stamped on it, against BlueBubbles. */
 export function imessageLane(deps: { writer: MessageWriter; commands: ChatCommands; handlers: IMessageHandlers }): LaneExecutor {
@@ -121,9 +158,7 @@ export function imessageLane(deps: { writer: MessageWriter; commands: ChatComman
       if (row.route && row.route.platform !== "imessage") throw new Error(`The iMessage lane can't run a ${row.route.platform} command`);
       const chatGuid = row.route?.chatGuid ?? null;
       if (row.payload.kind === "send") writer.rememberOutboxSend(row.clientKey);
-      if (row.payload.kind !== "createChat" && row.payload.kind !== "send" && row.payload.kind !== "sendAttachment") {
-        await writer.ensureChatsWarmed();
-      }
+      if (NEEDS_CHATS.has(row.payload.kind)) await writer.ensureChatsWarmed();
       base.signal.throwIfAborted();
       return dispatchCommand<IMessageContext>(handlers as HandlerMap, { ...base, chatGuid, commands, writer }, row.payload);
     },

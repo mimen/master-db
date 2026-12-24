@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { ConvexClient } from "convex/browser";
 import { ChatCommands } from "../commands";
 import { ContactBook } from "../contacts";
@@ -336,6 +336,72 @@ test("permanent HTTP 400 on complete fails the command and unblocks the lane", a
   } finally { bridge.stop(); }
 });
 
+/** Convex refusing `complete` for one command, whenever `refuses` says so. */
+function refuseCompletions(ingest: FakeIngest, clientKey: string, error: string, refuses: (body: { status: string; result?: unknown }) => boolean) {
+  const post = ingest.post.bind(ingest);
+  let refused = 0;
+  ingest.post = (async (kind: Parameters<typeof post>[0], body: Parameters<typeof post>[1]) => {
+    const receipt = body as { clientKey: string; status: string; result?: unknown };
+    if (kind === "complete" && receipt.clientKey === clientKey && refuses(receipt)) {
+      refused++;
+      throw new Error(error);
+    }
+    return post(kind, body);
+  }) as typeof ingest.post;
+  return () => refused;
+}
+
+test("a completion Convex keeps answering with a 500 stops blocking the lane, and the text it was for stays sent", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("k1", { kind: "send", text: "first" }), row("k2", { kind: "send", text: "second" }));
+  const refused = refuseCompletions(h.ingest, "k1", "Comma ingest complete HTTP 500", (body) => body.result !== undefined);
+  const bridge = h.start();
+  try {
+    for (let pass = 0; pass < 4; pass++) await bridge.flush();
+    expect(completions(h.ingest)).toEqual([]);
+    await bridge.flush();
+    expect(refused()).toBe(5);
+    const [first, second] = completions(h.ingest);
+    expect(first).toEqual({ clientKey: "k1", claimToken: "claim-k1", status: "sent", resultGuid: expect.any(String) });
+    expect(second).toMatchObject({ clientKey: "k2", status: "sent", result: { kind: "send" } });
+    expect(h.bb.sentTexts.map((text) => text.message)).toEqual(["first", "second"]);
+  } finally { bridge.stop(); log.mockRestore(); }
+});
+
+test("a command whose result a client waits on ends unknown, not sent, when Convex keeps refusing its completion", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("link", { kind: "createFaceTimeLink" }));
+  refuseCompletions(h.ingest, "link", "Comma ingest complete HTTP 500", (body) => body.status === "sent");
+  const bridge = h.start();
+  try {
+    for (let pass = 0; pass < 5; pass++) await bridge.flush();
+    expect(completions(h.ingest)).toEqual([expect.objectContaining({ clientKey: "link", status: "unknown", resultGuid: expect.any(String) })]);
+    expect(h.bb.sentTexts).toHaveLength(1);
+  } finally { bridge.stop(); log.mockRestore(); }
+});
+
+test("an outage keeps the receipt however long it lasts, and the send is recorded in full when it ends", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("k1", { kind: "send", text: "once" }));
+  let down = true;
+  refuseCompletions(h.ingest, "k1", "Comma ingest complete HTTP 503", () => down);
+  const bridge = h.start();
+  try {
+    for (let pass = 0; pass < 12; pass++) await bridge.flush();
+    expect(bridge.inFlight).toBe(1);
+    down = false;
+    await bridge.flush();
+    expect(completions(h.ingest)).toEqual([expect.objectContaining({ clientKey: "k1", status: "sent", result: expect.anything() })]);
+    expect(h.bb.sentTexts).toHaveLength(1);
+  } finally { bridge.stop(); log.mockRestore(); }
+});
+
 test("a send completes while a slow AI command is still running on its own lane", async () => {
   const h = harness();
   await h.writer.refreshChats();
@@ -359,4 +425,38 @@ test("a send completes while a slow AI command is still running on its own lane"
     expect(new Set(claims)).toEqual(new Set(["imessage", "ai"]));
     expect(h.lanes().sort()).toEqual(["ai", "imessage"]);
   } finally { bridge.stop(); }
+});
+
+/** Waits for the lane's background drain, up to a quarter of a second. */
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 50 && !done(); i++) await Bun.sleep(5);
+}
+
+test("typing doesn't wait for the chat directory, so a text behind it goes out while startup holds the writer", async () => {
+  const h = harness();
+  const startup = deferred();
+  void h.writer.exclusive(() => startup.promise);
+  h.ingest.outboxRows.push(row("dots", { kind: "typing", active: false, expiresAt: 0 }), row("text", { kind: "send", text: "on my way" }));
+  const bridge = h.start();
+  try {
+    await until(() => completions(h.ingest).length === 2);
+    expect(completions(h.ingest).map((done) => [done.clientKey, done.status])).toEqual([["dots", "sent"], ["text", "sent"]]);
+  } finally { startup.resolve(); bridge.stop(); }
+});
+
+test("a read receipt waits for startup's chat directory, not for the rescan that follows it", async () => {
+  const h = harness();
+  const directory = deferred();
+  const rescan = deferred();
+  void h.writer.exclusive(async () => { await directory.promise; await h.writer.refreshChats(); await rescan.promise; });
+  h.ingest.outboxRows.push(row("read", { kind: "markRead" }), row("text", { kind: "send", text: "on my way" }));
+  const bridge = h.start();
+  try {
+    await Bun.sleep(20);
+    expect(h.bb.markReadCalls).toEqual([]);
+    directory.resolve();
+    await until(() => completions(h.ingest).length === 2);
+    expect(h.bb.markReadCalls).toEqual([CHAT]);
+    expect(completions(h.ingest).map((done) => [done.clientKey, done.status])).toEqual([["read", "sent"], ["text", "sent"]]);
+  } finally { directory.resolve(); rescan.resolve(); bridge.stop(); }
 });

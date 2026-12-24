@@ -159,6 +159,20 @@ describe("a send while Convex is reachable", () => {
     expect(shown()).toEqual([["REAL", "landed"]]);
   });
 
+  test("a send recorded as sent without its result leaves no failed bubble and tells no failure listener", async () => {
+    const box = outbox();
+    const failures: unknown[] = [];
+    const unsubscribe = onSendFailure((failure) => failures.push(failure));
+    try {
+      const landed = pendingSends.send(alex, { text: "hi" }, box.client).then(() => "went out", () => "failed");
+      await flush();
+      box.finish(keyOf(), { status: "sent" });
+      expect(await landed).toBe("went out");
+      expect(shown()).toEqual([]);
+      expect(failures).toEqual([]);
+    } finally { unsubscribe(); }
+  });
+
   test("cancel removes a queued send, and is refused once the platform has it", async () => {
     const box = outbox();
     const first = pendingSends.send(alex, { text: "one" }, box.client).catch((error: unknown) => error);

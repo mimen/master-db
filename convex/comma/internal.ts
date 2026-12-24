@@ -483,7 +483,7 @@ export const mergeDuplicateConversations = internalMutation({
   },
 });
 
-/** Bridge media seeding: on-disk attachments still missing Convex storage, a page at a time. */
+/** Bridge media seeding: iMessage attachments still missing Convex storage, a page at a time. Convex downloads the other platforms' files itself. */
 export const mediaBacklog = internalMutation({
   args: { cursor: v.union(v.string(), v.null()), limit: v.number() },
   returns: v.object({
@@ -501,7 +501,7 @@ export const mediaBacklog = internalMutation({
   handler: async (ctx, { cursor, limit }) => {
     const page = await ctx.db.query("comma_attachments").paginate({ cursor, numItems: Math.min(limit, 500) });
     const items = page.page
-      .filter((a) => !a.hideAttachment && (!a.thumbStorageId || !a.originalStorageId))
+      .filter((a) => inScope(a, BRIDGE_MEDIA_SCOPE) && !a.hideAttachment && (!a.thumbStorageId || !a.originalStorageId))
       .map((a) => ({
         guid: a.guid,
         mimeType: a.mimeType,

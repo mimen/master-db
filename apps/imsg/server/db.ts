@@ -205,19 +205,24 @@ export class OverlayDb {
         last_error TEXT
       );
     `);
-    const mediaCols = new Set(
-      this.db.query<{ name: string }, []>("PRAGMA table_info(comma_media_queue)").all().map((c) => c.name),
-    );
-    if (!mediaCols.has("retry_after")) {
-      this.db.exec("ALTER TABLE comma_media_queue ADD COLUMN retry_after INTEGER NOT NULL DEFAULT 0");
-    }
-    const hadPerStage = mediaCols.has("thumb_attempts");
-    for (const col of ["thumb_attempts", "thumb_retry_after", "original_attempts", "original_retry_after"]) {
-      if (!mediaCols.has(col)) {
-        this.db.exec(`ALTER TABLE comma_media_queue ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
-      }
-    }
-    if (!hadPerStage) {
+    this.addMediaColumns();
+  }
+
+  /**
+   * Adds the retry columns a queue from before them lacks. The bridge and the AI process open this file at the same
+   * moment after a deploy, so whichever gets the write lock second has to look again before it adds anything: a column
+   * the other just added is an error. A file that has them all takes no lock.
+   */
+  private addMediaColumns(): void {
+    const missing = () => {
+      const present = new Set(this.db.query<{ name: string }, []>("PRAGMA table_info(comma_media_queue)").all().map((column) => column.name));
+      return ["retry_after", "thumb_attempts", "thumb_retry_after", "original_attempts", "original_retry_after"].filter((column) => !present.has(column));
+    };
+    if (!missing().length) return;
+    this.db.transaction(() => {
+      const columns = missing();
+      for (const column of columns) this.db.exec(`ALTER TABLE comma_media_queue ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
+      if (!columns.includes("thumb_attempts")) return;
       this.db.exec(`
         UPDATE comma_media_queue
         SET thumb_attempts = CASE WHEN thumb_done = 0 THEN attempts ELSE 0 END,
@@ -226,7 +231,7 @@ export class OverlayDb {
             original_retry_after = CASE WHEN original_done = 0 AND thumb_done = 1 THEN retry_after ELSE 0 END
         WHERE attempts > 0 OR retry_after > 0
       `);
-    }
+    }).immediate();
   }
 
   bridgeVersion(guid: string, fingerprint: string, baseVersion: number): number {
