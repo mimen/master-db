@@ -33,6 +33,9 @@ if (import.meta.main) {
     const batch = items.slice(i, i + size);
     try {
       const results = parseResults(await ask(model, batch), batch);
+      if (batch.length > 0 && results.length === 0) {
+        throw new Error("claude returned no valid triage results for batch");
+      }
       updated += (await call<{ updated: number }>("/saved/triage", { results })).updated;
     } catch (e) {
       failedBatches += 1;
@@ -62,9 +65,10 @@ ${JSON.stringify(batch.map(({ platform, platform_id, author, text, links, collec
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   clearTimeout(timer);
   if (code !== 0) throw new Error(`claude exited ${code}: ${(err || out).slice(0, 300)}`);
-  const res = JSON.parse(out) as { result: string; is_error?: boolean };
-  if (res.is_error) throw new Error(`claude: ${res.result.slice(0, 300)}`);
-  return res.result;
+  const res = JSON.parse(out) as { result?: unknown; is_error?: boolean };
+  const text = typeof res.result === "string" ? res.result : "";
+  if (res.is_error || !text) throw new Error(`claude: ${(text || out).slice(0, 300)}`);
+  return text;
 }
 
 /** Keeps only well-formed results for ids that were in the batch. */
@@ -76,7 +80,12 @@ export function parseResults(text: string, batch: Row[]): Result[] {
     const platform = typeof r.platform_id === "string" ? byId.get(r.platform_id) : undefined;
     const summary = typeof r.summary === "string" ? r.summary.trim() : "";
     if (!platform || !summary || !SUGGESTIONS.includes(r.suggestion as Suggestion)) return [];
-    const tags = (Array.isArray(r.tags) ? r.tags : []).filter((t): t is string => typeof t === "string").map((t) => t.toLowerCase().trim()).slice(0, 4);
+    const tags = [...new Set(
+      (Array.isArray(r.tags) ? r.tags : [])
+        .filter((t): t is string => typeof t === "string")
+        .map((t) => t.toLowerCase().trim())
+        .filter(Boolean),
+    )].slice(0, 4);
     return [{ platform, platform_id: r.platform_id!, summary, tags, suggestion: r.suggestion as Suggestion }];
   });
 }

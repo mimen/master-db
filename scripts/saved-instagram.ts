@@ -24,58 +24,78 @@ type IgMedia = {
 };
 type Collection = { collection_id: string; collection_name: string; collection_media_count?: number | null };
 
-const argv = process.argv.slice(2);
-const full = argv.includes("--full");
-const account = argv.find((a) => !a.startsWith("--")) ?? "sproutbeats";
+type IgPage = {
+  items?: Array<{ media?: Partial<IgMedia> | null } | null>;
+  more_available?: boolean;
+  next_max_id?: string | null;
+};
 
-const ig = await import(join(homedir(), ".claude/skills/instagram/scripts/ig.ts"));
-const { page, close } = await ig.openInstagram(account);
-let posts: IgMedia[] = [];
+/** Extracts valid saved media entries and returns the next unseen pagination cursor, or null to stop. */
+export function extractInstagramPage(res: IgPage | null | undefined, seenCursors: Set<string>): { batch: IgMedia[]; nextMaxId: string | null } {
+  const batch = (res?.items ?? []).flatMap((item) => (item?.media?.code ? [item.media as IgMedia] : []));
+  const rawNext = res?.more_available && typeof res.next_max_id === "string" && res.next_max_id ? res.next_max_id : null;
+  if (!rawNext || seenCursors.has(rawNext)) return { batch, nextMaxId: null };
+  seenCursors.add(rawNext);
+  return { batch, nextMaxId: rawNext };
+}
+
 let names = new Map<string, string>();
-let sessionDead = false;
-try {
-  const rest = ig.restSession(page).catch(() => null);
-  const tabQuery = ig.captureQuery(page, "PolarisProfileSavedTabContentQuery").catch(() => null);
-  await page.goto(`https://www.instagram.com/${account}/saved/`, { waitUntil: "domcontentloaded" });
-  const [h, q] = await Promise.all([rest, tabQuery]);
-  if (!h || !q || page.url().includes("/accounts/login")) {
-    console.error(`instagram session for ${account} is dead (landed on ${page.url()}); re-capture ~/.config/sol-sessions/instagram/${account}.json`);
-    sessionDead = true;
-  } else {
-    const tab = await ig.gql(page, q, { ...q.variables, first: 200 });
-    const cols: Collection[] = tab.data.viewer.collections_unified_with_auto_collections.edges.map((e: { node: Collection }) => e.node);
-    names = new Map(cols.filter((c) => c.collection_id !== "ALL_MEDIA_AUTO_COLLECTION").map((c) => [c.collection_id, c.collection_name.trim()]));
+let files = 0, failed = 0;
 
-    for (let maxId = ""; ;) {
-      const res = await ig.api(page, h, `/api/v1/feed/saved/posts/${maxId ? `?max_id=${encodeURIComponent(maxId)}` : ""}`);
-      const batch: IgMedia[] = res.items.map((i: { media: IgMedia }) => i.media);
-      const known = full ? new Set<string>() : await knownIds("instagram", batch.map((m) => m.code));
-      const cut = takeUntilKnown(batch, (m) => m.code, known);
-      posts.push(...cut.fresh);
-      if (cut.done || !res.more_available || !res.next_max_id) break;
-      maxId = res.next_max_id;
-      await ig.pause();
+if (import.meta.main) {
+  const argv = process.argv.slice(2);
+  const full = argv.includes("--full");
+  const account = argv.find((a) => !a.startsWith("--")) ?? "sproutbeats";
+
+  const ig = await import(join(homedir(), ".claude/skills/instagram/scripts/ig.ts"));
+  const { page, close } = await ig.openInstagram(account);
+  let posts: IgMedia[] = [];
+  let sessionDead = false;
+  try {
+    const rest = ig.restSession(page).catch(() => null);
+    const tabQuery = ig.captureQuery(page, "PolarisProfileSavedTabContentQuery").catch(() => null);
+    await page.goto(`https://www.instagram.com/${account}/saved/`, { waitUntil: "domcontentloaded" });
+    const [h, q] = await Promise.all([rest, tabQuery]);
+    if (!h || !q || page.url().includes("/accounts/login")) {
+      console.error(`instagram session for ${account} is dead (landed on ${page.url()}); re-capture ~/.config/sol-sessions/instagram/${account}.json`);
+      sessionDead = true;
+    } else {
+      const tab = await ig.gql(page, q, { ...q.variables, first: 200 });
+      const cols: Collection[] = tab.data.viewer.collections_unified_with_auto_collections.edges.map((e: { node: Collection }) => e.node);
+      names = new Map(cols.filter((c) => c.collection_id !== "ALL_MEDIA_AUTO_COLLECTION").map((c) => [c.collection_id, c.collection_name.trim()]));
+
+      const seenCursors = new Set<string>();
+      for (let maxId = ""; ;) {
+        const res = await ig.api(page, h, `/api/v1/feed/saved/posts/${maxId ? `?max_id=${encodeURIComponent(maxId)}` : ""}`) as IgPage | undefined;
+        const { batch, nextMaxId } = extractInstagramPage(res, seenCursors);
+        const known = full ? new Set<string>() : await knownIds("instagram", batch.map((m) => m.code));
+        const cut = takeUntilKnown(batch, (m) => m.code, known);
+        posts.push(...cut.fresh);
+        if (cut.done || !nextMaxId) break;
+        maxId = nextMaxId;
+        await ig.pause();
+      }
     }
+  } finally {
+    await close();
   }
-} finally {
-  await close();
-}
-if (sessionDead) process.exit(2);
+  if (sessionDead) process.exit(2);
 
-if (full) {
-  const known = new Set<string>();
-  for (let i = 0; i < posts.length; i += 200) for (const id of await knownIds("instagram", posts.slice(i, i + 200).map((m) => m.code))) known.add(id);
-  posts = posts.filter((m) => !known.has(m.code));
-}
+  if (full) {
+    const known = new Set<string>();
+    for (let i = 0; i < posts.length; i += 200) for (const id of await knownIds("instagram", posts.slice(i, i + 200).map((m) => m.code))) known.add(id);
+    posts = posts.filter((m) => !known.has(m.code));
+  }
 
-let files = 0, failed = 0, inserted = 0;
-const oldestFirst = [...posts].reverse();
-for (let i = 0; i < oldestFirst.length; i += 8) {
-  const items = await Promise.all(oldestFirst.slice(i, i + 8).map(toItem));
-  inserted += (await ingest(items)).inserted;
-  if (i % 96 === 0) console.error(`instagram: ${i + items.length}/${posts.length} posts, ${files} files stored`);
+  let inserted = 0;
+  const oldestFirst = [...posts].reverse();
+  for (let i = 0; i < oldestFirst.length; i += 8) {
+    const items = await Promise.all(oldestFirst.slice(i, i + 8).map(toItem));
+    inserted += (await ingest(items)).inserted;
+    if (i % 96 === 0) console.error(`instagram: ${i + items.length}/${posts.length} posts, ${files} files stored`);
+  }
+  console.log(`instagram ${account}: ${inserted} new saved posts, ${files} media files stored${failed ? `, ${failed} media failed to copy (kept original URL)` : ""}`);
 }
-console.log(`instagram ${account}: ${inserted} new saved posts, ${files} media files stored${failed ? `, ${failed} media failed to copy (kept original URL)` : ""}`);
 
 async function toItem(m: IgMedia): Promise<SavedItemIn> {
   const music = m.clips_metadata?.music_info?.music_asset_info;
