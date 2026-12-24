@@ -512,6 +512,32 @@ describe("the device copy ends where the server is", () => {
     second.stop();
   }, 30_000);
 
+  test("a conversation asked for before the disk has been read is not shown as empty", async () => {
+    const w = world(rng(21));
+    const { does, chats } = life(w, rng(21));
+    for (let i = 0; i < 4; i++) await does.chat();
+    const stored = disk();
+    const net = w.connect();
+    const first = await start(w, stored.open().storage, net.server);
+    await net.push();
+    await quiet(first);
+    first.stop();
+    // The worker hands over what the page asked while it was loading, and only then starts the copy.
+    const cold = w.connect();
+    cold.up = false;
+    const copy = createDeviceCopy({ server: cold.server, storage: stored.open().storage, cipher: plain, now: () => Date.now(), after });
+    const question: Question = { ask: "messages", conversationId: chats[0]!.id, count: 5 };
+    const asked = copy.ask(question);
+    await copy.start();
+    const truth = { complete: true, value: seen(await serverSays(w, question)) };
+    expect((truth.value as { rows: unknown[] }).rows.length).toBeGreaterThan(0);
+    const early = await asked;
+    expect({ ...early, value: seen(early.value) }).toEqual(truth);
+    const later = await copy.ask(question);
+    expect({ ...later, value: seen(later.value) }).toEqual(truth);
+    copy.stop();
+  }, 30_000);
+
   test("revocation still erases the device copy when another window wrote meta last", async () => {
     const w = world(rng(12));
     const { does } = life(w, rng(12));

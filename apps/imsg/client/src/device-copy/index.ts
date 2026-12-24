@@ -192,6 +192,8 @@ class Copy implements DeviceCopy {
         if (await this.diskIsOurs()) break;
         this.forget();
       }
+      // A question asked before this began may have looked since, and found every conversation empty.
+      this.open.clear();
       this.isLoaded = true;
       this.statusChanged();
       ready();
