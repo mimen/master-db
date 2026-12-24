@@ -85,7 +85,7 @@ async function reopenAlex(page: Page) {
   await page.reload({ waitUntil: "domcontentloaded" });
   const thread = page.getByTestId("thread-view");
   const alex = page.getByTestId("conversation-row").filter({ hasText: "Alex Rivera" });
-  await expect(thread.or(alex)).toBeVisible({ timeout: 15_000 });
+  await expect(thread.or(alex).first()).toBeVisible({ timeout: 15_000 });
   if (!(await thread.isVisible().catch(() => false))) {
     const opened = await thread.waitFor({ state: "visible", timeout: 5_000 }).then(() => true, () => false);
     if (!opened) await alex.click();
