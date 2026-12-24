@@ -168,24 +168,18 @@ export function createAudioPlayer(source: AudioSource): AudioPlayer {
 export function useAudioPlayer(source: AudioSource): AudioPlayer {
   const uri = resolveAudioUri(source);
   const playerRef = useRef<AudioPlayer | null>(null);
-  const lastUriRef = useRef<string | null>(uri);
 
   if (!playerRef.current) {
-    playerRef.current = createAudioPlayer(source);
-    lastUriRef.current = uri;
+    playerRef.current = createAudioPlayer(null);
   }
 
   useEffect(() => {
-    if (lastUriRef.current !== uri) {
-      lastUriRef.current = uri;
-      playerRef.current?.replace(source);
-    }
-  }, [uri, source]);
-
-  useEffect(() => () => {
-    playerRef.current?.remove();
-    playerRef.current = null;
-  }, []);
+    const player = playerRef.current!;
+    player.replace(uri);
+    return () => {
+      player.replace(null);
+    };
+  }, [uri]);
 
   return playerRef.current;
 }
@@ -252,6 +246,8 @@ export class WebAudioRecorder {
   private options: RecordingOptions;
   private mediaRecorder: MediaRecorder | null = null;
   private stream: MediaStream | null = null;
+  private chunks: Blob[] = [];
+  private prepareSeq = 0;
   private startedAt = 0;
   private elapsedMs = 0;
   private recording = false;
@@ -313,16 +309,40 @@ export class WebAudioRecorder {
     this.stream = null;
   }
 
+  release(): void {
+    this.prepareSeq += 1;
+    const recorder = this.mediaRecorder;
+    this.mediaRecorder = null;
+    if (recorder && recorder.state !== "inactive") {
+      try { recorder.stop(); } catch { /* already stopped */ }
+    }
+    this.chunks = [];
+    this.elapsedMs = 0;
+    this.recording = false;
+    this.releaseStream();
+    if (this.tickTimer !== null) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+  }
+
   async prepareToRecordAsync(): Promise<void> {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       throw new Error("No media devices available");
     }
+    const seq = ++this.prepareSeq;
     this.releaseStream();
     this.mediaRecorder = null;
+    this.chunks = [];
     this.startedAt = 0;
     this.elapsedMs = 0;
     this.recording = false;
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (seq !== this.prepareSeq) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
+    this.releaseStream();
     this.stream = stream;
 
     const recorderOpts: MediaRecorderOptions = {};
@@ -334,7 +354,16 @@ export class WebAudioRecorder {
       recorderOpts.bitsPerSecond = this.options.web.bitsPerSecond;
     }
 
-    const recorder = new MediaRecorder(stream, recorderOpts);
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(stream, recorderOpts);
+    } catch (error) {
+      this.releaseStream();
+      throw error;
+    }
+    recorder.addEventListener("dataavailable", (event) => {
+      if (event.data.size > 0) this.chunks.push(event.data);
+    });
     recorder.addEventListener("start", () => {
       this.startedAt = Date.now();
       this.elapsedMs = 0;
@@ -382,12 +411,24 @@ export class WebAudioRecorder {
     if (!recorder) {
       throw new Error("Cannot stop recording without prepareToRecordAsync()");
     }
-    const dataPromise = new Promise<Blob>((resolve) => {
-      recorder.addEventListener("dataavailable", (event) => resolve(event.data), { once: true });
-    });
-    recorder.stop();
     this.mediaRecorder = null;
-    const blob = await dataPromise;
+    if (recorder.state === "inactive") {
+      this.releaseStream();
+      this.emit();
+      return;
+    }
+    const done = new Promise<void>((resolve, reject) => {
+      recorder.addEventListener("stop", () => resolve(), { once: true });
+      recorder.addEventListener("error", () => reject(new Error("Audio recording failed")), { once: true });
+    });
+    try {
+      recorder.stop();
+      await done;
+    } finally {
+      this.releaseStream();
+    }
+    const blob = new Blob(this.chunks, { type: recorder.mimeType || this.options.web?.mimeType || "audio/webm" });
+    this.chunks = [];
     this.uri = URL.createObjectURL(blob);
     this.emit();
   }
@@ -416,6 +457,9 @@ export function useAudioRecorder(options: RecordingOptions): WebAudioRecorder {
   if (!recorderRef.current) {
     recorderRef.current = new WebAudioRecorder(options);
   }
+  useEffect(() => () => {
+    recorderRef.current?.release();
+  }, []);
   return recorderRef.current;
 }
 

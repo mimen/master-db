@@ -1,4 +1,4 @@
-import { keyEmoji } from "@shared/platform-profile";
+import { keyEmoji, PROFILES } from "@shared/platform-profile";
 import type { Message } from "@shared/types";
 
 /** What the user asked to happen to a message the server already holds, shown until the server shows it too. */
@@ -27,8 +27,8 @@ function reflects(message: Message | undefined, edit: PendingEdit): boolean {
 function apply(message: Message, edit: PendingEdit): Message | null {
   switch (edit.kind) {
     case "react": {
-      // I keep one reaction per message, so an add replaces whichever I had.
-      const others = message.reactions.filter((r) => !(r.isFromMe && (!edit.remove || r.key === edit.key)));
+      const single = (PROFILES[message.platform] ?? PROFILES.imessage).oneReactionPerSender;
+      const others = message.reactions.filter((r) => !(r.isFromMe && ((single && !edit.remove) || r.key === edit.key)));
       const emoji = keyEmoji(edit.key);
       const mine = { key: edit.key, ...(emoji ? { emoji } : {}), isFromMe: true, senderName: null, senderAddress: null };
       return { ...message, reactions: edit.remove ? others : [...others, mine] };

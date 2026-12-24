@@ -202,6 +202,7 @@ export function liveWebSocket(Socket: typeof WebSocket, host: LiveSocketHost): t
 
 export function browserHost(onDropped: () => void): LiveSocketHost {
   let lost = false;
+  let poking = false;
   return {
     now: Date.now,
     hidden: () => document.visibilityState === "hidden",
@@ -214,13 +215,16 @@ export function browserHost(onDropped: () => void): LiveSocketHost {
     onNetworkBack: (run) => {
       window.addEventListener("offline", () => { lost = true; });
       window.addEventListener("online", () => {
-        if (!lost) return;
+        if (poking || !lost) return;
         lost = false;
         run();
       });
     },
     // The Convex client's one public way to skip its backoff is the browser's own signal.
-    reconnectNow: () => window.dispatchEvent(new Event("online")),
+    reconnectNow: () => {
+      poking = true;
+      try { window.dispatchEvent(new Event("online")); } finally { poking = false; }
+    },
     onDropped,
   };
 }

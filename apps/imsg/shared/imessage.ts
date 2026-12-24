@@ -24,7 +24,7 @@ export function chatGuidRoute(chatGuid: string): Pick<ProfileRoute, "platform" |
 export function conversationRoute(chat: Pick<ChatSummary, "route" | "isGroup">): ProfileRoute {
   switch (chat.route.platform) {
     case "imessage":
-      return { ...chatGuidRoute(chat.route.imessage.chatGuid), isGroup: chat.isGroup };
+      return { ...chatGuidRoute(chat.route.imessage?.chatGuid ?? ""), isGroup: chat.isGroup };
     case "slack":
       return { platform: "slack", service: "Slack", isGroup: chat.isGroup };
     case "gmail":

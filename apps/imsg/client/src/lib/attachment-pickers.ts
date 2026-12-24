@@ -6,16 +6,28 @@ import { cacheDirectory, EncodingType, writeAsStringAsync } from "expo-file-syst
 import type { PendingAttachmentAsset } from "./attachments";
 import { showToast } from "./toast";
 
+function uriExtension(uri: string, fallback: string): string {
+  if (uri.startsWith("blob:")) return fallback;
+  const segment = uri.split(/[?#]/, 1)[0]?.split("/").pop() ?? "";
+  const dot = segment.lastIndexOf(".");
+  return dot > 0 && dot < segment.length - 1 ? segment.slice(dot + 1) : fallback;
+}
+
 /** The pickers behind the composer's + sheet, shared with the agent pane's input. */
 function fromImagePicker(result: ImagePicker.ImagePickerResult): PendingAttachmentAsset[] {
-  return (result.assets ?? []).map((asset) => ({
-    uri: asset.uri,
-    name: asset.fileName ?? `photo.${asset.uri.split(".").pop() ?? "jpg"}`,
-    mime: asset.mimeType ?? "image/jpeg",
-    isImage: (asset.mimeType ?? "image/jpeg").startsWith("image/"),
-    cleanup: null,
-    ...(asset.fileSize === undefined ? {} : { size: asset.fileSize }),
-  }));
+  if (result.canceled) return [];
+  return (result.assets ?? []).map((asset) => {
+    const isVideo = asset.type === "video";
+    const mime = asset.mimeType ?? (isVideo ? "video/mp4" : "image/jpeg");
+    return {
+      uri: asset.uri,
+      name: asset.fileName ?? `${isVideo ? "video" : "photo"}.${uriExtension(asset.uri, isVideo ? "mp4" : "jpg")}`,
+      mime,
+      isImage: mime.startsWith("image/"),
+      cleanup: asset.uri.startsWith("blob:") ? "object-url" : null,
+      ...(asset.fileSize === undefined ? {} : { size: asset.fileSize }),
+    };
+  });
 }
 
 export async function pickPhotos(): Promise<PendingAttachmentAsset[]> {
@@ -44,7 +56,7 @@ export async function pickFiles(): Promise<PendingAttachmentAsset[]> {
     name: asset.name,
     mime: asset.mimeType ?? "application/octet-stream",
     isImage: (asset.mimeType ?? "").startsWith("image/"),
-    cleanup: null,
+    cleanup: asset.uri.startsWith("blob:") ? "object-url" : null,
     ...(asset.size === undefined ? {} : { size: asset.size }),
   }));
 }

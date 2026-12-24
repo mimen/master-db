@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { Type } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import { helpEntries } from "@/lib/keyboard/registry";
+import { helpEntries } from "@/lib/keyboard/help";
 
 /** The ⌘/ shortcut list. Its own chunk: it shows only when asked for. */
 export function KeyboardHelp(): JSX.Element {

@@ -16,8 +16,13 @@ export const rowAfter = {
   settle: (row: Row, anchor: string | undefined): Row => {
     if (!row.lastMessage || (anchor !== undefined && anchor !== row.lastMessage.guid)) return row;
     const flags = patchFlags(row.flags, { unresponded: false, waiting: false });
-    const { flags: _prev, ...rest } = row;
-    return flags ? { ...rest, flags } : rest;
+    const keepFollowUp = row.later?.followUp && !row.later.followUp.due ? row.later.followUp : undefined;
+    const { flags: _prev, later: _later, ...rest } = row;
+    return {
+      ...rest,
+      ...(flags ? { flags } : {}),
+      ...(keepFollowUp ? { later: { followUp: keepFollowUp } } : {}),
+    };
   },
   unsettle: (row: Row): Row => {
     if (!row.lastMessage) return row;

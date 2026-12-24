@@ -7,7 +7,7 @@ import { useChatDirectory } from "@/hooks/use-chat-directory";
 import { usePersonView } from "@/hooks/use-person-view";
 import { airtableRecordUrl } from "@/lib/airtable";
 import { useActionSheet } from "@/lib/action-sheet";
-import { copyHandleAction } from "@/lib/copy-handle";
+import { copyHandleAction, isCopyableHandle } from "@/lib/copy-handle";
 import { useWebContextMenu } from "@/lib/use-web-context-menu";
 import {
   conversationState,
@@ -437,7 +437,10 @@ function HandleLine({ row, first, grouped, onMakePrimary }: {
 }) {
   const colors = useTheme();
   const showSheet = useActionSheet();
-  const menuRef = useWebContextMenu<View>((anchor) => showSheet({ title: row.display, anchor, actions: [copyHandleAction(row.value)] }));
+  const menuRef = useWebContextMenu<View>((anchor) => {
+    if (!isCopyableHandle(row.value)) return;
+    showSheet({ title: row.display, anchor, actions: [copyHandleAction(row.value)] });
+  });
   const service = (
     <View style={styles.svc}>
       <ServiceDot badge={row.badge} size={grouped ? 9 : 7} />

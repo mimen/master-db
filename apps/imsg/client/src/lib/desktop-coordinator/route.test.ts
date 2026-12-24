@@ -128,6 +128,25 @@ describe("projectDesktopRoute", () => {
     });
   });
 
+  test("projects /agent with or without a conversation instead of rendering blank on desktop", () => {
+    expect(
+      projected(projectDesktopRoute("/agent", { conversation: "conv-1", name: "Ada", chat: "chat-9" })),
+    ).toEqual({
+      kind: "utility",
+      pathname: "/agent",
+      workspace: "messages",
+      workspaceProvenance: { kind: "path" },
+      utility: { kind: "agent", workspace: "messages" },
+      chatSelection: { conversationId: cid("conv-1"), name: "Ada", intent: "reply" },
+    });
+    expect(projected(projectDesktopRoute("/agent"))).toEqual({
+      kind: "workspace",
+      pathname: "/agent",
+      workspace: "messages",
+      workspaceProvenance: { kind: "path" },
+    });
+  });
+
   test("inherits route-surface workspace in-app and defaults cold loads to Messages", () => {
     const inherited = projected(projectDesktopRoute("/scheduled", {}, "contacts"));
     expect(inherited).toEqual({

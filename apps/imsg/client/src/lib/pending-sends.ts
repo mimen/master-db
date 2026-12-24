@@ -275,7 +275,8 @@ export function onSendFailure(listener: (failure: SendFailure) => void): () => v
 
 function strand(conversationId: ConversationId, bubble: Message, sendState: Extract<PendingSendState, "failed" | "notSent">, error: unknown): void {
   const left = stranded(bubble, sendState);
-  pendingSends.settle(conversationId, bubble.guid, left);
+  pendingSends.retain(conversationId, (m) => m.guid !== bubble.guid);
+  pendingSends.upsert(conversationId, left);
   for (const listener of failureListeners) listener({ conversationId, bubble: left, error });
 }
 
@@ -289,8 +290,15 @@ function landedElsewhere(bubble: Message, result: ResultFor<"send">): boolean {
 
 /** Waits for Convex, runs `queue`, and settles the bubble with what the platform made of it. */
 async function deliver(conversationId: ConversationId, bubble: Message, client: SendClient,
-  queue: () => Promise<ResultFor<"send">>): Promise<Message> {
+  queue: () => Promise<ResultFor<"send">>, revert?: () => string | undefined): Promise<Message> {
   const clientKey = bubble.clientKey!;
+  const fail = (state: "failed" | "notSent", error: unknown, persist: boolean): never => {
+    const orig = revert?.();
+    const left = orig ? { ...bubble, clientKey: orig } : bubble;
+    if (!orig && persist && kept.has(clientKey)) keep(conversationId, stranded(left, "notSent"));
+    strand(conversationId, left, orig ? "failed" : state, error);
+    throw error;
+  };
   const ok = await reachable(client, clientKey, bubble.dateCreated + NOT_SENT_AFTER_MS);
   if (cancelled.has(clientKey)) throw new SendCancelledError();
   if (!ok) {
@@ -302,11 +310,8 @@ async function deliver(conversationId: ConversationId, bubble: Message, client: 
         return bubble;
       }
     }
-    neverQueued.add(clientKey);
-    const error = new Error(NOT_SENT_ERROR);
-    if (kept.has(clientKey)) keep(conversationId, stranded(bubble, "notSent"));
-    strand(conversationId, bubble, "notSent", error);
-    throw error;
+    if (!revert?.()) neverQueued.add(clientKey);
+    fail("notSent", new Error(NOT_SENT_ERROR), true);
   }
   try {
     const result = await queue();
@@ -318,10 +323,7 @@ async function deliver(conversationId: ConversationId, bubble: Message, client: 
     if (cancelled.has(clientKey)) throw new SendCancelledError();
     const isNotSent = (error instanceof Error && error.message === NOT_SENT_ERROR)
       || (typeof error === "object" && error !== null && "data" in error && (error as { data: unknown }).data === NOT_SENT_ERROR);
-    // Keep a Convex-refused send on the device so it survives a reload instead of vanishing silently.
-    if (neverQueued.has(clientKey) && kept.has(clientKey)) keep(conversationId, stranded(bubble, "notSent"));
-    strand(conversationId, bubble, isNotSent ? "notSent" : "failed", error);
-    throw error;
+    fail(isNotSent ? "notSent" : "failed", error, neverQueued.has(clientKey));
   } finally {
     if (!neverQueued.has(clientKey) || cancelled.has(clientKey)) forget(clientKey);
   }
@@ -386,9 +388,14 @@ export const pendingSends = {
     forget(clientKey);
     const held = holding.get(clientKey);
     held?.();
-    const ok = held ? true : await (client ?? await defaultClient()).mutation(pendingSendsApi.cancelSend, { clientKey });
-    if (ok) pendingSends.retain(conversationId, (m) => m.guid !== message.guid);
-    else cancelled.delete(clientKey);
+    const local = held !== undefined || neverQueued.delete(clientKey);
+    let ok = false;
+    try {
+      ok = local ? true : await (client ?? await defaultClient()).mutation(pendingSendsApi.cancelSend, { clientKey });
+    } finally {
+      if (ok) pendingSends.retain(conversationId, (m) => m.guid !== message.guid);
+      else cancelled.delete(clientKey);
+    }
     return ok;
   },
 
@@ -403,12 +410,14 @@ export const pendingSends = {
     pendingSends.upsert(conversationId, revived);
     if (local) keep(conversationId, revived);
     const retryKey = revived.clientKey!;
+    let retried = false;
     return deliver(conversationId, revived, via, local
       ? queueSend(via, conversationId, revived)
       : async () => {
         const commandId = await via.mutation(pendingSendsApi.retrySend, { clientKey, retryKey }) as GenericId<"comma_outbox">;
+        retried = true;
         return watchCommandVia(via, commandId, "send");
-      });
+      }, local ? undefined : () => (retried ? undefined : clientKey));
   },
 
   /**

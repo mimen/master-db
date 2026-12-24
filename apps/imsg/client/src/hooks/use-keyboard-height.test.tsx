@@ -21,10 +21,11 @@ if (process.env.COMMA_KEYBOARD_HOOK_CHILD !== "1") {
   Object.assign(globalThis, { window: dom.window, document: dom.window.document });
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
-  type Listener = (event: { endCoordinates: { height: number } }) => void;
+  type Listener = (event: { endCoordinates: { height: number; screenY?: number } }) => void;
   const listeners = new Map<string, Listener>();
   mock.module("react-native", () => ({
     Platform: { OS: "ios" },
+    Dimensions: { get: () => ({ width: 390, height: 844 }) },
     Keyboard: {
       addListener: (name: string, listener: Listener) => {
         listeners.set(name, listener);
@@ -50,6 +51,12 @@ if (process.env.COMMA_KEYBOARD_HOOK_CHILD !== "1") {
     expect(height).toBe(0);
 
     await act(async () => { listeners.get("keyboardWillChangeFrame")!({ endCoordinates: { height: 336 } }); });
+    expect(height).toBe(336);
+
+    await act(async () => { listeners.get("keyboardWillChangeFrame")!({ endCoordinates: { height: 336, screenY: 844 } }); });
+    expect(height).toBe(0);
+
+    await act(async () => { listeners.get("keyboardWillChangeFrame")!({ endCoordinates: { height: 336, screenY: 508 } }); });
     expect(height).toBe(336);
 
     await act(async () => { listeners.get("keyboardWillHide")!({ endCoordinates: { height: 0 } }); });

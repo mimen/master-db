@@ -14,8 +14,8 @@ function resolveVideoUri(source: VideoSource): string | undefined {
 
 export class WebVideoPlayer {
   src: string | undefined;
-  loop = false;
-  muted = false;
+  private _loop = false;
+  private _muted = false;
   private element: HTMLVideoElement | null = null;
   private pendingPlay = false;
 
@@ -23,11 +23,23 @@ export class WebVideoPlayer {
     this.src = resolveVideoUri(source);
   }
 
+  get loop(): boolean { return this._loop; }
+  set loop(value: boolean) {
+    this._loop = value;
+    if (this.element) this.element.loop = value;
+  }
+
+  get muted(): boolean { return this._muted; }
+  set muted(value: boolean) {
+    this._muted = value;
+    if (this.element) this.element.muted = value;
+  }
+
   _attach(el: HTMLVideoElement | null): void {
     this.element = el;
     if (!el) return;
-    el.loop = this.loop;
-    el.muted = this.muted;
+    el.loop = this._loop;
+    el.muted = this._muted;
     if (this.pendingPlay) {
       this.pendingPlay = false;
       void el.play().catch(() => undefined);
@@ -49,8 +61,12 @@ export class WebVideoPlayer {
 
   replace(source: VideoSource): void {
     this.src = resolveVideoUri(source);
-    if (this.element && this.src) {
+    if (!this.element) return;
+    if (this.src) {
       this.element.src = this.src;
+    } else {
+      this.element.removeAttribute("src");
+      this.element.load();
     }
   }
 }
@@ -99,7 +115,7 @@ export function VideoView({
   onFirstFrameRender,
   testID,
 }: VideoViewProps) {
-  const firedRef = useRef(false);
+  const firedSrcRef = useRef<string | undefined>(undefined);
   const attachRef = useCallback((el: HTMLVideoElement | null) => {
     player._attach(el);
   }, [player]);
@@ -112,8 +128,8 @@ export function VideoView({
   };
 
   const handleLoadedData = () => {
-    if (firedRef.current) return;
-    firedRef.current = true;
+    if (firedSrcRef.current === player.src) return;
+    firedSrcRef.current = player.src;
     onFirstFrameRender?.();
   };
 

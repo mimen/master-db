@@ -56,18 +56,19 @@ export function getConfirmedDraft(conversationId: ConversationId): string | unde
 }
 
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushSeq = 0;
 function scheduleFlush(): void {
   if (flushTimer) clearTimeout(flushTimer);
-  flushTimer = setTimeout(() => {
+  const seq = ++flushSeq;
+  flushTimer = setTimeout(() => void hydrateDrafts().then(() => {
+    if (seq !== flushSeq) return;
     const payload: Record<string, { text: string; confirmed?: string }> = {};
     for (const [id, text] of memory) {
       const synced = confirmed.get(id);
       payload[id] = synced !== undefined ? { text, confirmed: synced } : { text };
     }
-    void draftStore()
-      .then((store) => store.setItem(KEY, JSON.stringify(payload)))
-      .catch(() => undefined);
-  }, 400);
+    return draftStore().then((store) => seq === flushSeq ? store.setItem(KEY, JSON.stringify(payload)) : undefined);
+  }).catch(() => undefined), 400);
 }
 
 function setMap(map: Map<ConversationId, string>, id: ConversationId, text: string): void {

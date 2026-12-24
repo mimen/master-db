@@ -112,7 +112,7 @@ export function OverlayShell({
           style={StyleSheet.absoluteFill}
         />
         <Animated.View
-          {...(accessibilityLabel ? { role: "dialog", "aria-modal": true, "aria-label": accessibilityLabel } as object : null)}
+          {...(visible ? { role: "dialog", "aria-modal": true, ...(accessibilityLabel ? { "aria-label": accessibilityLabel } : null) } as object : null)}
           style={[card && [styles.card, { backgroundColor: theme.background }], cardStyle, animated && panel]}
         >
           {children}

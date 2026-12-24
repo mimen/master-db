@@ -6,7 +6,8 @@ import {
   setListMode,
   type KeyStroke,
 } from "./controller";
-import { formatCombo, helpEntries, isCommandId } from "./registry";
+import { helpEntries } from "./help";
+import { formatCombo, isCommandId } from "./registry";
 
 function stroke(partial: Partial<KeyStroke> & { key: string }): KeyStroke {
   return { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...partial };

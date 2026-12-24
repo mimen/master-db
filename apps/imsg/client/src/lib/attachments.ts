@@ -29,6 +29,7 @@ export function browserFilesToAttachments(
       mime,
       isImage: mime.startsWith("image/"),
       cleanup: "object-url",
+      size: file.size,
     };
   });
 }
