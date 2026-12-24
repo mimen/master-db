@@ -36,6 +36,20 @@ function parseUpload(call: Call): { raw: string; threadId?: string } {
 type Answer = { status?: number; body: unknown };
 type Route = (call: Call) => Answer;
 
+/** Gmail's refusals, in the form Google sends them. `proof standins` compares these with live Gmail. */
+const refuse = (code: 400 | 401 | 404, message: string): Answer => {
+  const { status, reason } = { 400: { status: "INVALID_ARGUMENT", reason: "invalidArgument" }, 401: { status: "UNAUTHENTICATED", reason: "authError" }, 404: { status: "NOT_FOUND", reason: "notFound" } }[code];
+  const where = code === 401 ? { location: "Authorization", locationType: "header" } : {};
+  return { status: code, body: { error: { code, message, errors: [{ message, domain: "global", reason, ...where }], status } } };
+};
+/** A parameter of the wrong type or outside its list is refused earlier, in a different form. */
+const invalidValue = (field: string, value: string): Answer => {
+  const message = `Invalid value at '${field}', "${value}"`;
+  return { status: 400, body: { error: { code: 400, message, errors: [{ message, reason: "invalid" }], status: "INVALID_ARGUMENT",
+    details: [{ "@type": "type.googleapis.com/google.rpc.BadRequest", fieldViolations: [{ field, description: message }] }] } } };
+};
+const HISTORY_TYPES = ["messageAdded", "messageDeleted", "labelAdded", "labelRemoved"];
+
 export class FakeGmail {
   readonly calls: Call[] = [];
   /** Codes the token endpoint accepts, each with the verifier its PKCE challenge was made from. */
@@ -74,7 +88,9 @@ export class FakeGmail {
       if (call.form.token === REFRESH_TOKEN) this.revokedRefresh = true;
       return { body: {} };
     });
-    this.on("GET", /\/users\/me\/profile$/, () => ({ body: { emailAddress: this.mailbox, historyId: String(this.historyId) } }));
+    this.on("GET", /\/users\/me\/profile$/, () => ({ body: {
+      emailAddress: this.mailbox, messagesTotal: this.mail.length, threadsTotal: new Set(this.mail.map((message) => message.threadId)).size, historyId: String(this.historyId),
+    } }));
     this.on("GET", /\/users\/me\/threads$/, (call) => this.listThreads(call));
     this.on("GET", /\/users\/me\/threads\/[^/]+$/, (call) => this.thread(call));
     this.on("GET", /\/users\/me\/history$/, (call) => this.listHistory(call));
@@ -89,24 +105,27 @@ export class FakeGmail {
     this.on("GET", /^https:\/\/www\.googleapis\.com\/oauth2\/v3\/certs$/, () => ({ body: { keys: this.publicJwk ? [this.publicJwk] : [] } }));
     this.on("POST", /\/users\/me\/messages\/send$/, (call) => this.send(call));
     this.on("GET", /\/users\/me\/messages$/, (call) => {
-      const wanted = /^rfc822msgid:(.+)$/.exec(call.url.searchParams.get("q") ?? "")?.[1];
-      const found = this.mail.filter((message) => wanted && message.headers["Message-ID"] === `<${wanted}>`);
-      return { body: found.length ? { messages: found.map((message) => ({ id: message.id, threadId: message.threadId })) } : {} };
+      const found = this.search(call).sort((a, b) => b.internalDate - a.internalDate);
+      return this.page(call, found, (page) => ({ ...(page.length ? { messages: page.map(({ id, threadId }) => ({ id, threadId })) } : {}), resultSizeEstimate: found.length }));
     });
     this.on("GET", /\/users\/me\/messages\/[^/]+\/attachments\/[^/]+$/, (call) => {
       const [, id, , attachmentId] = call.url.pathname.split("/").slice(-4).map(decodeURIComponent);
+      if (!/^att\.\d+\.\d+$/.test(attachmentId ?? "")) return refuse(400, "Invalid attachment token");
       const [read, index] = (attachmentId ?? "").split(".").slice(1).map(Number);
       const file = this.mail.find((message) => message.id === id)?.files?.[index ?? -1];
-      if (!file || read !== this.reads) return { status: 404, body: { error: { code: 404, status: "NOT_FOUND" } } };
+      if (!file || read !== this.reads) return refuse(404, "Requested entity was not found.");
       return { body: { size: file.data.length, data: b64text(file.data) } };
     });
     this.on("GET", /\/users\/me\/messages\/[^/]+$/, (call) => {
-      const message = this.mail.find((candidate) => candidate.id === decodeURIComponent(call.url.pathname.split("/").pop()!));
-      return message ? { body: this.serialize(message, "full", new Set()) } : { status: 404, body: { error: { code: 404, status: "NOT_FOUND" } } };
+      const id = decodeURIComponent(call.url.pathname.split("/").pop()!);
+      const message = this.mail.find((candidate) => candidate.id === id);
+      const format = this.format(call, ["full", "metadata", "minimal", "raw"]);
+      if (typeof format !== "string") return format;
+      return message ? { body: this.serialize(message, format, this.wanted(call)) } : this.noSuch(id);
     });
     this.on("POST", /\/users\/me\/threads\/[^/]+\/modify$/, (call) => {
       const threadId = decodeURIComponent(call.url.pathname.split("/").slice(-2)[0]!);
-      if (!this.mail.some((message) => message.threadId === threadId)) return { status: 404, body: { error: { code: 404, status: "NOT_FOUND" } } };
+      if (!this.mail.some((message) => message.threadId === threadId)) return this.noSuch(threadId);
       const { addLabelIds = [], removeLabelIds = [] } = call.json as { addLabelIds?: string[]; removeLabelIds?: string[] };
       this.relabel(threadId, { add: addLabelIds, remove: removeLabelIds });
       return { body: { id: threadId } };
@@ -114,14 +133,17 @@ export class FakeGmail {
     this.on("POST", /\/users\/me\/messages\/batchModify$/, (call) => {
       const { ids = [], addLabelIds = [], removeLabelIds = [] } = call.json as { ids?: string[]; addLabelIds?: string[]; removeLabelIds?: string[] };
       const messages = this.mail.filter((message) => ids.includes(message.id));
-      if (messages.length !== ids.length) return { status: 404, body: { error: { code: 404, status: "NOT_FOUND" } } };
+      if (messages.length !== ids.length) return refuse(404, "Requested entity was not found.");
       for (const message of messages) {
         message.labelIds = [...new Set([...message.labelIds.filter((label) => !removeLabelIds.includes(label)), ...addLabelIds])];
       }
       for (const threadId of new Set(messages.map((message) => message.threadId))) this.record(threadId);
       return { body: {} };
     });
-    this.on("GET", /\/users\/me\/settings\/sendAs$/, () => ({ body: { sendAs: [{ sendAsEmail: MAILBOX }, { sendAsEmail: ALIAS }] } }));
+    this.on("GET", /\/users\/me\/settings\/sendAs$/, () => ({ body: { sendAs: [
+      { sendAsEmail: MAILBOX, displayName: "", replyToAddress: "", signature: "", isPrimary: true, isDefault: true },
+      { sendAsEmail: ALIAS, displayName: "", replyToAddress: "", signature: "", isDefault: false, treatAsAlias: true, verificationStatus: "accepted" },
+    ] } }));
   }
 
   /** The live access token. */
@@ -174,55 +196,99 @@ export class FakeGmail {
     this.record(threadId);
   }
 
-  private threadIds(q: string): string[] {
-    const threads = new Map<string, FakeMail[]>();
-    for (const message of this.mail) threads.set(message.threadId, [...(threads.get(message.threadId) ?? []), message]);
-    const has = (messages: FakeMail[], label: string) => messages.some((message) => message.labelIds.includes(label));
-    const newest = (messages: FakeMail[]) => Math.max(...messages.map((message) => message.internalDate));
-    const days = Number(/newer_than:(\d+)d/.exec(q)?.[1] ?? Infinity);
-    return [...threads].filter(([, messages]) => q === "in:inbox" ? has(messages, "INBOX")
-      : !has(messages, "INBOX") && !has(messages, "SPAM") && !has(messages, "TRASH") && Date.now() - newest(messages) < days * 86_400_000)
-      .sort(([, a], [, b]) => newest(b) - newest(a)).map(([id]) => id);
+  /** An id Gmail could have made, or a thread this mailbox once had, is "not found". Anything else is malformed. */
+  private noSuch(id: string): Answer {
+    return /^[0-9a-f]{1,16}$/.test(id) || this.history.some((entry) => entry.threadId === id) ? refuse(404, "Requested entity was not found.") : refuse(400, "Invalid id value");
+  }
+
+  /** The messages a list call asks for. A search word this doesn't know stops the test, so it can't find the wrong mail. */
+  private search(call: Call): FakeMail[] {
+    const labels = call.url.searchParams.getAll("labelIds");
+    const words = (call.url.searchParams.get("q") ?? "").split(/\s+/).filter(Boolean);
+    const has = (message: FakeMail, label: string) => message.labelIds.includes(label);
+    const inThread = (message: FakeMail, label: string) => this.mail.some((other) => other.threadId === message.threadId && has(other, label));
+    const tests = words.map((word): ((message: FakeMail) => boolean) => {
+      const [, not, place] = /^(-?)in:(inbox|sent|spam|trash|chats|drafts)$/.exec(word) ?? [];
+      const label = (place ?? "").replace(/^(chat|draft)s$/, "$1").toUpperCase();
+      if (place) return (message) => not ? !inThread(message, label) : has(message, label);
+      const days = /^newer_than:(\d+)d$/.exec(word)?.[1];
+      if (days) return (message) => Date.now() - message.internalDate < Number(days) * 86_400_000;
+      const wanted = /^rfc822msgid:(.+)$/.exec(word)?.[1];
+      if (wanted) return (message) => message.headers["Message-ID"] === `<${wanted}>`;
+      throw new Error(`FakeGmail: unexpected search word ${word}`);
+    });
+    const hidden = ["SPAM", "TRASH"].filter((label) => !labels.includes(label) && !words.includes(`in:${label.toLowerCase()}`));
+    return this.mail.filter((message) => !hidden.some((label) => has(message, label)) && labels.every((label) => has(message, label)) && tests.every((test) => test(message)));
+  }
+
+  /** One page of a list, refusing the sizes and page tokens Gmail refuses. */
+  private page<T>(call: Call, all: T[], body: (page: T[]) => Record<string, unknown>, most = 500): Answer {
+    const asked = call.url.searchParams.get("maxResults") ?? "100";
+    if (!/^\d+$/.test(asked)) return invalidValue("max_results", asked);
+    const size = Number(asked);
+    if (size < 1) return refuse(400, "Invalid maxResults");
+    const token = call.url.searchParams.get("pageToken") ?? "0";
+    if (!/^\d+$/.test(token)) return refuse(400, "Invalid pageToken");
+    const [start, end] = [Number(token), Number(token) + Math.min(size, most)];
+    return { body: { ...body(all.slice(start, end)), ...(end < all.length ? { nextPageToken: String(end) } : {}) } };
+  }
+
+  private format(call: Call, known: string[]): string | Answer {
+    const format = call.url.searchParams.get("format") ?? "full";
+    return known.includes(format) ? format : invalidValue("format", format);
+  }
+
+  private wanted(call: Call): Set<string> {
+    return new Set(call.url.searchParams.getAll("metadataHeaders").map((name) => name.toLowerCase()));
   }
 
   private listThreads(call: Call): Answer {
-    const ids = this.threadIds(call.url.searchParams.get("q") ?? "");
-    const start = Number(call.url.searchParams.get("pageToken") ?? 0);
-    const size = Math.min(this.pageSize, Number(call.url.searchParams.get("maxResults") ?? 100));
-    const page = ids.slice(start, start + size);
-    return { body: { threads: page.map((id) => ({ id })), ...(start + size < ids.length ? { nextPageToken: String(start + size) } : {}) } };
+    const newest = new Map<string, FakeMail>();
+    for (const { threadId } of this.search(call)) {
+      const last = this.mail.filter((message) => message.threadId === threadId).reduce((a, b) => b.internalDate > a.internalDate ? b : a);
+      newest.set(threadId, last);
+    }
+    const threads = [...newest.values()].sort((a, b) => b.internalDate - a.internalDate)
+      .map((message) => ({ id: message.threadId, snippet: this.snippet(message), historyId: String(this.historyId) }));
+    return this.page(call, threads, (page) => ({ ...(page.length ? { threads: page } : {}), resultSizeEstimate: threads.length }), this.pageSize);
   }
 
   private thread(call: Call): Answer {
     const threadId = decodeURIComponent(call.url.pathname.split("/").pop()!);
+    const format = this.format(call, ["full", "metadata", "minimal"]);
+    if (typeof format !== "string") return format;
     const messages = this.mail.filter((message) => message.threadId === threadId);
-    if (!messages.length) return { status: 404, body: { error: { code: 404, status: "NOT_FOUND" } } };
-    const format = call.url.searchParams.get("format");
-    const wanted = new Set(call.url.searchParams.getAll("metadataHeaders").map((name) => name.toLowerCase()));
-    return { body: { id: threadId, historyId: String(this.historyId), messages: messages.map((message) => this.serialize(message, format, wanted)) } };
+    if (!messages.length) return this.noSuch(threadId);
+    return { body: { id: threadId, historyId: String(this.historyId), messages: messages.map((message) => this.serialize(message, format, this.wanted(call))) } };
   }
 
-  private serialize(message: FakeMail, format: string | null, wanted: Set<string>) {
-    if (format === "full") this.reads++;
-    const text = (message.text !== undefined ? [{ mimeType: "text/plain", body: { data: b64text(message.text) } }] : [])
-      .concat(message.html !== undefined ? [{ mimeType: "text/html", body: { data: b64text(message.html) } }] : []);
+  private snippet(message: FakeMail): string {
+    return message.snippet ?? (message.text ?? "").slice(0, 100);
+  }
+
+  private serialize(message: FakeMail, format: string, wanted: Set<string>) {
+    const about = {
+      id: message.id, threadId: message.threadId, labelIds: message.labelIds, snippet: this.snippet(message),
+      sizeEstimate: (message.text ?? "").length + (message.html ?? "").length, historyId: String(this.historyId), internalDate: String(message.internalDate),
+    };
+    if (format === "minimal") return about;
+    const headers = Object.entries(message.headers).map(([name, value]) => ({ name, value }));
+    if (format === "raw") return { ...about, raw: b64text(`${headers.map(({ name, value }) => `${name}: ${value}\r\n`).join("")}\r\n${message.text ?? ""}`) };
+    const mimeType = message.files?.length ? "multipart/mixed" : "multipart/alternative";
+    if (format === "metadata") return { ...about, payload: { mimeType, headers: headers.filter(({ name }) => !wanted.size || wanted.has(name.toLowerCase())) } };
+    this.reads++;
+    const part = (partId: string, type: string, text: string) =>
+      ({ partId, mimeType: type, filename: "", headers: [{ name: "Content-Type", value: `${type}; charset="UTF-8"` }], body: { size: text.length, data: b64text(text) } });
+    const texts = [["text/plain", message.text], ["text/html", message.html]].filter((entry): entry is [string, string] => entry[1] !== undefined);
     const files = (message.files ?? []).map((file, index) => ({
       partId: String(index + 1), mimeType: file.mimeType, filename: file.filename,
       headers: file.contentId ? [{ name: "Content-ID", value: `<${file.contentId}>` }] : [],
       body: file.inlineData ? { size: file.data.length, data: b64text(file.data) } : { size: file.data.length, attachmentId: `att.${this.reads}.${index}` },
     }));
     const parts = files.length
-      ? [{ partId: "0", mimeType: "multipart/alternative", parts: text.map((part, index) => ({ ...part, partId: `0.${index}` })) }, ...files]
-      : text.map((part, index) => ({ ...part, partId: String(index) }));
-    return {
-      id: message.id, threadId: message.threadId, labelIds: message.labelIds, internalDate: String(message.internalDate),
-      snippet: message.snippet ?? (message.text ?? "").slice(0, 100),
-      payload: {
-        partId: "", mimeType: files.length ? "multipart/mixed" : "multipart/alternative",
-        headers: Object.entries(message.headers).filter(([name]) => format === "full" || wanted.has(name.toLowerCase())).map(([name, value]) => ({ name, value })),
-        ...(format === "full" ? { parts } : {}),
-      },
-    };
+      ? [{ partId: "0", mimeType: "multipart/alternative", filename: "", headers: [], body: { size: 0 }, parts: texts.map(([type, text], index) => part(`0.${index}`, type, text)) }, ...files]
+      : texts.map(([type, text], index) => part(String(index), type, text));
+    return { ...about, payload: { partId: "", mimeType, filename: "", headers, body: { size: 0 }, parts } };
   }
 
   /** users.messages.send: the raw message joins its thread (or starts one) as a SENT message, as Gmail files it. */
@@ -231,7 +297,7 @@ export class FakeGmail {
     const { raw: text, threadId } = upload ? parseUpload(call) : (({ raw, threadId: id }) => ({
       raw: new TextDecoder().decode(Uint8Array.from(atob(raw.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0))), threadId: id,
     }))(call.json as { raw: string; threadId?: string });
-    if (upload && call.url.searchParams.get("uploadType") !== "multipart") return { status: 400, body: { error: { code: 400, status: "INVALID_ARGUMENT" } } };
+    if (upload && call.url.searchParams.get("uploadType") !== "multipart") return refuse(400, "Invalid uploadType");
     this.sent.push({ raw: text, upload, ...(threadId ? { threadId } : {}) });
     const { headers, parts, files } = parseRfc822(text);
     if (this.replacesMessageId) headers["Message-ID"] = `<gmail-${this.sent.length}@mail.gmail.com>`;
@@ -243,12 +309,17 @@ export class FakeGmail {
   }
 
   private listHistory(call: Call): Answer {
-    const start = Number(call.url.searchParams.get("startHistoryId"));
-    if (start < this.forgetBefore) return { status: 404, body: { error: { code: 404, status: "NOT_FOUND" } } };
+    const from = call.url.searchParams.get("startHistoryId") ?? "";
+    if (!from) return refuse(400, "Missing/invalid parameter: startHistoryId");
+    if (!/^\d+$/.test(from)) return invalidValue("start_history_id", from);
+    const odd = call.url.searchParams.getAll("historyTypes").find((type) => !HISTORY_TYPES.includes(type));
+    if (odd !== undefined) return invalidValue("history_types", odd);
+    const start = Number(from);
+    if (start < this.forgetBefore || start > this.historyId) return refuse(404, "Requested entity was not found.");
     const entries = this.history.filter((entry) => entry.id > start);
-    return { body: { historyId: String(this.historyId), ...(entries.length ? { history: entries.map((entry) => ({
+    return this.page(call, entries, (page) => ({ ...(page.length ? { history: page.map((entry) => ({
       id: String(entry.id), messages: [{ id: `h${entry.id}`, threadId: entry.threadId }],
-    })) } : {}) } };
+    })) } : {}), historyId: String(this.historyId) }));
   }
 
   private publicJwk: (JsonWebKey & { kid: string }) | null = null;
@@ -296,7 +367,8 @@ export class FakeGmail {
     const route = this.routes.find(([pattern, verb]) => verb === method && pattern.test(`${url.origin}${url.pathname}`));
     if (!route) throw new Error(`FakeGmail: unexpected ${method} ${url.href}`);
     if (url.host === "gmail.googleapis.com" && call.token !== this.accessToken) {
-      return Response.json({ error: { code: 401, status: "UNAUTHENTICATED" } }, { status: 401 });
+      const { body } = refuse(401, "Request had invalid authentication credentials.");
+      return Response.json(body, { status: 401 });
     }
     const answer = route[2](call);
     return Response.json(answer.body, { status: answer.status ?? 200 });
