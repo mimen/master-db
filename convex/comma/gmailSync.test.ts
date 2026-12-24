@@ -13,6 +13,9 @@ import { decodeGmailAttachment } from "./gmailFileDownload";
 import { parseGmailMessage, type RawGmailMessage } from "./gmailMessage";
 import { GMAIL_SCOPES } from "./googleAuth";
 
+// A wait inside a sync moves the clock and returns, so how far a sync gets never depends on how fast this machine is.
+vi.mock("../_lib/sleep", () => ({ sleep: async (ms: number) => { vi.setSystemTime(Date.now() + ms); } }));
+
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
 const DAY = 86_400_000;
 const SAM = "sam@example.com";
@@ -436,14 +439,6 @@ describe("history sync", () => {
       return (threadId && gate(threadId)) || await google.fetch(input, init);
     });
   };
-  /** Runs a sync to its end, letting its waits for Google's limit pass. */
-  const finish = async <R,>(job: Promise<R>): Promise<R> => {
-    let done = false;
-    const end = job.finally(() => { done = true; });
-    end.catch(() => undefined);
-    while (!done) await vi.advanceTimersByTimeAsync(1_000);
-    return await end;
-  };
   /** Google's real limit: 6,000 units a minute, a thread read costing 40, or 120 with its bodies. Counts the calls it refuses. */
   const meterQuota = (limit = 6_000) => {
     const spent = new Map<number, number>();
@@ -480,7 +475,7 @@ describe("history sync", () => {
     google.deliver(inbound("m-new", "t-new", `Sam Lee <${SAM}>`));
     // Every read of the backlog is refused, so only what doesn't wait for it can arrive.
     gateThreads((threadId) => threadId.startsWith("t-kept") ? Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 }) : undefined);
-    await finish(t.action(internal.comma.gmailSync.backstop, {}));
+    await t.action(internal.comma.gmailSync.backstop, {});
     expect((await thread(t, "t-new"))?.lastMessage?.guid).toBe("m-new");
     expect((await syncState(t)).history).toBeLessThan(google.historyId);
     gateThreads(() => undefined);
@@ -495,7 +490,7 @@ describe("history sync", () => {
     const quota = meterQuota();
     const before = google.gmailCalls("/threads/").filter((call) => call.url.searchParams.get("format") === "full").length;
     cleanup(300);
-    await finish(t.action(internal.comma.gmailSync.backstop, {}));
+    await t.action(internal.comma.gmailSync.backstop, {});
     await settle(t);
     expect((await syncState(t)).history).toBe(google.historyId);
     expect(quota.refused()).toBe(0);
@@ -510,7 +505,7 @@ describe("history sync", () => {
     const asked = google.gmailCalls("/threads/t-kept-").length;
     const runs = Array.from({ length: 10 }, () => t.action(internal.comma.gmailSync.sync, { accountId: account._id }));
     google.deliver(inbound("m-last", "t-last", `Sam Lee <${SAM}>`));
-    await finish(Promise.all(runs));
+    await Promise.all(runs);
     await settle(t);
     expect(google.gmailCalls("/threads/t-kept-").length - asked).toBe(30);
     expect((await thread(t, "t-last"))?.lastMessage?.guid).toBe("m-last");
@@ -538,7 +533,7 @@ describe("history sync", () => {
     google.deliver(inbound("m-new", "t-new", `Sam Lee <${SAM}>`));
     gateThreads(() => void vi.setSystemTime(Date.now() + 5_000));
     const started = Date.now();
-    await finish(t.action(internal.comma.gmailSync.backstop, {}));
+    await t.action(internal.comma.gmailSync.backstop, {});
     expect(Date.now() - started).toBeLessThan(6 * 60_000);
     expect((await syncState(t)).history).toBeLessThan(google.historyId);
     // The rest needs no push and no backstop: each run starts the next.
@@ -578,7 +573,7 @@ describe("history sync", () => {
     gateThreads(() => left-- > 0 ? undefined : Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 }));
     for (let run = 0; run < 4; run++) {
       left = 40;
-      await finish(t.action(internal.comma.gmailSync.backstop, {})).catch(() => undefined);
+      await t.action(internal.comma.gmailSync.backstop, {}).catch(() => undefined);
     }
     left = Infinity;
     await settle(t);

@@ -5,6 +5,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { sameFields } from "../_lib/sameFields";
+import { sleep } from "../_lib/sleep";
 import { recomputePersonAggregates } from "../identity/internal";
 import { gmailMessageValue } from "../schema/comma/validators";
 
@@ -257,8 +258,6 @@ const threadUrl = (threadId: string, format: "metadata" | "full") => {
 const COST = { list: 10, metadata: 40, full: 120 } as const;
 /** A sync leaves Google's last quarter alone, so a reply or an archive still goes through while it works. */
 const UNITS_A_MINUTE = 4_500;
-
-const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 /** Paces one sync's calls to its share of each minute. */
 class Quota {
