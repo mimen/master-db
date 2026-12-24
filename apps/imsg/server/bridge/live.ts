@@ -31,7 +31,7 @@ export class MessageWriter {
 
   rememberOutboxSend(clientKey: string): void {
     this.outboxClientKeys.add(clientKey);
-    // ponytail: retain 1000 recent sends; persist correlations if late echoes exceed this window.
+    this.deps.db.rememberOutboxSend(clientKey, (this.deps.now ?? Date.now)());
     if (this.outboxClientKeys.size > 1000) {
       const oldest = this.outboxClientKeys.values().next().value;
       if (oldest !== undefined) this.outboxClientKeys.delete(oldest);
@@ -156,8 +156,8 @@ export class MessageWriter {
       const id = this.conversationIds.get(chatGuid);
       if (!id) throw new Error(`Unresolved conversation ${chatGuid}`);
       const row = toMessageRow(message, id, 0);
-      // Pass Comma's own clientKey through even after a Mini restart when outboxClientKeys is empty; ignore BB's internal `temp-` ids.
-      if (message.tempGuid && (this.outboxClientKeys.has(message.tempGuid) || !message.tempGuid.startsWith("temp-"))) {
+      // Match echoes against both memory and SQLite so sends still correlate after a Mini restart.
+      if (message.tempGuid && (this.outboxClientKeys.has(message.tempGuid) || this.deps.db.hasOutboxSend(message.tempGuid))) {
         row.clientKey = message.tempGuid;
       }
       const files = toAttachmentRows(message, id, 0);

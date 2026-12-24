@@ -479,6 +479,35 @@ export class OverlayDb {
     ).all();
   }
 
+  private outboxSendsTable(): void {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS comma_outbox_sends (
+      client_key TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL
+    );`);
+  }
+
+  /** Persists a sent outbox clientKey so late BlueBubbles echoes still correlate after a Mini restart. */
+  rememberOutboxSend(clientKey: string, now = Date.now()): void {
+    this.outboxSendsTable();
+    this.db.transaction(() => {
+      this.db.query(
+        `INSERT INTO comma_outbox_sends (client_key, created_at) VALUES (?, ?)
+         ON CONFLICT(client_key) DO UPDATE SET created_at = excluded.created_at`,
+      ).run(clientKey, now);
+      this.db.query(
+        `DELETE FROM comma_outbox_sends
+         WHERE client_key NOT IN (SELECT client_key FROM comma_outbox_sends ORDER BY created_at DESC LIMIT 1000)`,
+      ).run();
+    })();
+  }
+
+  hasOutboxSend(clientKey: string): boolean {
+    this.outboxSendsTable();
+    return this.db.query<{ ok: number }, [string]>(
+      "SELECT 1 AS ok FROM comma_outbox_sends WHERE client_key = ?",
+    ).get(clientKey) !== null;
+  }
+
   // --------------------------------------------------- attachment transcripts
 
   getAttachmentTranscript(attachmentGuid: string): string | null {
