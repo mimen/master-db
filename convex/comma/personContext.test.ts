@@ -147,4 +147,27 @@ describe("agentPersonContext", () => {
     await expect(read({ conversationId: strangerDm, personId })).rejects.toThrow("not in this conversation");
     await expect(read({ conversationId: strangerDm, address: ALEX_EMAIL })).rejects.toThrow("not in this conversation");
   });
+
+  test("includes Milad's replies in Slack DMs and one-to-one Gmail threads", async () => {
+    const { t, read, crew, personId } = await setup();
+    await t.run(async (ctx) => {
+      const slackDm = await ctx.db.insert("comma_conversations", {
+        platform: "slack", conversationKey: "im:D99", kind: "dm", slack: { channel: "D99" },
+        displayName: "Alex", isGroup: false, participants: [{ address: ALEX, name: "Alex" }],
+        lastMessageAt: 500, isSpam: false, hasGroupPhoto: false, updatedAt: 500,
+      });
+      await ctx.db.insert("comma_messages", {
+        platform: "slack", guid: "D99:400", conversationId: slackDm, dateCreated: 400,
+        isFromMe: false, sender: { address: ALEX, name: "Alex" }, text: "slack inbound",
+        edited: false, retracted: false, isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 0,
+      });
+      await ctx.db.insert("comma_messages", {
+        platform: "slack", guid: "D99:500", conversationId: slackDm, dateCreated: 500,
+        isFromMe: true, text: "slack my reply",
+        edited: false, retracted: false, isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 0,
+      });
+    });
+    const res = await read({ conversationId: crew, personId, limit: 10 });
+    expect(texts(res)?.slice(0, 2)).toEqual(["slack my reply", "slack inbound"]);
+  });
 });

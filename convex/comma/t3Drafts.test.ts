@@ -483,6 +483,70 @@ describe("what became of a draft", () => {
     expect((await call("discard", ids)).body).toEqual({ status: "gone" });
   });
 
+  test("update and discard with baseUpdatedAt refuse to clobber a newer Comma edit or replacement draft", async () => {
+    const { t, call, card, ids } = await drafted("Original T3 draft");
+    await t.run((ctx) => ctx.db.patch(card.draftId, { text: "Edited in Comma", updatedAt: card.updatedAt + 50, source: "user" }));
+    expect((await call("update", { ...ids, text: "Stale T3 overwrite", baseUpdatedAt: card.updatedAt })).body)
+      .toEqual({ status: "changed", text: "Edited in Comma", updatedAt: card.updatedAt + 50 });
+    expect((await call("discard", { ...ids, baseUpdatedAt: card.updatedAt })).body)
+      .toEqual({ status: "changed", text: "Edited in Comma", updatedAt: card.updatedAt + 50 });
+    expect((await t.run((ctx) => ctx.db.get(card.draftId)))?.text).toBe("Edited in Comma");
+  });
+
+  test("Gmail draft pins prepared recipients even if a third party replies before allowChanged send, and ignores retracted mail", async () => {
+    const { t, call, outbox } = await setup();
+    const gmailThread = await t.run(async (ctx) => {
+      const accountId = await ctx.db.insert("comma_accounts", {
+        platform: "gmail", externalId: "milad@example.test", label: "milad@example.test",
+        selfHandles: ["milad@example.test"], health: "ok", createdAt: 1,
+      });
+      const convId = await ctx.db.insert("comma_conversations", {
+        platform: "gmail", accountId, conversationKey: "t:multi", kind: "emailThread",
+        gmail: { threadId: "multi", subject: "Booking", inInbox: true, bulk: false },
+        displayName: "Booking", isGroup: true,
+        participants: [{ address: "alice@example.test", name: "Alice" }, { address: "bob@example.test", name: "Bob" }],
+        lastMessageAt: 200, isSpam: false, hasGroupPhoto: false, updatedAt: 200,
+      });
+      await ctx.db.insert("comma_messages", {
+        platform: "gmail", accountId, guid: "gm-alice", conversationId: convId, dateCreated: 100,
+        isFromMe: false, text: "Can we lock Friday?", edited: false, retracted: false, isGroupEvent: false,
+        mentions: [], attachmentGuids: [], sourceVersion: 0,
+        gmail: { from: { address: "alice@example.test", name: "Alice" }, to: [{ address: "milad@example.test", name: null }], cc: [], bulk: false },
+      });
+      await ctx.db.insert("comma_messages", {
+        platform: "gmail", accountId, guid: "gm-retracted", conversationId: convId, dateCreated: 200,
+        isFromMe: false, text: "Deleted message", edited: false, retracted: true, isGroupEvent: false,
+        mentions: [], attachmentGuids: [], sourceVersion: 0,
+        gmail: { from: { address: "charlie@example.test", name: "Charlie" }, to: [{ address: "milad@example.test", name: null }], cc: [], bulk: false },
+      });
+      return { convId, accountId };
+    });
+
+    const prepared = (await call("prepare", { to: gmailThread.convId, text: "Friday works!" })).body as unknown as Prepared & {
+      recipient: { address: string };
+      baseline: { messageId: string | null; at: number | null };
+    };
+    expect(prepared.recipient.address).toBe("alice@example.test");
+
+    // Bob replies before Milad clicks Send anyway (allowChanged: true).
+    await t.run((ctx) => ctx.db.insert("comma_messages", {
+      platform: "gmail", accountId: gmailThread.accountId, guid: "gm-bob", conversationId: gmailThread.convId, dateCreated: 300,
+      isFromMe: false, text: "Looping in", edited: false, retracted: false, isGroupEvent: false,
+      mentions: [], attachmentGuids: [], sourceVersion: 0,
+      gmail: { from: { address: "bob@example.test", name: "Bob" }, to: [{ address: "milad@example.test", name: null }], cc: [], bulk: false },
+    }));
+
+    const sent = (await call("send", {
+      conversationId: gmailThread.convId, draftId: prepared.draftId, text: "Friday works!",
+      baseUpdatedAt: prepared.updatedAt, clientKey: "gmail-pin-1", baseline: prepared.baseline, allowChanged: true,
+    })).body;
+    expect(sent).toEqual({ status: "queued" });
+    expect(await outbox()).toMatchObject([{
+      conversationId: gmailThread.convId,
+      payload: { kind: "send", replyToGuid: "gm-alice", email: { to: ["Alice <alice@example.test>"] } },
+    }]);
+  });
+
   test("a send is only sent once the platform took it, and delivered once Messages says so", async () => {
     const { t, send, status, settle, message, call, ids } = await drafted();
     expect(await status()).toMatchObject({ draft: "current", delivery: null, mine: null, theirs: null, direct: true });

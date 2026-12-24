@@ -55,8 +55,6 @@ async function mergedIds(ctx: QueryCtx, personId: Id<"people">) {
   return ids;
 }
 
-const openRows = (rows: Item[]) => rows.filter((row) => row.doneAt === undefined);
-
 async function hasAgentDraft(ctx: QueryCtx, conversationId: Id<"comma_conversations">) {
   const draft = await ctx.db.query("comma_drafts").withIndex("by_conversationId", (q) => q.eq("conversationId", conversationId)).unique();
   return draft?.source === "agent";
@@ -199,12 +197,16 @@ export const forConversation = query({
     await assertAllowed(ctx);
     const conversation = await ctx.db.get(conversationId);
     if (!conversation) return { hasAgentDraft: false, items: [] };
-    const rows = await ctx.db.query("comma_talk_items").withIndex("by_conversationId", (q) => q.eq("conversationId", conversationId)).take(100);
+    const rows = await ctx.db.query("comma_talk_items")
+      .withIndex("by_conversation_doneAt", (q) => q.eq("conversationId", conversationId).eq("doneAt", undefined))
+      .take(100);
     const person = await personOf(ctx, conversation);
     for (const personId of person ? await mergedIds(ctx, person._id) : []) {
-      rows.push(...await ctx.db.query("comma_talk_items").withIndex("by_personId", (q) => q.eq("personId", personId)).take(100));
+      rows.push(...await ctx.db.query("comma_talk_items")
+        .withIndex("by_person_doneAt", (q) => q.eq("personId", personId).eq("doneAt", undefined))
+        .take(100));
     }
-    const items = openRows(rows).sort(byDue).map(({ _id, bot, itemId, why, points, due }) => ({ _id, bot, itemId, why, points, due }));
+    const items = rows.sort(byDue).map(({ _id, bot, itemId, why, points, due }) => ({ _id, bot, itemId, why, points, due }));
     return { hasAgentDraft: items.length > 0 && await hasAgentDraft(ctx, conversationId), items };
   },
 });

@@ -258,6 +258,9 @@ describe("get", () => {
       await event(b, dayStart - 5);
       return await event(c, dayStart + 20);
     });
+    // A clear from the next LA day is excluded from this day's clear log.
+    const nextDayStart = todayWindow(dayStart + 26 * 3_600_000).start;
+    await t.run((ctx) => ctx.db.insert("comma_triage_events", { conversationId: b, messageGuid: "m-next", reason: "dismiss", clearedAt: nextDayStart }));
     await t.run((ctx) => ctx.db.delete(undone));
     const view = await as.query(api.comma.today.get, { day });
     expect(view?.cleared).toEqual([{ conversationId: a, at: dayStart + 30 }]);
@@ -337,5 +340,26 @@ describe("todayCandidates", () => {
     expect(page.map(({ kind, state }) => [kind, state]).sort()).toEqual([
       ["channel", "needsYou"], ["dm", "needsYou"], ["thread", "needsYou"],
     ]);
+  });
+
+  test("todaySchedule uses LA wall clock 7 AM on DST fall-back and spring-forward days", async () => {
+    const { t } = setup();
+    // Fall back: 2026-11-01 in LA (25h day). 06:15 AM PST is 2026-11-01T14:15:00Z = dayStart + 7h15m.
+    const fallBack = todayWindow(Date.parse("2026-11-01T15:00:00Z"));
+    await t.run((ctx) => ctx.db.insert("comma_today_queue", {
+      day: fallBack.day, dayStart: fallBack.start,
+      run: { status: "done", attempt: 1, source: "user", mode: "fresh", finishedAt: Date.parse("2026-11-01T14:15:00Z") },
+    }));
+    expect(await t.mutation(internal.comma.today.todaySchedule, { day: fallBack.day, dayStart: fallBack.start }))
+      .toMatchObject({ status: "requested", attempt: 2, source: "schedule" });
+
+    // Spring forward: 2026-03-08 in LA (23h day). 07:15 AM PDT is 2026-03-08T14:15:00Z = dayStart + 6h15m.
+    const springForward = todayWindow(Date.parse("2026-03-08T15:00:00Z"));
+    await t.run((ctx) => ctx.db.insert("comma_today_queue", {
+      day: springForward.day, dayStart: springForward.start,
+      run: { status: "done", attempt: 1, source: "user", mode: "fresh", finishedAt: Date.parse("2026-03-08T14:15:00Z") },
+    }));
+    expect(await t.mutation(internal.comma.today.todaySchedule, { day: springForward.day, dayStart: springForward.start }))
+      .toMatchObject({ status: "done", attempt: 1, source: "user" });
   });
 });

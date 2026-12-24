@@ -164,7 +164,8 @@ export async function writeAgentDraft(ctx: MutationCtx, conversationId: Id<"comm
     }
   }
   const fields = {
-    text, updatedAt: Date.now(), source: "agent" as const, note, attachments: attachments.length ? attachments : undefined, agentChatId: chatId,
+    text, updatedAt: Date.now(), source: "agent" as const, note, attachments: attachments.length ? attachments : undefined,
+    agentChatId: chatId, gmailTarget: undefined,
   };
   if (existing) await ctx.db.patch(existing._id, fields);
   const draftId = existing?._id ?? await ctx.db.insert("comma_drafts", { conversationId, ...fields });

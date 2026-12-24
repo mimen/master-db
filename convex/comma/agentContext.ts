@@ -8,10 +8,10 @@ import { people } from "../schema/identity/people";
 import { soleAccountScope } from "./accountScope";
 import { imessageCapabilities } from "./bridgeState";
 import { internalMutation } from "./changeLog";
-import { sendRoute } from "./conversationIdentity";
+import { sendRoute, slack } from "./conversationIdentity";
 import { conversationPeople } from "./conversationInfo";
 import { findAttachment, findMessage, shownInThread } from "./conversationLookup";
-import { attachmentName, isAssociated, messageImessage, modelTextFieldsOf, scopeOf, type AccountScope } from "./messageShape";
+import { attachmentName, isAssociated, messageImessage, modelTextFieldsOf, scopeOf } from "./messageShape";
 import { resolveConversationNames } from "./names";
 import { personContext, personContextResult } from "./personContext";
 import { normalizedAddress, personForAddress } from "./personLookup";
@@ -50,8 +50,22 @@ async function participantsOf(ctx: QueryCtx, conversation: Doc<"comma_conversati
   }));
 }
 
-/** The runner names an attachment by its iMessage guid alone. */
-const IMESSAGE_ANY: AccountScope = { platform: "imessage", accountId: null };
+/** A Slack thread's opening message lives in its parent channel or DM; include it when the window reaches the start. */
+async function withSlackThreadRoot(
+  ctx: QueryCtx,
+  conversation: Doc<"comma_conversations">,
+  ordered: Doc<"comma_messages">[],
+  limit: number,
+  bounds?: { sinceMessageAt?: number; beforeMessageAt?: number },
+): Promise<Doc<"comma_messages">[]> {
+  const threadTs = conversation.slack?.threadTs;
+  if (!threadTs || ordered.length >= limit) return ordered;
+  const root = await findMessage(ctx, scopeOf(conversation), slack.messageGuid(conversation.slack!.channel, threadTs));
+  if (!root || root.retracted || isAssociated(root) || ordered.some((row) => row._id === root._id)) return ordered;
+  if (bounds?.sinceMessageAt !== undefined && root.dateCreated <= bounds.sinceMessageAt) return ordered;
+  if (bounds?.beforeMessageAt !== undefined && root.dateCreated >= bounds.beforeMessageAt) return ordered;
+  return [root, ...ordered];
+}
 
 async function messageViews(ctx: QueryCtx, participants: { address: string; name: string }[], rows: Doc<"comma_messages">[]): Promise<AgentMessage[]> {
   const names = new Map(participants.map(({ address, name }) => [address, name]));
@@ -102,10 +116,11 @@ export const agentContext = internalMutation({
       .filter(shownInThread)
       .take(limit);
     const participants = await participantsOf(ctx, conversation);
+    const ordered = await withSlackThreadRoot(ctx, conversation, rows.reverse(), limit, { sinceMessageAt, beforeMessageAt });
     return {
       title: resolveConversationNames(conversation, participants.map(({ person }) => person)).displayName,
       participants: participants.map(({ name, handles }) => ({ name, handles })),
-      messages: await messageViews(ctx, participants, rows.reverse()),
+      messages: await messageViews(ctx, participants, ordered),
     };
   },
 });
@@ -137,7 +152,8 @@ export const aiThread = internalMutation({
     const named = resolveConversationNames(conversation, people);
     const participants = named.participants.map(({ address, name }, index) => ({ address, name, emails: people[index]?.normalized_emails ?? [] }));
     const names = new Map(participants.map(({ address, name }) => [address, name]));
-    const messages = await Promise.all(rows.reverse().map(async (row) => {
+    const ordered = await withSlackThreadRoot(ctx, conversation, rows.reverse(), 60);
+    const messages = await Promise.all(ordered.map(async (row) => {
       // ponytail: the AI thread is iMessage's flat wire message; a second platform's rows need a neutral one.
       const imessage = messageImessage(row);
       return {
@@ -224,8 +240,8 @@ export const agentPersonContext = internalMutation({
     const address = named ?? (personId || conversation.isGroup ? undefined : conversation.participants[0]?.address);
     if (!personId && address === undefined) return null;
     let person = personId ? await ctx.db.get(personId) : await personForAddress(ctx, address!);
-    if (personId && !person) throw new Error("Person not found");
     for (let hops = 0; person?.merged_into && hops < 5; hops++) person = await ctx.db.get(person.merged_into);
+    if (personId && !person) throw new Error("Person not found");
     const participants = await conversationPeople(ctx, conversation);
     const personInThread = person?._id;
     const inThread = personInThread
@@ -269,7 +285,9 @@ export const agentAttachment = internalMutation({
   args: { conversationId: v.id("comma_conversations"), guid: v.string() },
   returns: v.union(v.null(), v.object({ url: nullableString, name: nullableString, mime: nullableString })),
   handler: async (ctx, { conversationId, guid }) => {
-    const attachment = await findAttachment(ctx, IMESSAGE_ANY, guid);
+    const conversation = await ctx.db.get(conversationId);
+    if (!conversation) return null;
+    const attachment = await findAttachment(ctx, scopeOf(conversation), guid);
     if (!attachment) return null;
     const message = await findMessage(ctx, scopeOf(attachment), attachment.messageGuid);
     if (message?.conversationId !== conversationId) return null;

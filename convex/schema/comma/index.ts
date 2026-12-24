@@ -97,7 +97,9 @@ export const comma_drafts = defineTable(draftFields).index("by_conversationId", 
 export const comma_talk_items = defineTable(talkItemFields)
   .index("by_bot_itemId", ["bot", "itemId"])
   .index("by_personId", ["personId"])
+  .index("by_person_doneAt", ["personId", "doneAt"])
   .index("by_conversationId", ["conversationId"])
+  .index("by_conversation_doneAt", ["conversationId", "doneAt"])
   .index("by_doneAt", ["doneAt"]);
 
 export const comma_scheduled = defineTable(scheduledFields)
@@ -117,7 +119,8 @@ export const comma_uploads = defineTable(uploadFields).index("by_storageId", ["s
 
 export const comma_agent_chats = defineTable(agentChatFields)
   .index("by_conversationId", ["conversationId"])
-  .index("by_settledAt", ["settledAt"]);
+  .index("by_settledAt", ["settledAt"])
+  .index("by_state", ["state"]);
 export const comma_agent_items = defineTable(agentItemFields)
   .index("by_chat_ordinal", ["chatId", "ordinal"])
   .index("by_chat_key", ["chatId", "key"])

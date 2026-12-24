@@ -16,7 +16,7 @@ import { emailAttachment, platform, type CommaOutboxPayload } from "../schema/co
 import { settleDraftChat } from "./agent";
 import { internalMutation } from "./changeLog";
 import { conversationPeople } from "./conversationInfo";
-import { findConversation, findMessage } from "./conversationLookup";
+import { findConversation, findMessage, shownInThread } from "./conversationLookup";
 import { assertDraftAttachmentsSupported, recordedAttachments, recordUploadRow, writeAgentDraft } from "./drafts";
 import { enqueueCommand } from "./enqueue";
 import { scopeOf } from "./messageShape";
@@ -47,7 +47,10 @@ const displayAddress = (address: string) => parseHandle(address)?.kind === "phon
 /** The reply Comma's Mail composer opens on this thread: its newest message, a plain Reply's recipients, and the subject. */
 async function gmailReply(ctx: QueryCtx, conversation: Conversation) {
   const messages = (await ctx.db.query("comma_messages")
-    .withIndex("by_conversation_date", (q) => q.eq("conversationId", conversation._id)).order("desc").take(50)).reverse();
+    .withIndex("by_conversation_date", (q) => q.eq("conversationId", conversation._id))
+    .order("desc")
+    .filter(shownInThread)
+    .take(50)).reverse();
   const mailbox = conversation.accountId ? await ctx.db.get(conversation.accountId) : null;
   const subject = replySubject(conversation.gmail?.subject ?? messages[0]?.subject ?? "");
   const target = replyTargetOf(messages);
@@ -186,6 +189,11 @@ export const prepare = internalMutation({
     const draft = (await ctx.db.get(written.draftId))!;
     const kind = conversation.platform ?? "imessage";
     const reply = kind === "gmail" ? await gmailReply(ctx, conversation) : null;
+    if (reply?.replyToGuid) {
+      await ctx.db.patch(draft._id, {
+        gmailTarget: { replyToGuid: reply.replyToGuid, to: reply.to.map(mailboxText), cc: reply.cc.map(mailboxText) },
+      });
+    }
     return {
       conversationId: conversation._id, draftId: draft._id, updatedAt: draft.updatedAt, platform: kind,
       recipient: await recipientOf(ctx, conversation, reply?.to),
@@ -202,13 +210,21 @@ async function sentAlready(ctx: QueryCtx, clientKey: string | undefined) {
   return state ? { status: "existing" as const, delivery: state } : { status: "gone" as const };
 }
 
+const CHANGED = v.object({ status: v.literal("changed"), text: v.string(), updatedAt: v.number() });
+
 /** An edit in T3 is the user's, as the composer's setDraft is. Clearing the text keeps the row, so the card stays live. */
 export const update = internalMutation({
-  args: { conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), text: v.string(), clientKey: v.optional(v.string()) },
-  returns: v.union(GONE, EXISTING, v.object({ status: v.literal("saved"), updatedAt: v.number() })),
-  handler: async (ctx, { conversationId, draftId, text, clientKey }) => {
+  args: {
+    conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), text: v.string(),
+    baseUpdatedAt: v.optional(v.number()), clientKey: v.optional(v.string()),
+  },
+  returns: v.union(GONE, EXISTING, CHANGED, v.object({ status: v.literal("saved"), updatedAt: v.number() })),
+  handler: async (ctx, { conversationId, draftId, text, baseUpdatedAt, clientKey }) => {
     const draft = await currentDraft(ctx, conversationId, draftId);
     if (!draft) return await sentAlready(ctx, clientKey);
+    if (baseUpdatedAt !== undefined && draft.updatedAt > baseUpdatedAt) {
+      return { status: "changed" as const, text: draft.text, updatedAt: draft.updatedAt };
+    }
     if (draft.text === text) return { status: "saved" as const, updatedAt: draft.updatedAt };
     const updatedAt = Date.now();
     await ctx.db.patch(draft._id, { text, updatedAt, source: "user" });
@@ -217,17 +233,37 @@ export const update = internalMutation({
 });
 
 /** The commands Comma's composer queues for this draft: one Gmail reply, or each file with the text on the first, or the text. */
-async function composerPayloads(ctx: QueryCtx, conversation: Conversation, draft: Draft, text: string, subject?: string): Promise<CommaOutboxPayload[]> {
+async function composerPayloads(
+  ctx: QueryCtx,
+  conversation: Conversation,
+  draft: Draft,
+  text: string,
+  subject?: string,
+  recipientAddress?: string,
+): Promise<CommaOutboxPayload[]> {
   const files = draft.attachments ?? [];
   if (conversation.platform === "gmail") {
     if (!text.trim()) throw new ConvexError("An email needs text");
-    const reply = await gmailReply(ctx, conversation);
-    if (!reply.replyToGuid) throw new ConvexError("This thread has no message to reply to");
-    if (reply.to.length + reply.cc.length === 0) throw new ConvexError("An email needs someone to send it to");
+    const pinned = draft.gmailTarget;
+    const reply = pinned ? null : await gmailReply(ctx, conversation);
+    const replyToGuid = pinned?.replyToGuid ?? reply?.replyToGuid;
+    const to = pinned?.to ?? (reply?.to.map(mailboxText) ?? []);
+    const cc = pinned?.cc ?? (reply?.cc.map(mailboxText) ?? []);
+    if (!replyToGuid) throw new ConvexError("This thread has no message to reply to");
+    if (to.length + cc.length === 0) throw new ConvexError("An email needs someone to send it to");
+    if (recipientAddress !== undefined) {
+      const actualAddress = pinned
+        ? to.map((entry) => /<([^>]+)>/.exec(entry)?.[1] ?? entry).join(", ")
+        : (reply?.to.map(({ address }) => address).join(", ") ?? "");
+      if (actualAddress !== recipientAddress) {
+        throw new ConvexError("The email recipients changed since this draft was prepared");
+      }
+    }
+    const defaultSubject = subject ?? reply?.subject ?? replySubject(conversation.gmail?.subject ?? "");
     const attachments = files.map(({ storageId, filename, mimeType }) => ({ storageId, filename, mimeType }));
     return [{
-      kind: "send", text, replyToGuid: reply.replyToGuid,
-      email: { to: reply.to.map(mailboxText), cc: reply.cc.map(mailboxText), subject: (subject ?? reply.subject).trim(), ...(attachments.length ? { attachments } : {}) },
+      kind: "send", text, replyToGuid,
+      email: { to, cc, subject: defaultSubject.trim(), ...(attachments.length ? { attachments } : {}) },
     }];
   }
   const trimmed = text.trim();
@@ -282,14 +318,15 @@ async function retryFailed(ctx: MutationCtx, conversationId: Id<"comma_conversat
 export const send = internalMutation({
   args: {
     conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), text: v.string(), subject: v.optional(v.string()),
+    recipientAddress: v.optional(v.string()),
     baseUpdatedAt: v.number(), clientKey: v.string(),
     baseline: v.optional(baseline), allowChanged: v.optional(v.boolean()), attempt: v.optional(v.number()),
   },
   returns: v.union(
-    GONE, EXISTING, v.object({ status: v.literal("queued") }), v.object({ status: v.literal("changed"), text: v.string(), updatedAt: v.number() }),
+    GONE, EXISTING, v.object({ status: v.literal("queued") }), CHANGED,
     v.object({ status: v.literal("conversation_changed"), by: v.union(v.literal("me"), v.literal("them")), at: v.number(), senderName: v.optional(v.string()) }),
   ),
-  handler: async (ctx, { conversationId, draftId, text, subject, baseUpdatedAt, clientKey, baseline: from, allowChanged, attempt = 1 }) => {
+  handler: async (ctx, { conversationId, draftId, text, subject, recipientAddress, baseUpdatedAt, clientKey, baseline: from, allowChanged, attempt = 1 }) => {
     const parts = await partsOf(ctx, clientKey);
     const earlier = overall(parts);
     if (earlier && !from) return { status: "queued" as const };
@@ -310,7 +347,7 @@ export const send = internalMutation({
       return { status: "queued" as const };
     }
     const conversation = (await ctx.db.get(conversationId))!;
-    const payloads = await composerPayloads(ctx, conversation, draft, text, subject);
+    const payloads = await composerPayloads(ctx, conversation, draft, text, subject, recipientAddress);
     for (const [index, payload] of payloads.entries()) {
       await enqueueCommand(ctx, { clientKey: partKey(clientKey, index), conversationId, payload });
     }
@@ -322,11 +359,17 @@ export const send = internalMutation({
 
 /** The composer's discard: the draft goes, and nothing else changes. */
 export const discard = internalMutation({
-  args: { conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"), clientKey: v.optional(v.string()) },
-  returns: v.union(GONE, EXISTING, v.object({ status: v.literal("discarded") })),
-  handler: async (ctx, { conversationId, draftId, clientKey }) => {
+  args: {
+    conversationId: v.id("comma_conversations"), draftId: v.id("comma_drafts"),
+    baseUpdatedAt: v.optional(v.number()), clientKey: v.optional(v.string()),
+  },
+  returns: v.union(GONE, EXISTING, CHANGED, v.object({ status: v.literal("discarded") })),
+  handler: async (ctx, { conversationId, draftId, baseUpdatedAt, clientKey }) => {
     const draft = await currentDraft(ctx, conversationId, draftId);
     if (!draft) return await sentAlready(ctx, clientKey);
+    if (baseUpdatedAt !== undefined && draft.updatedAt > baseUpdatedAt) {
+      return { status: "changed" as const, text: draft.text, updatedAt: draft.updatedAt };
+    }
     await ctx.db.delete(draft._id);
     return { status: "discarded" as const };
   },

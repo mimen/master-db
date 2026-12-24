@@ -60,6 +60,8 @@ const MAX_HANDLES = 24;
  */
 // ponytail: discovery is O(conversations the handle ever sent in); a per-person conversation table makes it one read.
 const MAX_CONVERSATIONS = 60;
+/** Cap concurrent async iterators so Gmail-heavy contacts stay inside Convex's 16 MiB query read limit. */
+const MAX_SOURCES = 40;
 /** Rows read per conversation and handle, matching or not, so legacy tapback rows cannot run a read long. */
 const SCAN = 400;
 
@@ -153,17 +155,23 @@ export async function personContext(ctx: QueryCtx, input: PersonContextInput) {
   const { person, address, excludeConversationId: exclude, sinceAt, beforeAt, limit, maxChars } = input;
   const name = personName(person) ?? (address ? formatAddress(address) : "Unknown");
   const { sentIn, dms } = await personConversations(ctx, person, address, exclude);
+  const loadedConversations = new Map<Id<"comma_conversations">, Doc<"comma_conversations">>();
+  for (const dm of dms) loadedConversations.set(dm._id, dm);
+  const discoveredIds = [...new Set(sentIn.flatMap(({ ids }) => ids))].filter((id) => !loadedConversations.has(id));
+  for (const doc of await Promise.all(discoveredIds.map((id) => ctx.db.get(id)))) {
+    if (doc) loadedConversations.set(doc._id, doc);
+  }
   const source = (rows: AsyncIterable<Row>, keep: (row: Row) => boolean): Source =>
     ({ rows: rows[Symbol.asyncIterator](), keep, read: 0, head: null });
-  const sent = sentIn.flatMap(({ handle, ids }) => ids.map((id) => source(
-    ctx.db.query("comma_messages").withIndex("by_sender_conversation_date", (q) => {
-      const scoped = q.eq("sender.address", handle).eq("conversationId", id);
-      const after = sinceAt === undefined ? scoped : scoped.gt("dateCreated", sinceAt);
-      return beforeAt === undefined ? after : after.lt("dateCreated", beforeAt);
-    }).order("desc"),
-    (row) => !row.isFromMe && shown(row),
-  )));
-  const both = [...new Set(dms.map((dm) => dm._id))].map((id) => source(
+  // Read both sides for every one-to-one conversation (iMessage DMs, Slack DMs, and one-to-one email threads).
+  const bothIds = new Set<Id<"comma_conversations">>(dms.map((dm) => dm._id));
+  for (const doc of loadedConversations.values()) {
+    if (!doc.isGroup || (doc.platform === "gmail" && doc.participants.length === 1)) bothIds.add(doc._id);
+  }
+  const byRecency = (a: Id<"comma_conversations">, b: Id<"comma_conversations">) =>
+    (loadedConversations.get(b)?.lastMessageAt ?? 0) - (loadedConversations.get(a)?.lastMessageAt ?? 0);
+  const orderedBoth = [...bothIds].sort(byRecency).slice(0, MAX_SOURCES);
+  const both = orderedBoth.map((id) => source(
     ctx.db.query("comma_messages").withIndex("by_conversation_date", (q) => {
       const scoped = q.eq("conversationId", id);
       const after = sinceAt === undefined ? scoped : scoped.gt("dateCreated", sinceAt);
@@ -171,7 +179,19 @@ export async function personContext(ctx: QueryCtx, input: PersonContextInput) {
     }).order("desc"),
     shown,
   ));
-  const rows = await merge([...sent, ...both], limit + 1);
+  const sentPairs = sentIn
+    .flatMap(({ handle, ids }) => ids.filter((id) => !bothIds.has(id)).map((id) => ({ handle, id })))
+    .sort((a, b) => byRecency(a.id, b.id))
+    .slice(0, Math.max(0, MAX_SOURCES - both.length));
+  const sent = sentPairs.map(({ handle, id }) => source(
+    ctx.db.query("comma_messages").withIndex("by_sender_conversation_date", (q) => {
+      const scoped = q.eq("sender.address", handle).eq("conversationId", id);
+      const after = sinceAt === undefined ? scoped : scoped.gt("dateCreated", sinceAt);
+      return beforeAt === undefined ? after : after.lt("dateCreated", beforeAt);
+    }).order("desc"),
+    (row) => !row.isFromMe && shown(row),
+  ));
+  const rows = await merge([...both, ...sent], limit + 1);
 
   const picked: Row[] = [];
   let chars = 0;
@@ -185,7 +205,7 @@ export async function personContext(ctx: QueryCtx, input: PersonContextInput) {
   const conversations = new Map<Id<"comma_conversations">, Promise<{ title: string; isGroup: boolean; platform: PersonLine["platform"] } | null>>();
   const conversationOf = (id: Id<"comma_conversations">) => {
     if (!conversations.has(id)) conversations.set(id, (async () => {
-      const conversation = await ctx.db.get(id);
+      const conversation = loadedConversations.get(id) ?? await ctx.db.get(id);
       if (!conversation) return null;
       // A named group's title needs no participant names.
       const people = conversation.isGroup && conversation.rawDisplayName?.trim() ? [] : (await conversationPeople(ctx, conversation)).map((p) => p.person);
