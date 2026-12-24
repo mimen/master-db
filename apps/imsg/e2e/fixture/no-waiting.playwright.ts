@@ -273,7 +273,8 @@ test("custom schedule Save and scheduled edit update before a 1 s server and rol
   await expect(page.getByText("Doors at 8")).toBeVisible({ timeout: 5_000 });
 
   // 2. Edit scheduled message with 1 s delay: list updates to "Doors at 9" immediately after editor closes.
-  await page.getByText("Doors at 8", { exact: true }).click();
+  // Click the left edge of the text so the right-aligned hover action pill cannot intercept the center of the row.
+  await page.getByText("Doors at 8", { exact: true }).click({ position: { x: 8, y: 12 } });
   const editInput = page.getByPlaceholder("Message", { exact: true });
   await editInput.fill("Doors at 9");
   unroute = await interceptConvex(page, (name) => (name === "comma/outbox:enqueue" ? "delay" : "pass"));
@@ -292,7 +293,7 @@ test("custom schedule Save and scheduled edit update before a 1 s server and rol
 
   // 3. Refused scheduled edit rolls back to "Doors at 9" with error toast.
   unroute = await interceptConvex(page, (name) => (name === "comma/outbox:enqueue" ? "refuse" : "pass"));
-  await page.getByText("Doors at 9", { exact: true }).click();
+  await page.getByText("Doors at 9", { exact: true }).click({ position: { x: 8, y: 12 } });
   await page.getByPlaceholder("Message", { exact: true }).fill("Should roll back");
   await armClock(page, "pointerdown", `() => !document.querySelector('textarea[placeholder="Message"]') && (document.body.textContent?.includes("Should roll back") ?? false)`);
   await page.getByRole("button", { name: "Save schedule" }).click();
