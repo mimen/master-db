@@ -68,7 +68,6 @@ export function ActionSheetModal({
             <TapbackTray tapbacks={rendered.tapbacks} emoji={rendered.emoji} unavailable={rendered.tapbacksUnavailable} onDone={onClose} />
           )}
           <Pressable
-            {...(request !== null ? { role: "dialog", "aria-modal": true } as object : null)}
             style={[styles.dialog, { backgroundColor: theme.popBg, borderColor: theme.divider, boxShadow: theme.popShadow }]}
             onPress={() => undefined}
           >
@@ -100,7 +99,6 @@ export function ActionSheetModal({
       ) : (
         <Pressable style={styles.backdrop} onPress={onClose}>
           <Pressable
-            {...(request !== null ? { role: "dialog", "aria-modal": true } as object : null)}
             style={[styles.sheetWrap, { paddingBottom: Math.max(insets.bottom, 10) }]}
             onPress={() => undefined}
           >

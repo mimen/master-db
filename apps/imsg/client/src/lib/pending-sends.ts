@@ -311,7 +311,7 @@ async function deliver(conversationId: ConversationId, bubble: Message, client: 
       }
     }
     if (!revert?.()) neverQueued.add(clientKey);
-    fail("notSent", new Error(NOT_SENT_ERROR), true);
+    return fail("notSent", new Error(NOT_SENT_ERROR), true);
   }
   try {
     const result = await queue();
@@ -323,7 +323,7 @@ async function deliver(conversationId: ConversationId, bubble: Message, client: 
     if (cancelled.has(clientKey)) throw new SendCancelledError();
     const isNotSent = (error instanceof Error && error.message === NOT_SENT_ERROR)
       || (typeof error === "object" && error !== null && "data" in error && (error as { data: unknown }).data === NOT_SENT_ERROR);
-    fail(isNotSent ? "notSent" : "failed", error, neverQueued.has(clientKey));
+    return fail(isNotSent ? "notSent" : "failed", error, neverQueued.has(clientKey));
   } finally {
     if (!neverQueued.has(clientKey) || cancelled.has(clientKey)) forget(clientKey);
   }

@@ -35,7 +35,7 @@ describe("composeSections", () => {
     const slackDm: ChatSummary = {
       ...dm("slack:U12345", "Slack Pat"),
       conversationId: "conv-slack" as ConversationId,
-      route: { platform: "slack", accountId: "acct-1" as never, slack: { channelId: "D1" } },
+      route: { platform: "slack", accountId: "acct-1" as never, slack: { channel: "D1" } },
     };
     expect(titles(composeSections({ query: "", recipients: [], directory: [slackDm, ...directory], contacts: [], airtable: [] })))
       .toEqual(["Recent: Alex Rivera, Nick Chase"]);

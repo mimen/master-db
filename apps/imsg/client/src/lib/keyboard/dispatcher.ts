@@ -29,6 +29,18 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+function hasOpenModal(): boolean {
+  const els = document.querySelectorAll('[role="dialog"],[role="menu"]');
+  for (let i = 0; i < els.length; i++) {
+    const el = els[i]!;
+    if (el.getClientRects().length === 0) continue;
+    const inner = el.querySelector("[tabindex],[role]");
+    if (inner && getComputedStyle(inner).pointerEvents === "none") continue;
+    return true;
+  }
+  return false;
+}
+
 export function installKeyboardDispatcher(): () => void {
   if (Platform.OS !== "web" || typeof document === "undefined") return () => undefined;
 
@@ -48,8 +60,7 @@ export function installKeyboardDispatcher(): () => void {
     // even if scope bookkeeping is stale.
     if (isEditableTarget(event.target) && !binding.allowInEditable) return;
     const cmd = binding.commandId;
-    if (cmd !== "navigation.escape" && cmd !== "navigation.close" && cmd !== "palette.open"
-      && document.querySelector('[aria-modal="true"],[role="dialog"],[role="menu"]') !== null) return;
+    if (cmd !== "navigation.escape" && cmd !== "navigation.close" && cmd !== "palette.open" && hasOpenModal()) return;
     if ((cmd === "composer.focus" || cmd === "conversation.activate") && isInteractiveTarget(event.target)) return;
 
     if (binding.preventDefault) event.preventDefault();
