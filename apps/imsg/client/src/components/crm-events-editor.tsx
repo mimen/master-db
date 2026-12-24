@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { AirtableEventRow, EventLink } from "@/lib/identity";
@@ -26,31 +26,50 @@ export function CrmEventsEditor({ events, onLink, onUnlink }: CrmEventsEditorPro
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<AirtableEventRow[]>([]);
   const [searching, setSearching] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const seqRef = useRef(0);
+
+  const cancelPending = () => {
+    clearTimeout(timerRef.current);
+    seqRef.current += 1;
+  };
+  const attachWrap = (node: View | null) => (node ? cancelPending : undefined);
 
   const runSearch = (text: string) => {
     setQuery(text);
+    cancelPending();
     const needle = text.trim();
     if (needle.length < 2) {
       setResults([]);
+      setSearching(false);
       return;
     }
+    const seq = seqRef.current;
     setSearching(true);
-    searchEvents({ query: needle })
-      .then(setResults)
-      .catch(() => showToast("Couldn't search events. Try again."))
-      .finally(() => setSearching(false));
+    timerRef.current = setTimeout(async () => {
+      try {
+        const found = await searchEvents({ query: needle });
+        if (seq === seqRef.current) setResults(found);
+      } catch {
+        if (seq === seqRef.current) showToast("Couldn't search events. Try again.");
+      } finally {
+        if (seq === seqRef.current) setSearching(false);
+      }
+    }, 150);
   };
 
   const link = (record: AirtableEventRow) => {
+    cancelPending();
     setQuery("");
     setResults([]);
+    setSearching(false);
     void onLink(record).catch(() => showToast("Couldn't link the event. Try again."));
   };
 
   const alreadyLinked = new Set(events.map((e) => e.id));
 
   return (
-    <View style={styles.wrap}>
+    <View ref={attachWrap} style={styles.wrap}>
       {events.length > 0 && (
         <View style={styles.chipRow}>
           {events.map((e) => (

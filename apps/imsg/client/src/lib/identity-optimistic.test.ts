@@ -210,6 +210,23 @@ describe("identityOptimistic", () => {
     expect(h.shown.people[0]?.events?.map((e) => e.linkId)).toEqual(["link-1"]);
   });
 
+  test("organization-only rename preserves a deliberate display_name override", () => {
+    const h = makeStoreHarness();
+    const alex = h.shown.people.find((p) => p._id === ALEX_ID)!;
+    alex.display_name = "DJ Alex";
+    const who = h.shown.whoIs.get("+16195550101");
+    if (who?.found) who.person.display_name = "DJ Alex";
+
+    identityOptimistic.renamePerson(h.store as never, { personId: ALEX_ID, organization: "AUF" });
+    expect(h.shown.people.find((p) => p._id === ALEX_ID)?.display_name).toBe("DJ Alex");
+    expect(h.shown.people.find((p) => p._id === ALEX_ID)?.organization).toBe("AUF");
+    const whoAfter = h.shown.whoIs.get("+16195550101");
+    expect(whoAfter?.found && whoAfter.person.display_name).toBe("DJ Alex");
+
+    identityOptimistic.renamePerson(h.store as never, { personId: ALEX_ID, first_name: "Lex" });
+    expect(h.shown.people.find((p) => p._id === ALEX_ID)?.display_name).toBe("Lex Rivera");
+  });
+
   test("fallbackWhoIsFromContact paints cached contact details before live whoIs answers", () => {
     const h = makeStoreHarness();
     const fallback = fallbackWhoIsFromContact("+16195550101", h.shown.people[0]);

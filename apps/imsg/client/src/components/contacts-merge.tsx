@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 
@@ -33,8 +33,10 @@ export function ContactsMerge({ onExit, onMerged, wide }: {
   const pairs = useMemo(() => (people ? findDuplicates(people) : []), [people]);
   const [index, setIndex] = useState(0);
   const [keepOtherFor, setKeepOtherFor] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const serviceOf = useMemo(() => serviceIndex(chats ?? []), [chats]);
-  const at = Math.min(index, Math.max(0, pairs.length - 1));
+  const at = Math.max(0, Math.min(index, Math.max(0, pairs.length - 1)));
   const pair = pairs[at];
   const pairKey = pair ? `${pair.keep._id}:${pair.other._id}` : "";
   const keepOther = pairKey !== "" && keepOtherFor === pairKey;
@@ -46,8 +48,10 @@ export function ContactsMerge({ onExit, onMerged, wide }: {
   useEffect(() => {
     if (Platform.OS !== "web") return;
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select")) return;
-      if (e.key === "j") setIndex((i) => Math.min(i + 1, pairs.length - 1));
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.isContentEditable || target?.closest?.("input, textarea, select")) return;
+      if (e.key === "j") setIndex((i) => Math.max(0, Math.min(i + 1, pairs.length - 1)));
       if (e.key === "k") setIndex((i) => Math.max(i - 1, 0));
     };
     window.addEventListener("keydown", onKey);
@@ -69,26 +73,38 @@ export function ContactsMerge({ onExit, onMerged, wide }: {
   );
 
   const doMerge = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
       await merge({ keepId: keep._id, mergeId: gone._id });
       showToast(`Merged ${keep.display_name}`);
       onMerged(keep);
     } catch {
       showToast("Couldn't merge the contacts. Try again.");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
   const notSame = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
       await markNotDuplicate({ personId: keep._id, otherId: gone._id });
     } catch {
       showToast("Couldn't save that. Try again.");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
   const nav = (
     <>
       <IconAction icon="chevron-up" label="Previous duplicate" onPress={() => setIndex((i) => Math.max(i - 1, 0))} />
-      <IconAction icon="chevron-down" label="Next duplicate" onPress={() => setIndex((i) => Math.min(i + 1, pairs.length - 1))} />
+      <IconAction icon="chevron-down" label="Next duplicate" onPress={() => setIndex((i) => Math.max(0, Math.min(i + 1, pairs.length - 1)))} />
     </>
   );
 
@@ -135,8 +151,8 @@ export function ContactsMerge({ onExit, onMerged, wide }: {
             Both conversations stay separate threads and both appear on {firstName}'s page.
           </Text>
           <View style={styles.footActions}>
-            <ContactsButton label="Not the same person" tone="ghost" onPress={() => void notSame()} />
-            <ContactsButton testID="merge-contacts" label="Merge contacts" tone="primary" icon="git-merge-outline" onPress={() => void doMerge()} />
+            <ContactsButton label="Not the same person" tone="ghost" disabled={busy} onPress={() => void notSame()} />
+            <ContactsButton testID="merge-contacts" label="Merge contacts" tone="primary" icon="git-merge-outline" disabled={busy} onPress={() => void doMerge()} />
           </View>
         </View>
       </ScrollView>
