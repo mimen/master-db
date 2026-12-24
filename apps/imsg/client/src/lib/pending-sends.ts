@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useConvexConnectionState } from "convex/react";
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
 import type { GenericId } from "convex/values";
+import { EXECUTOR_NAME } from "@shared/executors";
 import { conversationRoute, fromBridgeMessage } from "@shared/imessage";
 import type { MentionAnnotation } from "@shared/mentions";
 import { messageService } from "@shared/platform-profile";
@@ -12,6 +13,9 @@ import { commaOutbox, pendingSendsApi } from "./convex-api";
 import { runCommandVia, watchCommandVia, type ResultCommandClient } from "./convex-commands";
 import { settleTemp, upsertMessage } from "./message-window";
 import { useRouteStatus } from "./presence-api";
+
+/** Where to look when a send fails: whoever sends for that platform. */
+export const checkConnection = (platform: Platform): string => `Check ${EXECUTOR_NAME[platform]} connection.`;
 
 /**
  * Every message this session sent that has not landed yet, per conversation, on any platform. A send draws its

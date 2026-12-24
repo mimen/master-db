@@ -3,26 +3,19 @@ import { useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { HOVER_DIM, PRESS_DIM } from "@/constants/theme";
-import { reloadApp } from "@/lib/native-update";
 
 /** The full crash screen. `AppErrorBoundary` saves the crash and shows a plain Reload until this loads. */
 export function AppErrorFallback({
   error,
   componentStack,
-  onReset,
+  onReload,
 }: {
   readonly error: Error;
   readonly componentStack: string | null;
-  readonly onReset: () => void;
+  readonly onReload: () => void;
 }): ReactNode {
   const [copied, setCopied] = useState(false);
   const stack = [error.stack, componentStack].filter(Boolean).join("\n\n");
-
-  const reload = (): void => {
-    if (Platform.OS === "web" && typeof globalThis.window !== "undefined") {
-      globalThis.window.location.reload();
-    } else if (!reloadApp()) onReset();
-  };
 
   const copyError = async (): Promise<void> => {
     const report = [error.message, error.stack, componentStack].filter(Boolean).join("\n\n");
@@ -53,7 +46,7 @@ export function AppErrorFallback({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Reload app"
-          onPress={reload}
+          onPress={onReload}
           style={({ hovered, pressed }) => [styles.reloadButton, hovered && !pressed && { opacity: HOVER_DIM }, pressed && { opacity: PRESS_DIM }]}
         >
           <Text style={styles.reload}>Reload</Text>

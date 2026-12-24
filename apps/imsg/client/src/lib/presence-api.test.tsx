@@ -3,9 +3,8 @@ import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { getFunctionName } from "convex/server";
-import { presenceApi, usePeerTypingValue, type ExecutorStatus, type PeerPresence } from "./presence-api";
+import { bridgeSupport, presenceApi, usePeerTypingValue, type ExecutorStatus, type PeerPresence } from "./presence-api";
 import { routeStatus } from "@shared/executors";
-import { bridgeSupport } from "../hooks/use-health";
 
 test("a route reads its own executor's capabilities, and nothing before that executor reports", () => {
   const imessage = (accountId: string, privateApi: boolean): ExecutorStatus => ({ key: `imessage:${accountId}`, connected: true, lastSeenAt: 1000,

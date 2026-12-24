@@ -32,10 +32,9 @@ import { setTyping as sendTyping } from "@/lib/presence-api";
 import { messagingCommandError } from "@/lib/messaging-api";
 import { sendWithSuggestionFeedback } from "@/lib/ai-api";
 import { getDraft, setDraft } from "@/lib/drafts";
-import { draftBubble, pendingSends, SendCancelledError } from "@/lib/pending-sends";
+import { checkConnection, draftBubble, pendingSends, SendCancelledError } from "@/lib/pending-sends";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { formatAddress } from "@shared/address";
-import { EXECUTOR_NAME } from "@shared/executors";
 import { registerFocusTarget, setListMode } from "@/lib/keyboard/controller";
 import { onFillComposer, type SuggestionAttribution } from "@/lib/composer-fill";
 import type { GenericId } from "convex/values";
@@ -338,7 +337,7 @@ export function Composer({
   canRef.current = can;
   // A route that can't send greys the whole composer with its reason.
   const sendBlocked = reasonOf(can("send"));
-  const checkExecutor = `Check ${EXECUTOR_NAME[chat.route.platform]} connection.`;
+  const checkExecutor = checkConnection(chat.route.platform);
   const replacePending = useCallback((next: PendingAttachment[]): void => {
     pendingRef.current = next;
     setPending(next);

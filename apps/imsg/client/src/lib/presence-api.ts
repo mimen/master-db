@@ -5,6 +5,7 @@ import { useConvexAuth, useQuery } from "convex/react";
 import { useEffect, useState } from "react";
 import type { CommaExecutorStatus, presenceFields } from "../../../../../convex/schema/comma/validators";
 import { runCommand } from "./convex-commands";
+import type { BridgeSupport } from "@shared/platform-profile";
 
 export type ExecutorStatus = CommaExecutorStatus;
 export type PeerPresence = Omit<ObjectType<typeof presenceFields>, "conversationId">;
@@ -42,4 +43,12 @@ export function usePeerTyping(conversationId: ConversationId | null): boolean {
   const { isAuthenticated } = useConvexAuth();
   const presence = useQuery(presenceApi.presence, isAuthenticated && conversationId ? { conversationId } : "skip");
   return usePeerTypingValue(presence);
+}
+
+/** What the route's Mac reports its BlueBubbles can send. Nothing, before it reports or for another platform's executor. */
+export function bridgeSupport(status: ExecutorStatus | null | undefined): Required<BridgeSupport> {
+  const capabilities = status?.capabilities;
+  return capabilities?.executor === "imessage"
+    ? { privateApi: capabilities.privateApi, emojiReactions: capabilities.emojiReactions }
+    : { privateApi: false, emojiReactions: false };
 }

@@ -1,12 +1,13 @@
 import { Component, type ComponentType, type ErrorInfo, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
+import { reloadApp } from "@/lib/native-update";
 
 type Props = { children: ReactNode };
 
 type FallbackComponent = ComponentType<{
   readonly error: Error;
   readonly componentStack: string | null;
-  readonly onReset: () => void;
+  readonly onReload: () => void;
 }>;
 
 const LAST_CRASH_KEY = "imsg.lastCrash";
@@ -51,16 +52,15 @@ export class AppErrorBoundary extends Component<Props, State> {
     this.setState({ error: null, componentStack: null });
   };
 
-  // The iOS build carries every chunk, so its restart lives in the full screen.
   private reload = (): void => {
     if (Platform.OS === "web") globalThis.window.location.reload();
-    else this.reset();
+    else if (!reloadApp()) this.reset();
   };
 
   render(): ReactNode {
     const { error, componentStack, Fallback } = this.state;
     if (!error) return this.props.children;
-    if (Fallback) return <Fallback error={error} componentStack={componentStack} onReset={this.reset} />;
+    if (Fallback) return <Fallback error={error} componentStack={componentStack} onReload={this.reload} />;
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, backgroundColor: "#ffffff" }}>
         <Text style={{ fontSize: 17, fontWeight: "600" }}>Something went wrong</Text>

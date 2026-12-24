@@ -1,8 +1,7 @@
 import { router } from "expo-router";
-import { EXECUTOR_NAME } from "@shared/executors";
 import { burstGate } from "./burst-gate";
 import { messagingCommandError } from "./messaging-api";
-import { onSendFailure, pendingSends } from "./pending-sends";
+import { checkConnection, onSendFailure, pendingSends } from "./pending-sends";
 import { conversationRoute, selectChat } from "./selection";
 import { showToast } from "./toast";
 
@@ -15,7 +14,7 @@ export function installSendFailureToast(): () => void {
   return onSendFailure(({ conversationId, bubble, error }) => {
     if (!gate()) return;
     const stillStranded = () => pendingSends.read(conversationId).some((m) => m.guid === bubble.guid && (m.sendState === "failed" || m.sendState === "notSent"));
-    showToast(messagingCommandError(error, `Couldn't send. Check ${EXECUTOR_NAME[bubble.platform]} connection.`), [
+    showToast(messagingCommandError(error, `Couldn't send. ${checkConnection(bubble.platform)}`), [
       { label: "Retry", onPress: () => { if (stillStranded()) void pendingSends.retry(conversationId, bubble).catch(() => undefined); } },
       { label: "Open", onPress: () => { if (!selectChat({ conversationId })) router.push(conversationRoute(conversationId)); } },
     ]);
