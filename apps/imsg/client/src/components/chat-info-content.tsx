@@ -28,7 +28,7 @@ import { useLightbox } from "@/lib/lightbox";
 import { showToast } from "@/lib/toast";
 import type { ChatSummary, Contact, ContactSuggestion, ConversationId } from "@shared/types";
 import type { Support } from "@shared/platform-profile";
-import { formatAddress } from "@shared/address";
+import { formatAddress, parseHandle } from "@shared/address";
 import { useTypeRamp } from "@/hooks/use-type";
 import { useAiStatus } from "@/hooks/use-ai";
 import { useChatDirectory, useConversation } from "@/hooks/use-chat-directory";
@@ -202,27 +202,25 @@ export function ChatInfoContent({
   };
 
   const memberMenu = (p: Contact, anchor?: PopoverAnchor) => {
-    showSheet({
-      title: p.name,
-      anchor,
-      actions: [
-        copyHandleAction(p.address),
-        ...gated(can("participants"), {
-          label: "Remove from conversation",
-          destructive: true,
-          onPress: () => {
-            const previous = info.participants;
-            updateChatInfo(conversationId, (current) => removeParticipantOptimistic(current, p.address), info);
-            runCommand(conversationId, { kind: "participant", address: p.address, action: "remove" })
-              .then(load)
-              .catch((error: unknown) => {
-                updateChatInfo(conversationId, (current) => ({ ...current, participants: previous }), info);
-                showToast(messagingCommandError(error, `Couldn't remove ${p.name ?? formatAddress(p.address)}. Try again.`));
-              });
-          },
-        }),
-      ],
-    });
+    const actions = [
+      ...(parseHandle(p.address)?.kind !== "slack" ? [copyHandleAction(p.address)] : []),
+      ...gated(can("participants"), {
+        label: "Remove from conversation",
+        destructive: true,
+        onPress: () => {
+          const previous = info.participants;
+          updateChatInfo(conversationId, (current) => removeParticipantOptimistic(current, p.address), info);
+          runCommand(conversationId, { kind: "participant", address: p.address, action: "remove" })
+            .then(load)
+            .catch((error: unknown) => {
+              updateChatInfo(conversationId, (current) => ({ ...current, participants: previous }), info);
+              showToast(messagingCommandError(error, `Couldn't remove ${p.name ?? formatAddress(p.address)}. Try again.`));
+            });
+        },
+      }),
+    ];
+    if (actions.length === 0) return;
+    showSheet({ title: p.name, anchor, actions });
   };
 
   const rename = can("rename");
@@ -395,15 +393,20 @@ export function ChatInfoContent({
           <Section title={`Reach ${(peerName ?? "").split(" ")[0] || "them"} at`} divider={theme.divider} labelColor={theme.textSecondary}>
             {info.participants.map((p) => {
               const badge = contactService(p.address, chats);
+              const kind = parseHandle(p.address)?.kind;
+              const copyable = kind !== "slack";
               return (
-                <ContextMenuArea key={p.address} onMenu={(anchor) => showSheet({ title: p.name, anchor, actions: [copyHandleAction(p.address)] })}>
+                <ContextMenuArea
+                  key={p.address}
+                  onMenu={copyable ? (anchor) => showSheet({ title: p.name, anchor, actions: [copyHandleAction(p.address)] }) : () => undefined}
+                >
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={p.name ?? formatAddress(p.address)}
                   onPress={() => openPerson(p)}
                   style={({ hovered, pressed }) => [styles.handleRow, (hovered || pressed) && { backgroundColor: theme.rowHover }]}
                 >
-                  <Text style={[styles.handleKind, { color: theme.textTertiary, fontSize: type.caption }]}>{p.address.includes("@") ? "email" : "phone"}</Text>
+                  <Text style={[styles.handleKind, { color: theme.textTertiary, fontSize: type.caption }]}>{kind ?? (p.address.includes("@") ? "email" : "phone")}</Text>
                   <Text numberOfLines={1} style={[styles.handleValue, { color: theme.text, fontSize: type.body }]}>{formatAddress(p.address)}</Text>
                   {badge && <SourceIcon badge={badge} />}
                 </Pressable>

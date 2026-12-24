@@ -520,7 +520,7 @@ export function ThreadView({
               },
             ]
           : []),
-        ...(isGroup && !mine && message.sender?.address
+        ...(isGroup && !mine && message.sender?.address && !message.sender.address.startsWith("slack:")
           ? [copyHandleAction(message.sender.address, message.sender.name?.split(" ")[0])]
           : []),
         // A persisted error code is often stale, so this sends a new copy instead of an in-bubble retry.

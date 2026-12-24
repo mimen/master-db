@@ -68,7 +68,7 @@ import { PersonAvatar } from "./avatar";
 import { OverlayShell } from "./overlay-shell";
 import { MorphSendButton, type SendStatus } from "./motion/morph-send-button";
 import { ScheduleEditor } from "./schedule-editor";
-import { scheduleOptions } from "@/lib/scheduled";
+import { scheduleOptions } from "@/lib/schedule-options";
 import { SuggestionAlternates, type SuggestionSource, useReplySuggestions } from "./suggestion-shelf";
 import { useSpring } from "@/constants/springs";
 
@@ -280,7 +280,7 @@ export function Composer({
   onOptimistic,
   onSettled,
   onWithdraw,
-  onSent,
+  onSent: _onSent,
   onSending,
   dropTargetRef,
   onDragActiveChange,
@@ -307,6 +307,11 @@ export function Composer({
     if (editing) {
       setText(editing.text);
       setSelection({ start: editing.text.length, end: editing.text.length });
+      setMentions([]);
+    } else {
+      const saved = getDraft(conversationId);
+      setText(saved);
+      setSelection({ start: saved.length, end: saved.length });
       setMentions([]);
     }
   }
@@ -411,6 +416,8 @@ export function Composer({
   const typingIdle = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderRef = useRef(recorder);
+  recorderRef.current = recorder;
   const recorderState = useAudioRecorderState(recorder);
 
   const scheduleContactSearch = (nextQuery: string): void => {
@@ -452,6 +459,13 @@ export function Composer({
       if (typingIdle.current) clearTimeout(typingIdle.current);
       if (contactTimerRef.current) clearTimeout(contactTimerRef.current);
       contactSeqRef.current++;
+      if (recordStartedAt.current !== null) {
+        recordStartedAt.current = null;
+        const activeRecorder = recorderRef.current;
+        void activeRecorder.stop().then(() => {
+          if (Platform.OS === "web" && activeRecorder.uri?.startsWith("blob:")) URL.revokeObjectURL(activeRecorder.uri);
+        }).catch(() => undefined);
+      }
     },
     [],
   );
@@ -523,8 +537,9 @@ export function Composer({
   };
 
   const onChangeText = (value: string) => {
+    const previous = textRef.current;
     textRef.current = value;
-    setMentions((current) => reconcileMentionAnnotations(text, value, current));
+    setMentions((current) => reconcileMentionAnnotations(previous, value, current));
     setText(value);
     // Web: take the caret with the text, so the select event that follows finds it equal and skips a render.
     const node = Platform.OS === "web" ? (inputRef.current as unknown as HTMLTextAreaElement | null) : null;
@@ -608,10 +623,13 @@ export function Composer({
     // text message after them: BlueBubbles' attachment subject carries neither mention runs nor a reply target.
     if (staged.length > 0) {
       const attachments = staged;
-      const textApart = trimmed.length > 0 && (outgoingMentions.length > 0 || replyTo !== null);
+      const activeReplyTo = replyTo;
+      const textApart = trimmed.length > 0 && (outgoingMentions.length > 0 || activeReplyTo !== null);
       const caption = textApart ? undefined : trimmed || undefined;
       replacePending([]);
       clearText();
+      setDraft(conversationId, "");
+      onClearReply();
       setBusy(true);
       // Confirm on touch-up, not on upload completion — Apple plays the whoosh
       // when you commit, and a confirmation that waits on the network reads as lag.
@@ -631,20 +649,11 @@ export function Composer({
           }
         }
         if (textApart) {
-          const textMessage = await api.sendText(conversationId, {
-            text: trimmed,
-            replyToGuid: replyTo?.guid,
-            ...(outgoingMentions.length ? { mentions: outgoingMentions } : {}),
-          });
+          // pendingSends tracks its own bubble, retry, and failure toast (and works on Slack where sendText returns no message).
+          pendingSends.send({ ...chat, isGroup }, { text: trimmed, replyTo: activeReplyTo, mentions: outgoingMentions }).catch(() => undefined);
+          onSending();
           textSent = true;
-          onSent(
-            (textMessage.mentions ?? []).length > 0 || outgoingMentions.length === 0
-              ? textMessage
-              : { ...textMessage, mentions: outgoingMentions },
-          );
         }
-        setDraft(conversationId, "");
-        onClearReply();
         setStatus("sent");
         // No playSend() here — confirmation already fired on touch-up above.
       } catch (error) {
@@ -823,7 +832,8 @@ export function Composer({
       }
       const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       const url = appleMapsLocationUrl(location.coords.latitude, location.coords.longitude);
-      const next = text.trim().length > 0 ? `${text.trimEnd()}
+      const current = textRef.current;
+      const next = current.trim().length > 0 ? `${current.trimEnd()}
 ${url}` : url;
       onChangeText(next);
       setSelection({ start: next.length, end: next.length });
@@ -922,15 +932,17 @@ ${url}` : url;
   // Native: hold to record, release sends, slide off cancels. Web: a click
   // toggles recording on, then explicit Send / Cancel buttons (or Esc) end it.
   const recordStartedAt = useRef<number | null>(null);
+  const startingRecording = useRef(false);
   const micHeld = useRef(false);
 
   const startRecording = async () => {
-    if (recordStartedAt.current !== null) return;
+    if (recordStartedAt.current !== null || startingRecording.current) return;
     const voice = can("voiceMemo");
     if (voice && !voice.ok) {
       showToast(voice.reason);
       return;
     }
+    startingRecording.current = true;
     try {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) {
@@ -944,6 +956,8 @@ ${url}` : url;
       if (Platform.OS !== "web" && !micHeld.current) void finishRecording("cancel");
     } catch {
       showToast("Couldn't start recording. Check microphone access.");
+    } finally {
+      startingRecording.current = false;
     }
   };
 
@@ -962,15 +976,22 @@ ${url}` : url;
       hapticSend();
     }
     let uri: string | null = null;
+    const revokeVoice = (target: string | null) => {
+      if (Platform.OS === "web" && target?.startsWith("blob:")) URL.revokeObjectURL(target);
+    };
     try {
       await recorder.stop();
       uri = recorder.uri;
-      if (!temp) return;
+      if (!temp) {
+        revokeVoice(uri);
+        return;
+      }
       if (!uri) throw new Error("The recorder produced no file");
       onOptimistic({ ...temp, attachments: temp.attachments.map((attachment) => ({ ...attachment, originalUrl: uri })) });
       settleAttachment(temp.guid, await uploadAndSendAttachment(conversationId, {
         uri, filename, mimeType: "audio/mp4", isAudioMessage: true,
       }));
+      revokeVoice(uri);
     } catch (error) {
       if (temp) {
         onWithdraw(temp.guid);

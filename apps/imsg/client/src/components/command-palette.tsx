@@ -285,10 +285,10 @@ function PaletteRoot({
     if (item?.kind === "conversation" || item?.kind === "group") void toggleSettleChat(item.chat);
   });
   useEffect(() => {
-    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("keydown", onSettle, true);
     return () => {
-      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("keydown", onSettle, true);
       if (searchTimerRef.current !== null) {
         clearTimeout(searchTimerRef.current);

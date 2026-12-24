@@ -78,10 +78,11 @@ async function productionDeps(): Promise<StoreDeps> {
 }
 
 export async function uploadAndSendAttachment(conversationId: ConversationId, attachment: AttachmentUpload): Promise<Message | null> {
+  const clientSentAt = Date.now();
   return uploadAndSendAttachmentVia({
     ...await productionDeps(),
     send: async (chat, payload) => {
-      const result = await runCommand(chat, payload);
+      const result = await runCommand(chat, payload, { clientSentAt });
       return "message" in result ? { message: fromBridgeMessage(result.message) } : { ok: true, ...(result.guid ? { guid: result.guid } : {}) };
     },
   }, conversationId, attachment);
