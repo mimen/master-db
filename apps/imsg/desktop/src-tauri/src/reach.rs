@@ -3,6 +3,8 @@
 //! which explains which link is down instead of showing a blank window.
 
 use std::process::Command;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::Url;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -80,11 +82,10 @@ pub fn origin_prefix(target: &Url) -> String {
     origin
 }
 
-fn probe(target: &Url) -> Reach {
-    let health = format!("{}/api/health", target.as_str().trim_end_matches('/'));
+fn probe_url(url: &str) -> Reach {
     let output = Command::new("/usr/bin/curl")
         .args(["-sS", "-o", "/dev/null", "--connect-timeout", "4", "-m", "6"])
-        .args(["-w", "%{http_code} %{time_connect}", &health])
+        .args(["-w", "%{http_code} %{time_connect}", url])
         .output();
     let Ok(output) = output else {
         return Reach::Unknown(-1);
@@ -97,6 +98,16 @@ fn probe(target: &Url) -> Reach {
         .and_then(|field| field.parse::<f64>().ok())
         .is_some_and(|seconds| seconds > 0.0);
     classify(output.status.code().unwrap_or(-1), status, connected)
+}
+
+fn probe(target: &Url) -> Reach {
+    let health = format!("{}/api/health", target.as_str().trim_end_matches('/'));
+    let health_reach = probe_url(&health);
+    if health_reach != Reach::Up {
+        return health_reach;
+    }
+    // `/api/health` is independent of static HTML serving; verify the target page itself before redirecting.
+    probe_url(target.as_str())
 }
 
 fn explain(reach: &Reach) -> (&'static str, String) {
@@ -128,25 +139,56 @@ fn explain(reach: &Reach) -> (&'static str, String) {
 /// Fallback scheme loaded only when direct navigation fails (no saved page and Mini unreachable).
 pub const SCHEME: &str = "comma-offline";
 const RETRY_SECONDS: u64 = 5;
+static LAST_REDIRECT_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn fallback_url() -> String {
     format!("{SCHEME}://localhost/")
 }
 
+fn bounced_within_retry_window(now: Instant, last_redirect: Option<Instant>) -> bool {
+    last_redirect.is_some_and(|prev| now.saturating_duration_since(prev) < Duration::from_secs(RETRY_SECONDS))
+}
+
+fn render_page(target: &Url, reach: &Reach, bounced_recently: bool) -> String {
+    if *reach == Reach::Up {
+        if !bounced_recently {
+            return format!(r#"<meta http-equiv="refresh" content="0;url={target}">"#);
+        }
+        return offline_page_with_copy(
+            "Comma couldn't load the page",
+            "The server answered our check, but the window couldn't open it.",
+            Some(target),
+        );
+    }
+    offline_page(reach)
+}
+
 pub fn page(target: &Url) -> String {
     let reach = probe(target);
-    if reach == Reach::Up {
-        return format!(r#"<meta http-equiv="refresh" content="0;url={target}">"#);
+    let now = Instant::now();
+    let mut guard = LAST_REDIRECT_AT.lock().unwrap_or_else(|e| e.into_inner());
+    let bounced_recently = bounced_within_retry_window(now, *guard);
+    if reach == Reach::Up && !bounced_recently {
+        *guard = Some(now);
     }
-    offline_page(&reach)
+    drop(guard);
+    render_page(target, &reach, bounced_recently)
 }
 
 fn offline_page(reach: &Reach) -> String {
     let (title, detail) = explain(reach);
+    offline_page_with_copy(title, &detail, None)
+}
+
+fn offline_page_with_copy(title: &str, detail: &str, retry_target: Option<&Url>) -> String {
+    let refresh = match retry_target {
+        Some(target) => format!("{RETRY_SECONDS};url={target}"),
+        None => RETRY_SECONDS.to_string(),
+    };
     format!(
         r#"<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark">
-<meta http-equiv="refresh" content="{RETRY_SECONDS}"><title>Comma</title><style>
+<meta http-equiv="refresh" content="{refresh}"><title>Comma</title><style>
 body{{margin:0;height:100vh;display:grid;place-items:center;font:14px -apple-system,system-ui,sans-serif;
 color:#1d1d1f;background:#fff;-webkit-user-select:none;cursor:default}}
 @media (prefers-color-scheme:dark){{body{{color:#f5f5f7;background:#1c1c1e}}}}
@@ -376,9 +418,12 @@ pub fn install_offline_fallback(window: &tauri::WebviewWindow, target: &Url) {
 #[cfg(test)]
 mod tests {
     use super::{
-        classify, offline_page, origin_prefix, should_fallback_http_status,
-        should_fallback_nav_error, Reach,
+        bounced_within_retry_window, classify, offline_page, origin_prefix, probe, render_page,
+        should_fallback_http_status, should_fallback_nav_error, Reach,
     };
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
     use tauri::Url;
 
     #[test]
@@ -425,5 +470,35 @@ mod tests {
         assert!(!should_fallback_http_status(502, Some("https://mini.example:84470/"), &origin));
         assert!(!should_fallback_http_status(502, Some("https://mini.example.evil.com/"), "https://mini.example"));
         assert!(!should_fallback_http_status(502, Some("https://mini.example@evil.com/"), "https://mini.example"));
+    }
+
+    #[test]
+    fn probe_checks_target_page_even_when_health_is_200_and_render_avoids_zero_delay_bounce() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let resp = if req.starts_with("GET /api/health ") {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                } else {
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail"
+                };
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        let target = Url::parse(&format!("http://{addr}/")).expect("target url");
+        assert_eq!(probe(&target), Reach::ServerDown(500));
+        server.join().expect("server thread");
+
+        let now = Instant::now();
+        assert!(bounced_within_retry_window(now, Some(now - Duration::from_secs(1))));
+        assert!(!bounced_within_retry_window(now, Some(now - Duration::from_secs(10))));
+        let bounced = render_page(&target, &Reach::Up, true);
+        assert!(bounced.contains(&format!(r#"http-equiv="refresh" content="5;url={target}""#)));
+        assert!(!bounced.contains(r#"content="0;"#));
     }
 }
