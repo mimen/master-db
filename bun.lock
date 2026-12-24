@@ -6,7 +6,7 @@
       "dependencies": {
         "@auth/core": "^0.41.3",
         "@convex-dev/auth": "^0.0.99",
-        "@doist/todoist-api-typescript": "^5.5.0",
+        "@doist/todoist-api-typescript": "~5.6.4",
         "convex": "^1.52.0",
         "libphonenumber-js": "^1.13.14",
         "parse5": "^8.1.1",
@@ -68,7 +68,7 @@
 
     "@csstools/css-tokenizer": ["@csstools/css-tokenizer@4.0.0", "", {}, "sha512-QxULHAm7cNu72w97JUNCBFODFaXpbDg+dP8b/oWFAZ2MTRppA3U00Y2L1HqaS4J6yBqxwa/Y3nMBaxVKbB/NsA=="],
 
-    "@doist/todoist-api-typescript": ["@doist/todoist-api-typescript@5.5.0", "", { "dependencies": { "axios": "^1.0.0", "axios-case-converter": "^1.0.0", "axios-retry": "^4.0.0", "camelcase": "6.3.0", "emoji-regex": "10.5.0", "ts-custom-error": "^3.2.0", "uuid": "^11.0.0", "zod": "4.1.5" }, "peerDependencies": { "type-fest": "^4.12.0" } }, "sha512-pRohXDGBodPrAxmtIukxfE/VO2e7vBXeRRQ+dJHUOr2d/5ouTFa5UtIq1AknOY7mQeEoqgqRCNd+YcxZnuMm2w=="],
+    "@doist/todoist-api-typescript": ["@doist/todoist-api-typescript@5.6.4", "", { "dependencies": { "axios": "^1.0.0", "axios-case-converter": "^1.0.0", "axios-retry": "^4.0.0", "camelcase": "6.3.0", "emoji-regex": "10.5.0", "ts-custom-error": "^3.2.0", "uuid": "^11.0.0", "zod": "4.1.5" }, "peerDependencies": { "type-fest": "^4.12.0" } }, "sha512-ZmKkG59stQT2sDKJm8il2vyM/J7Nn6AhWCSspsQASxn9wWZKp0JbOeEJViLYmMrDlrlJ2ISCQN1cOjsQpEFvzA=="],
 
     "@edge-runtime/primitives": ["@edge-runtime/primitives@6.0.0", "", {}, "sha512-FqoxaBT+prPBHBwE1WXS1ocnu/VLTQyZ6NMUBAdbP7N2hsFTTxMC/jMu2D/8GAlMQfxeuppcPuCUk/HO3fpIvA=="],
 
