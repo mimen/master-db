@@ -79,6 +79,8 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
   const { resetCopyForTests, setCopyRuntimeForTests } = await import("@/lib/copy-start");
   const { resetCopyOverlaysForTests } = await import("@/lib/copy-overlays");
   const { markChatRead, markChatUnread } = await import("@/lib/chat-actions");
+  // The first read loads this on demand, and on a busy machine that outlasts the wait after it.
+  await import("@/lib/conversation-state");
   const { ChatDirectoryContext, useConversation } = await import("./use-chat-directory");
   const { useMessages } = await import("./use-messages");
   const { useThreadReads } = await import("./use-thread-reads");
