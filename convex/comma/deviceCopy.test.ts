@@ -511,4 +511,33 @@ describe("the device copy ends where the server is", () => {
     first.stop();
     second.stop();
   }, 30_000);
+
+  test("revocation still erases the device copy when another window wrote meta last", async () => {
+    const w = world(rng(12));
+    const { does } = life(w, rng(12));
+    for (let i = 0; i < 6; i++) await does.chat();
+    const stored = disk();
+    const windows = [stored.open(), stored.open()] as const;
+    const nets = [w.connect(), w.connect()] as const;
+    const first = await start(w, windows[0].storage, nets[0].server);
+    await nets[0].push();
+    await quiet(first);
+    const second = await start(w, windows[1].storage, nets[1].server);
+    await nets[1].push();
+    await quiet(second);
+    // Second window advances disk meta ahead of first window.
+    await does.message();
+    await nets[1].push();
+    await quiet(second);
+    // Access is revoked on first window: three connected refusals a minute apart must erase shared disk.
+    await nets[0].set(false);
+    nets[0].denied = true;
+    await nets[0].set(true);
+    await tick(600);
+    expect(stored.data.size).toBe(0);
+    expect(windows[0].cleared).toBeGreaterThanOrEqual(1);
+    expect(await first.ask({ ask: "conversations" })).toEqual({ value: [], complete: false });
+    first.stop();
+    second.stop();
+  }, 30_000);
 });

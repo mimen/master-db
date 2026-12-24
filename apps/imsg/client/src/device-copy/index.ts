@@ -323,10 +323,17 @@ class Copy implements DeviceCopy {
     this.stopWatching();
     if (this.stopped || !this.meta) return;
     const after = this.meta.place;
-    this.stopWatch = this.deps.server.watch(FOLLOW, { after }, (value) => {
+    let failed = false;
+    let stop: (() => void) | null = null;
+    const cancel = () => { stop?.(); stop = null; };
+    stop = this.deps.server.watch(FOLLOW, { after }, (value) => {
+      if (failed) return;
       void this.enqueue(() => this.receive(value as Followed, after));
     }, (error) => {
       // The server refused the read, for example while it deploys. A failed read repeats itself, so it is let go.
+      if (failed) return;
+      failed = true;
+      cancel();
       this.stopWatching();
       this.setCaughtUp(false);
       if (!isRefusal(error)) this.refusals = 0;
@@ -338,13 +345,15 @@ class Copy implements DeviceCopy {
       if (this.refusals >= DENIED_AFTER) {
         // This device may no longer read these messages, so it keeps none. Unsent drafts live elsewhere and stay.
         this.refusals = 0;
-        void this.enqueue(() => this.startOver());
+        void this.enqueue(() => this.startOver(true));
         // Access may come back, and then it fills again.
         void this.enqueue(() => this.fillAndWatch());
         return;
       }
       this.stopWatch = this.deps.after(RETRY_MS, () => this.watch());
     });
+    if (failed) cancel();
+    else this.stopWatch = cancel;
   }
 
   private stopWatching(): void {
@@ -438,11 +447,11 @@ class Copy implements DeviceCopy {
   }
 
   /** Throws the copy away. Whoever asks next fills it again. */
-  private async startOver(): Promise<void> {
+  private async startOver(force = false): Promise<void> {
     this.stopWatching();
     this.setCaughtUp(false);
-    // Damage another window has already repaired is not a reason to throw its copy away.
-    if (this.metaBytes && !await this.diskIsOurs()) return await this.readAgain();
+    // Damage another window has already repaired is not a reason to throw its copy away, but revocation always erases.
+    if (!force && this.metaBytes && !await this.diskIsOurs()) return await this.readAgain();
     await this.deps.storage.clear();
     this.forget();
     this.meta = null;
