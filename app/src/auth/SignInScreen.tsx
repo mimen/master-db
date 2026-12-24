@@ -1,9 +1,32 @@
 import { useAuthActions } from "@convex-dev/auth/react"
+import { useState } from "react"
 
 import { Button } from "@/components/ui/button"
 
+function currentRedirectUrl(): string {
+  const { origin, pathname, search } = window.location
+  return pathname === "/" && !search ? origin : `${origin}${pathname}${search}`
+}
+
 export function SignInScreen() {
   const { signIn } = useAuthActions()
+  const [signingIn, setSigningIn] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function handleSignIn() {
+    if (signingIn) return
+    setSigningIn(true)
+    setError(null)
+    try {
+      // Preserve the current path and query string so deep links like /saved
+      // return there after Google auth. Server-side allowlist in convex/auth.ts
+      // validates the origin prefix.
+      await signIn("google", { redirectTo: currentRedirectUrl() })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start Google sign-in.")
+      setSigningIn(false)
+    }
+  }
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background">
@@ -18,15 +41,16 @@ export function SignInScreen() {
         </div>
         <Button
           className="w-full"
-          onClick={() => {
-            // Pass the current origin so Convex Auth bounces back here after
-            // Google auth, regardless of the SITE_URL env var. Server-side
-            // allowlist in convex/auth.ts validates the origin.
-            void signIn("google", { redirectTo: window.location.origin })
-          }}
+          disabled={signingIn}
+          onClick={() => void handleSignIn()}
         >
-          Sign in with Google
+          {signingIn ? "Signing in..." : "Sign in with Google"}
         </Button>
+        {error && (
+          <p role="alert" className="text-center text-xs text-destructive">
+            {error}
+          </p>
+        )}
         <p className="text-center text-xs text-muted-foreground">
           Restricted to a single account. Other Google identities will be
           rejected.
