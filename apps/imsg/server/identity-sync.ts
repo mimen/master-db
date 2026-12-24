@@ -6,6 +6,8 @@ const REFRESH_MS = 10 * 60 * 1000; // piggybacks ContactBook's own refresh caden
 // An unchanged address book is re-sent once a day, so the graph still converges if a row is edited or removed server-side.
 const RESEND_UNCHANGED_MS = 24 * 60 * 60 * 1000;
 
+type SyncResult = { ok: boolean; peopleCreated?: number; peopleReused?: number } | null;
+
 /** Order-insensitive: a reshuffled export of the same cards is not a change. */
 function contactsFingerprint(contacts: readonly ReturnType<typeof toContactCard>[]): string {
   return contacts.map((c) => JSON.stringify(c)).sort().join("\n");
@@ -26,6 +28,7 @@ function contactsFingerprint(contacts: readonly ReturnType<typeof toContactCard>
 export class IdentitySync {
   private timer: ReturnType<typeof setInterval> | null = null;
   private warned = false;
+  private running: Promise<SyncResult> | null = null;
   private pushed: { fingerprint: string; at: number } | null = null;
 
   constructor(
@@ -51,7 +54,12 @@ export class IdentitySync {
     this.timer = null;
   }
 
-  async syncOnce(): Promise<{ ok: boolean; peopleCreated?: number; peopleReused?: number } | null> {
+  /** One push at a time: an older export finishing last would withdraw what a newer one just added. */
+  syncOnce(): Promise<SyncResult> {
+    return (this.running ??= this.push().finally(() => (this.running = null)));
+  }
+
+  private async push(): Promise<SyncResult> {
     const { convexSiteUrl, appleContactsIngestSecret } = this.config;
     if (!convexSiteUrl || !appleContactsIngestSecret) return null;
 
@@ -76,16 +84,22 @@ export class IdentitySync {
           "Content-Type": "application/json",
           Authorization: `Bearer ${appleContactsIngestSecret}`,
         },
-        body: JSON.stringify({ source: "apple_contact", contacts }),
+        // contacts() is the whole address book, so a handle missing here has left it.
+        body: JSON.stringify({ source: "apple_contact", contacts, complete: true }),
       });
       if (!res.ok) {
         console.error(`identity-sync: ingest failed with status ${res.status}`);
         return null;
       }
-      const body = (await res.json()) as { peopleCreated: number; peopleReused: number };
+      const body = (await res.json()) as {
+        peopleCreated: number; peopleReused: number; handlesWithdrawn?: number; withdrawalRefused?: boolean;
+      };
       console.log(
-        `identity-sync: synced ${contacts.length} contacts (${body.peopleCreated} new, ${body.peopleReused} reused)`,
+        `identity-sync: synced ${contacts.length} contacts (${body.peopleCreated} new, ${body.peopleReused} reused, ${body.handlesWithdrawn ?? 0} handles withdrawn)`,
       );
+      if (body.withdrawalRefused) {
+        console.error("identity-sync: more than half the known handles are missing from Contacts, so none were withdrawn");
+      }
       this.pushed = { fingerprint, at: this.now() };
       this.onSynced?.();
       return { ok: true, ...body };

@@ -203,6 +203,7 @@ type NameIdentityFields = {
   first_name?: string;
   last_name?: string;
   nickname?: string;
+  withdrawn_at?: string;
 };
 
 function hasNameData(i: NameIdentityFields): boolean {
@@ -218,8 +219,9 @@ function hasNameData(i: NameIdentityFields): boolean {
  * createPerson's orphan-linking path with no typed name) must not outrank a
  * lower-priority identity that DOES have a name, or a person would go from
  * named to unnamed just because a higher-priority-but-empty row got linked.
- * Ties within the same rank fall back to the longest display_name, mirroring
- * the old cross-identity "longest wins" heuristic.
+ * Within a rank, a card still in the address book beats a withdrawn one.
+ * Remaining ties fall back to the longest display_name, mirroring the old
+ * cross-identity "longest wins" heuristic.
  *
  * Generic over T (constrained to NameIdentityFields) so callers get back the
  * SAME shape they passed in (a full Doc<"identities"> in production,
@@ -233,6 +235,8 @@ export function pickPrimaryNameIdentity<T extends NameIdentityFields>(identities
   candidates.sort((a, b) => {
     const rankDiff = sourceRank(a.source) - sourceRank(b.source);
     if (rankDiff !== 0) return rankDiff;
+    const withdrawnDiff = Number(Boolean(a.withdrawn_at)) - Number(Boolean(b.withdrawn_at));
+    if (withdrawnDiff !== 0) return withdrawnDiff;
     return (b.display_name?.length ?? 0) - (a.display_name?.length ?? 0);
   });
   return candidates[0];

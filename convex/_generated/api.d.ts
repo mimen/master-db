@@ -8823,6 +8823,12 @@ export declare const internal: {
       >;
     };
     ingestContacts: {
+      exportLooksPartial: FunctionReference<
+        "query",
+        "internal",
+        { values: Array<string> },
+        boolean
+      >;
       ingestContactsBatch: FunctionReference<
         "mutation",
         "internal",
@@ -8841,6 +8847,12 @@ export declare const internal: {
           source: string;
         },
         any
+      >;
+      withdrawMissingHandles: FunctionReference<
+        "mutation",
+        "internal",
+        { values: Array<string> },
+        { remaining: number; withdrawn: number }
       >;
     };
     internal: {

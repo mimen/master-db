@@ -2,7 +2,7 @@ import { v } from "convex/values";
 
 import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
 import type { Doc, Id } from "../_generated/dataModel";
-import type { MutationCtx } from "../_generated/server";
+import { internalQuery, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { internalMutation } from "../comma/changeLog";
 
 import { recomputeAggregatesOf, recomputePersonAggregates } from "./internal";
@@ -25,7 +25,8 @@ import { recomputeAggregatesOf, recomputePersonAggregates } from "./internal";
  * Idempotent: re-ingesting the same card updates its identities in place
  * (dedupe key is (value, source)) rather than duplicating rows.
  * Airtable identities additionally key on their Human source_contact_id.
- * canonicalReconciliation removes withdrawn Airtable handles after complete reads.
+ * canonicalReconciliation removes withdrawn Airtable handles after complete reads;
+ * withdrawMissingHandles below marks withdrawn Apple ones.
  */
 
 // No img_url: raw contact-photo bytes can alone exceed Convex's 1MiB
@@ -212,7 +213,8 @@ export async function ingestOneCard(
         existing.first_name !== nextFirstName ||
         existing.last_name !== nextLastName ||
         existing.nickname !== nextNickname ||
-        existing.source_contact_id !== nextSourceContactId;
+        existing.source_contact_id !== nextSourceContactId ||
+        existing.withdrawn_at !== undefined;
       if (changed) {
         if (existing.person_id && existing.person_id !== personId) movedFrom.add(existing.person_id);
         if (existing.person_id) reconciled?.delete(existing.person_id);
@@ -224,6 +226,7 @@ export async function ingestOneCard(
           last_name: nextLastName,
           nickname: nextNickname,
           source_contact_id: nextSourceContactId,
+          withdrawn_at: undefined,
           updated_at: now,
         });
       }
@@ -276,6 +279,53 @@ export async function ingestOneCard(
     ? { outcome: "reused", personId, identitiesWritten }
     : { outcome: "created", personId, identitiesWritten };
 }
+
+const WITHDRAWALS_PER_CALL = 200;
+
+async function missingHandles(ctx: QueryCtx, values: string[]): Promise<{ known: number; missing: Doc<"identities">[] }> {
+  const present = new Set(values);
+  const live = (
+    await ctx.db
+      .query("identities")
+      .withIndex("by_source_contact", (q) => q.eq("source", "apple_contact"))
+      .collect()
+  ).filter((row) => !row.withdrawn_at);
+  return { known: live.length, missing: live.filter((row) => !present.has(row.value)) };
+}
+
+/**
+ * Whether an export said to be complete lacks more than half the known handles, which is more likely a signed-out
+ * account than an edit. Ask before ingesting it: its own new handles would count as known.
+ */
+export const exportLooksPartial = internalQuery({
+  args: { values: v.array(v.string()) },
+  returns: v.boolean(),
+  handler: async (ctx, { values }) => {
+    const { known, missing } = await missingHandles(ctx, values);
+    return missing.length * 2 > known;
+  },
+});
+
+/**
+ * After every card of a complete Apple Contacts export has been ingested, marks the handles no card carries any more.
+ * Call until `remaining` is 0. Nothing is deleted: an old number still names an old thread.
+ */
+export const withdrawMissingHandles = internalMutation({
+  args: { values: v.array(v.string()) },
+  returns: v.object({ withdrawn: v.number(), remaining: v.number() }),
+  handler: async (ctx, { values }) => {
+    const { missing } = await missingHandles(ctx, values);
+    const now = new Date().toISOString();
+    const batch = missing.slice(0, WITHDRAWALS_PER_CALL);
+    const affected = new Set<Id<"people">>();
+    for (const row of batch) {
+      await ctx.db.patch(row._id, { withdrawn_at: now, updated_at: now });
+      if (row.person_id) affected.add(row.person_id);
+    }
+    for (const personId of affected) await recomputePersonAggregates(ctx, personId);
+    return { withdrawn: batch.length, remaining: missing.length - batch.length };
+  },
+});
 
 export const ingestContactsBatch = internalMutation({
   args: {
