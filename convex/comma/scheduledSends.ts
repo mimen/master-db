@@ -9,7 +9,7 @@ import { sendPayload } from "../schema/comma/validators";
 
 import { internalMutation, mutation } from "./changeLog";
 import { sendRoute } from "./conversationIdentity";
-import { enqueueCommand } from "./enqueue";
+import { checkEmailFiles, enqueueCommand } from "./enqueue";
 import { profileRoute, unsupportedReason } from "./routeSupport";
 
 /**
@@ -58,6 +58,7 @@ export const schedule = mutation({
     if (!scheduling?.ok) throw new ConvexError(scheduling?.reason ?? "This conversation can't schedule messages");
     const unsupported = unsupportedReason(route, conversation.isGroup, payload);
     if (unsupported) throw new ConvexError(unsupported);
+    if (route.platform === "gmail") await checkEmailFiles(ctx, payload.email);
     const id = await ctx.db.insert("comma_scheduled", {
       platform: route.platform, accountId: route.accountId, conversationId, payload, text: payload.text, sendAt, status: "pending", updatedAt: Date.now(),
     });

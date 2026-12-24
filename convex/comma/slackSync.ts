@@ -396,6 +396,12 @@ export async function startChannelBackfill(ctx: MutationCtx, accountId: Id<"comm
   });
 }
 
+/** Stops an in-flight per-channel backfill when the user unfollows the channel. */
+export async function stopChannelBackfill(ctx: MutationCtx, accountId: Id<"comma_accounts">, channelId: string) {
+  const existing = await syncRow(ctx, accountId, `${BACKFILL_KEY}:${channelId}`);
+  if (existing) await ctx.db.delete(existing._id);
+}
+
 /**
  * Re-reads every Slack conversation Comma holds from its oldest stored message, so messages stored before Comma kept
  * Slack's files get them. Same steps and pacing as the backfill, under `slack:backfill:files`. A channel no longer

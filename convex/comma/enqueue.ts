@@ -59,7 +59,7 @@ export const MAX_EMAIL_FILES_BYTES = 25 * 1024 * 1024;
 export const EMAIL_FILES_LIMIT = "The files are over Gmail's 25 MB limit";
 
 /** An email's files over Gmail's cap are refused while the composer still holds them, not after it has closed. */
-async function checkEmailFiles(ctx: MutationCtx, email: { attachments?: { storageId: Id<"_storage"> }[] } | undefined): Promise<void> {
+export async function checkEmailFiles(ctx: MutationCtx, email: { attachments?: { storageId: Id<"_storage"> }[] } | undefined): Promise<void> {
   let total = 0;
   for (const { storageId } of email?.attachments ?? []) total += (await ctx.db.system.get(storageId))?.size ?? 0;
   if (total > MAX_EMAIL_FILES_BYTES) throw new ConvexError(EMAIL_FILES_LIMIT);

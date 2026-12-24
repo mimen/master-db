@@ -152,6 +152,10 @@ function parseEvent(event: Json): SlackEvent | null {
     const ts = text(event.deleted_ts);
     return ts ? { kind: "deleted", channel, ts } : null;
   }
+  if (event.subtype === "message_changed" && isObject(event.message) && text(event.message.subtype) === "tombstone") {
+    const ts = text(event.message.ts) ?? (isObject(event.previous_message) ? text(event.previous_message.ts) : undefined);
+    return ts ? { kind: "deleted", channel, ts } : null;
+  }
   const type = text(event.channel_type);
   if (type !== "im" && type !== "mpim" && type !== "channel" && type !== "group") return null;
   const message = parseSlackMessage(event.subtype === "message_changed" ? event.message : event);

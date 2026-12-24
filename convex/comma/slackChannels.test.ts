@@ -91,4 +91,17 @@ describe("channel opt-ins", () => {
     expect((await t.run((ctx) => ctx.db.get(accountId)))!.slackChannels).toEqual([]);
     expect(await t.run((ctx) => ctx.db.query("comma_messages").collect())).toHaveLength(5);
   });
+
+  test("unfollowing a channel stops its scheduled backfill before it imports history", async () => {
+    const { t, as, accountId } = await connected();
+    slack.channel({ id: "C1", type: "channel", name: "bookings", messages: [
+      { ts: ago(10), user: SAM, text: "should not import after unfollow" },
+    ] });
+
+    await as.mutation(api.comma.slackChannels.setSlackChannel, { accountId, channel: "C1", name: "bookings", following: true });
+    await as.mutation(api.comma.slackChannels.setSlackChannel, { accountId, channel: "C1", name: "bookings", following: false });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    expect(await t.run((ctx) => ctx.db.query("comma_messages").collect())).toEqual([]);
+  });
 });
