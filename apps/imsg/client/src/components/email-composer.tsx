@@ -105,7 +105,17 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const allCc = [...cc, ...parseTyped(typed.cc)];
   const ready = !sending && uploading === 0 && (text.trim().length > 0 || mode === "forward") && allTo.length + allCc.length > 0 && from !== null;
   const initialToCount = start.mode === "new" ? (start.to?.length ?? 0) : 0;
-  const dirty = text.trim() !== "" || (mode === "new" && (allTo.length > initialToCount || allCc.length > 0 || subjectText.trim() !== "" || typed.to.trim() !== ""));
+  const initialFileCount = start.mode === "new" ? 0 : start.mode === "forward" ? start.files.length : (start.files?.length ?? 0);
+  const initialSubject = start.mode === "new" ? "" : start.mode === "forward" ? forwardSubject(subject).trim() : replySubject(subject).trim();
+  const dirty =
+    text.trim() !== "" ||
+    files.length > initialFileCount ||
+    ((mode === "new" || mode === "forward") &&
+      (allTo.length > initialToCount ||
+        allCc.length > 0 ||
+        subjectText.trim() !== initialSubject ||
+        typed.to.trim() !== "" ||
+        typed.cc.trim() !== ""));
   const attachments = listed.filter((file) => file.on).map(({ storageId, filename, mimeType }) => ({ storageId, filename, mimeType }));
   const email = { to: allTo.map(mailboxText), cc: allCc.map(mailboxText), subject: subjectText.trim(), ...(attachments.length ? { attachments } : {}) };
   const reply = (body: string) => ({ kind: "send" as const, text: body, replyToGuid: source!.guid, email });

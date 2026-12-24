@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 
@@ -18,13 +18,26 @@ export function GuestListRows({ person, events, onAdded }: {
 }) {
   const colors = useTheme();
   const addToGuestList = useAddToGuestList();
+  const personKey = [person.first_name, person.last_name, person.display_name, ...person.normalized_emails].join("\0");
+  const [prevPersonKey, setPrevPersonKey] = useState(personKey);
   const [draft, setDraft] = useState<GuestContact>(() => guestContact(person));
   const [formFor, setFormFor] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
+  const busyRef = useRef<Set<string>>(new Set());
+  if (personKey !== prevPersonKey) {
+    setPrevPersonKey(personKey);
+    if (formFor === null) setDraft(guestContact(person));
+  }
   const emails = draft.email.trim() ? [...person.normalized_emails, draft.email.trim()] : person.normalized_emails;
+  const setBusy = (id: string, on: boolean) => {
+    if (on) busyRef.current.add(id);
+    else busyRef.current.delete(id);
+    setBusyIds(new Set(busyRef.current));
+  };
 
   const submit = async (event: GuestListEvent) => {
-    setBusy(event.eventId);
+    if (busyRef.current.has(event.eventId)) return;
+    setBusy(event.eventId, true);
     try {
       const result = await addToGuestList({ eventId: event.eventId, ...draft });
       if (result.outcome === "confirmed") {
@@ -37,7 +50,7 @@ export function GuestListRows({ person, events, onAdded }: {
     } catch {
       showToast("Couldn't add to the guest list. Try again.");
     } finally {
-      setBusy(null);
+      setBusy(event.eventId, false);
     }
   };
 
@@ -53,7 +66,7 @@ export function GuestListRows({ person, events, onAdded }: {
                 <Text numberOfLines={1} style={[styles.name, { color: colors.text }]}>{event.name}</Text>
                 {when ? <Text numberOfLines={1} style={[styles.detail, { color: colors.textSecondary }]}>{when}</Text> : null}
               </View>
-              {busy === event.eventId ? (
+              {busyIds.has(event.eventId) ? (
                 <ActivityIndicator size="small" />
               ) : state === "open" ? (
                 formFor === event.eventId ? null : (
@@ -97,7 +110,7 @@ export function GuestListRows({ person, events, onAdded }: {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Add ${draft.firstName || "guest"} to ${event.name}`}
-                    disabled={!isCompleteContact(draft) || busy !== null}
+                    disabled={!isCompleteContact(draft) || busyIds.has(event.eventId)}
                     hitSlop={6}
                     onPress={() => void submit(event)}
                   >

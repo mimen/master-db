@@ -77,7 +77,12 @@ export function MessagesWorkspace({
   const [prevShellSelection, setPrevShellSelection] = useState(wide ? shellSelection : null);
   if (wide && shellSelection !== prevShellSelection) {
     setPrevShellSelection(shellSelection);
-    if (shellSelection && shellSelection.conversationId !== selectedId) {
+    if (
+      shellSelection &&
+      (shellSelection.conversationId !== selectedId ||
+        shellSelection.jumpTarget?.guid !== jumpTarget?.guid ||
+        shellSelection.jumpTarget?.dateCreated !== jumpTarget?.dateCreated)
+    ) {
       setJumpTarget(shellSelection.jumpTarget ?? null);
       setSelectionIntent(shellSelection.intent);
       setSelectedId(shellSelection.conversationId);
@@ -245,14 +250,21 @@ export function MessagesWorkspace({
   }, [active, order, selected?.conversationId, wide]);
   // The neighbor is remembered while the open conversation is still in the lens: by the time
   // a send's echo or a settle lands, the conversation has already left To review.
-  const [rememberedNext, setRememberedNext] = useState<{ forId: ConversationId; next: ChatSummary | null } | null>(null);
+  const [rememberedNext, setRememberedNext] = useState<{ forId: ConversationId; lens: StateFilter; next: ChatSummary | null } | null>(null);
   if (selected && order.some((chat) => chat.conversationId === selected.conversationId)) {
     const candidate = advanceTarget(order, selected.conversationId);
-    if (rememberedNext?.forId !== selected.conversationId || rememberedNext.next?.conversationId !== candidate?.conversationId) {
-      setRememberedNext({ forId: selected.conversationId, next: candidate });
+    if (
+      rememberedNext?.forId !== selected.conversationId ||
+      rememberedNext.lens !== state ||
+      rememberedNext.next?.conversationId !== candidate?.conversationId
+    ) {
+      setRememberedNext({ forId: selected.conversationId, lens: state, next: candidate });
     }
   }
-  const nextTarget = rememberedNext?.next ?? null;
+  const nextTarget =
+    selected && rememberedNext?.forId === selected.conversationId && rememberedNext.lens === state
+      ? rememberedNext.next
+      : null;
 
   // Recompute the held row synchronously when selection or lens changes (not when list data updates).
   const [heldKey, setHeldKey] = useState<{ selectedId: ConversationId | null; state: StateFilter; type: TypeFilter }>({

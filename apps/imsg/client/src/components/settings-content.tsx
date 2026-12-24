@@ -6,7 +6,7 @@ import type { AccountId } from "@shared/types";
 import { useAction, useConvexAuth, useQuery } from "convex/react";
 import { anyApi, type FunctionReturnType } from "convex/server";
 import { createContext, useCallback, useContext, useState, useSyncExternalStore, type JSX, type ReactNode } from "react";
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { ActionSheetModal } from "./lazy-surfaces";
 // Settings is a deferred chunk, so preloading its action sheet on chunk load costs nothing on first visit.
@@ -20,6 +20,7 @@ import { TriageGeometry } from "@/constants/triage-theme";
 import { useTheme } from "@/hooks/use-theme";
 import { api } from "@/lib/api";
 import { useActionSheet } from "@/lib/action-sheet";
+import { openExternalUrl } from "@/lib/external-link";
 import { grantEnded, reconnectCaption } from "@/lib/gmail-grant";
 import { convexClient } from "@/lib/identity";
 import { runCommand } from "@/lib/keyboard/controller";
@@ -289,10 +290,9 @@ function OAuthAccountRow({ first, name, account, start, stop }: {
   start: () => Promise<string>; stop: (accountId: AccountId) => Promise<null>;
 }): JSX.Element {
   const showSheet = useActionSheet();
-  const connect = (): void => void start().then(
-    (url) => Linking.openURL(url),
-    () => showToast(`Couldn't start connecting ${name}. Try again.`),
-  );
+  const connect = (): void => void start()
+    .then((url) => openExternalUrl(url))
+    .catch(() => showToast(`Couldn't start connecting ${name}. Try again.`));
   const disconnect = (accountId: AccountId): void => showSheet({
     title: `Disconnect ${name}? Comma stops reading it until you reconnect.`,
     actions: [{

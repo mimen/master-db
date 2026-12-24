@@ -1,5 +1,6 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
+import { goBackOrHome } from "@/lib/back-navigation";
 import { ChatInfoContent } from "@/components/lazy-surfaces";
 import type { ConversationId } from "@shared/types";
 
@@ -10,7 +11,7 @@ export default function ChatInfoScreen(): React.JSX.Element | null {
   return (
     <ChatInfoContent
       conversationId={conversation}
-      onClose={() => router.back()}
+      onClose={() => goBackOrHome(router)}
       onDeleted={() => {
         router.dismissAll?.();
         router.replace("/");

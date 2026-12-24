@@ -161,18 +161,24 @@ function FoundPerson({
   const finishEdit = async () => {
     setEditing(false);
     const before = nameForm(person);
-    if (NAME_FIELDS.every(({ key }) => form[key].trim() === before[key])) return;
-    // Keep a deliberate display override; otherwise let the server derive "First Last".
-    const derived = [person.first_name, person.last_name].filter(Boolean).join(" ");
-    const override = person.display_name && person.display_name !== derived ? person.display_name : undefined;
+    const next = {
+      first: form.first.trim(),
+      last: form.last.trim(),
+      nickname: form.nickname.trim(),
+      organization: form.organization.trim(),
+    };
+    const firstChanged = next.first !== before.first;
+    const lastChanged = next.last !== before.last;
+    const nickChanged = next.nickname !== before.nickname;
+    const orgChanged = next.organization !== before.organization;
+    if (!firstChanged && !lastChanged && !nickChanged && !orgChanged) return;
     try {
       await renamePerson({
         personId: person._id,
-        display_name: override,
-        first_name: form.first.trim(),
-        last_name: form.last.trim(),
-        nickname: form.nickname.trim(),
-        organization: form.organization.trim(),
+        ...(firstChanged ? { first_name: next.first } : {}),
+        ...(lastChanged ? { last_name: next.last } : {}),
+        ...(nickChanged ? { nickname: next.nickname } : {}),
+        ...(orgChanged ? { organization: next.organization } : {}),
       });
     } catch {
       showToast("Couldn't save the name. Try again.");
