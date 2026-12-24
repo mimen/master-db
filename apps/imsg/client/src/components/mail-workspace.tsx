@@ -29,6 +29,7 @@ import { DesktopSplit } from "@/components/desktop-split";
 import { EmailComposer, type ComposerSource, type ComposerStart } from "@/components/email-composer";
 import { SelectionEmpty } from "@/components/empty-state";
 import { FileCard } from "@/components/media";
+import { MailHealthBanner } from "@/components/mail-health-banner";
 import { LiquidTabs } from "@/components/motion/liquid-tabs";
 import { PHONE_TAB_BAR_CLEARANCE } from "@/components/phone-tab-bar";
 import { ChromeIconButton } from "@/components/sidebar/chrome-icon-button";
@@ -358,6 +359,7 @@ export function MailWorkspace({ wide, active = false }: {
       ) : <SidebarChrome actions={<>{mailboxControl}{compose}</>} />}
       footer={wide ? <SidebarFooter workspace="mail" /> : null}
     >
+      {wide ? <MailHealthBanner accounts={accounts} wide /> : null}
       {status === "LoadingFirstPage" ? <ActivityIndicator style={styles.loading} /> : (
         <FlatList
           testID="mail-list"
@@ -377,6 +379,7 @@ export function MailWorkspace({ wide, active = false }: {
               <Text accessibilityRole="header" style={styles.visuallyHidden}>Mail</Text>
               <View style={styles.phoneLenses}>{lensTabs}</View>
               <View style={styles.phoneSearch}>{searchField}</View>
+              <MailHealthBanner accounts={accounts} wide={false} />
             </View>
           )}
           ListFooterComponent={needle ? (elsewhere > 0 ? (
