@@ -13,6 +13,12 @@ export interface CopyRuntime {
   dispose(): void;
 }
 
+interface Slot {
+  answer: Answer | null;
+  listeners: Set<() => void>;
+  stop: (() => void) | null;
+}
+
 const IDLE: CopyStatus = { loaded: false, filled: false, caughtUp: false };
 
 function sideBySideKeyOf(followKey: string): string | null {
@@ -34,13 +40,19 @@ function sideBySideKeyOf(followKey: string): string | null {
 export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null): CopyRuntime {
   let status: CopyStatus = link.status();
   const stateListeners = new Set<() => void>();
-  const follows = new Map<string, { answer: Answer | null; listeners: Set<() => void>; stop: (() => void) | null }>();
+  const follows = new Map<string, Slot>();
 
   const emit = (set: Set<() => void>) => {
     for (const fn of set) fn();
   };
   const isFallenBack = () => sideBySide?.isFallenBack() ?? false;
 
+  const attach = (key: string, slot: Slot) => {
+    slot.stop = link.follow(JSON.parse(key) as Question, (answer) => {
+      slot.answer = answer;
+      emit(slot.listeners);
+    });
+  };
   const detachFollows = () => {
     for (const slot of follows.values()) {
       slot.stop?.();
@@ -58,6 +70,8 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null)
 
   const stopSideBySide = sideBySide?.subscribe(() => {
     if (sideBySide.isFallenBack()) detachFollows();
+    // Back on the copy after a fall back: what the screens still ask is followed again.
+    else for (const [key, slot] of follows) if (!slot.stop) attach(key, slot);
     emit(stateListeners);
   }) ?? null;
 
@@ -74,13 +88,7 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null)
       if (!slot) {
         slot = { answer: null, listeners: new Set(), stop: null };
         follows.set(key, slot);
-        if (!isFallenBack()) {
-          const target = slot;
-          target.stop = link.follow(JSON.parse(key) as Question, (answer) => {
-            target.answer = answer;
-            emit(target.listeners);
-          });
-        }
+        if (!isFallenBack()) attach(key, slot);
       }
       slot.listeners.add(listener);
       return () => {
@@ -121,11 +129,15 @@ export async function bootCopy(): Promise<CopyRuntime | null> {
     ? null
     : document.querySelector<HTMLMetaElement>('meta[name="comma-copy-worker"]')?.content;
   if (!url || typeof Worker === "undefined") return null;
-  const [{ convexClient }, { startCopy }, { sharedSideBySide }] = await Promise.all([
+  const [{ convexClient }, { startCopy }, { sharedSideBySide }, { hearServerTerms }] = await Promise.all([
     import("@/lib/identity"),
     import("./link"),
     import("./side-by-side"),
+    import("./server-terms"),
   ]);
   const link = await startCopy(convexClient);
-  return link ? createCopyRuntime(link, sharedSideBySide()) : null;
+  if (!link) return null;
+  const sideBySide = sharedSideBySide();
+  hearServerTerms(convexClient, sideBySide);
+  return createCopyRuntime(link, sideBySide);
 }

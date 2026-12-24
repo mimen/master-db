@@ -20,6 +20,7 @@ on:
       - "convex/comma/reactions.ts"
       - "convex/comma/routeSupport.ts"
       - "convex/comma/views.ts"
+      - "convex/comma/viewsVersion.ts"
       - "convex/identity/groupCrm.ts"
       - "convex/identity/names.ts"
       - "convex/schema/comma/validators.ts"

@@ -7,6 +7,7 @@ import { assertAllowed } from "../_lib/authed";
 
 import { internalMutation } from "./changeLog";
 import { FOLLOWED, SHARDS, type FollowedTable } from "./followed";
+import { VIEWS_VERSION } from "./viewsVersion";
 
 /**
  * What a device needs to keep its own copy of Comma's rows and stay in step with them. Nothing here writes a message,
@@ -169,7 +170,20 @@ export const trim = internalMutation({
   },
 });
 
-/** Makes every device throw its copy away and fill again. */
+/**
+ * What a device needs to judge a difference between its copy and an answer from here: which view code answers, and the
+ * copy version. A page carries its own view code and Convex is pushed apart from it, so the two can differ for a while.
+ */
+export const terms = query({
+  args: {},
+  returns: v.object({ views: v.string(), version: v.number() }),
+  handler: async (ctx) => {
+    await assertAllowed(ctx);
+    return { views: VIEWS_VERSION, version: await version(ctx) };
+  },
+});
+
+/** Makes every device throw its copy away and fill again, and lets one that fell back to the live queries read its copy again. */
 export const raiseVersion = internalMutation({
   args: {},
   returns: v.number(),

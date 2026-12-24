@@ -110,4 +110,30 @@ describe("copy-start reactive singleton", () => {
       dom.window.close();
     }
   });
+
+  test("after a fall back, raising the copy version follows again what the screens still ask", () => {
+    let time = 0;
+    const timers: (() => void)[] = [];
+    const sbs = createSideBySide({ store: null, now: () => time, after: (_ms, run) => { timers.push(run); return () => undefined; }, flushAfterMs: 0, views: "page" });
+    const fake = makeFakeLink();
+    const runtime = createCopyRuntime(fake.link, sbs);
+    const question: Question = { ask: "conversations" };
+    const key = JSON.stringify(question);
+    const stop = runtime.subscribeFollow(key, () => undefined);
+    sbs.setServer({ views: "page", version: 1 });
+    sbs.compare({ key: "conversations", copyValue: [1], liveValue: [2], ready: true });
+    time += 11_000;
+    for (const run of timers) run();
+    expect(runtime.isFallenBack()).toBe(true);
+    expect(fake.followerCount()).toBe(0);
+
+    sbs.setServer({ views: "page", version: 2 });
+    expect(runtime.isFallenBack()).toBe(false);
+    expect(fake.followerCount()).toBe(1);
+    fake.emitAnswer(question, { value: [2], complete: true });
+    expect(runtime.getFollow(key)).toEqual({ value: [2], complete: true });
+    stop();
+    expect(fake.followerCount()).toBe(0);
+    runtime.dispose();
+  });
 });

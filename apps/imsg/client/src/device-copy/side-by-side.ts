@@ -6,6 +6,8 @@
  * one-way hashed conversation IDs — never message text, names, handles, or raw IDs.
  */
 
+import { VIEWS_VERSION } from "../../../../../convex/comma/viewsVersion";
+
 export const SIDE_BY_SIDE_KEY = "comma.sideBySide.v1";
 export const LONG_DIFF_MS = 10_000;
 const KEEP_DAYS = 45;
@@ -23,9 +25,19 @@ export interface SideBySideDay {
   fallenBackAt?: number;
 }
 
+/** What the server says about itself in `comma/copy:terms`. */
+export interface ServerTerms {
+  /** Which view code answers there (convex/comma/viewsVersion.ts). */
+  views: string;
+  /** The copy version. An operator raises it to make every device fill again. */
+  version: number;
+}
+
 export interface SideBySideRecord {
   version: 1;
   fallenBackAt?: number;
+  /** The copy version at the fall back. A higher one lets this device read its copy again. */
+  fallenBackVersion?: number;
   days: Record<string, SideBySideDay>;
 }
 
@@ -59,6 +71,12 @@ export interface SideBySide {
   subscribe(listener: () => void): () => void;
   plantDifference(key: string | null): void;
   clearFallback(): void;
+  /**
+   * What the server last said about itself, or null when it cannot say, because it is older than this page.
+   * A server running other view code answers differently without the copy being wrong: a difference is still
+   * corrected on screen, but not counted, and it does not end the use of the copy.
+   */
+  setServer(terms: ServerTerms | null): void;
   flush(): void;
   readRecord(): SideBySideRecord;
 }
@@ -72,6 +90,8 @@ export interface SideBySideDeps {
   flushAfterMs?: number;
   /** Optional hook returning true when a difference should be planted for `key`. */
   plantedDiff?: (key: string) => boolean;
+  /** The view code in this page. */
+  views?: string;
 }
 
 /** Deterministic 64-bit hex hash (two independent 32-bit FNV-1a lanes). Never reversible to a raw ID. */
@@ -174,6 +194,9 @@ export function createSideBySide(deps: SideBySideDeps = {}): SideBySide {
   let record = parseRecord(store);
   let fallenBack = record.fallenBackAt !== undefined;
   let plantedKey: string | null = null;
+  const views = deps.views ?? VIEWS_VERSION;
+  let server: ServerTerms | null = null;
+  let sameViews = true;
   let dirty = false;
   let cancelFlush: (() => void) | null = null;
 
@@ -205,7 +228,13 @@ export function createSideBySide(deps: SideBySideDeps = {}): SideBySide {
     dirty = false;
     if (!store) return;
     const kept = Object.entries(record.days).sort(([a], [b]) => b.localeCompare(a)).slice(0, KEEP_DAYS);
-    record = { version: 1, ...(record.fallenBackAt !== undefined ? { fallenBackAt: record.fallenBackAt } : {}), days: Object.fromEntries(kept) };
+    const { fallenBackAt, fallenBackVersion } = record;
+    record = {
+      version: 1,
+      ...(fallenBackAt !== undefined ? { fallenBackAt } : {}),
+      ...(fallenBackVersion !== undefined ? { fallenBackVersion } : {}),
+      days: Object.fromEntries(kept),
+    };
     try {
       store.setItem(SIDE_BY_SIDE_KEY, JSON.stringify(record));
     } catch {
@@ -254,6 +283,7 @@ export function createSideBySide(deps: SideBySideDeps = {}): SideBySide {
     day.longDiffs++;
     day.fallenBackAt = at;
     record.fallenBackAt = at;
+    if (server) record.fallenBackVersion = server.version;
     fallenBack = true;
     for (const entry of activeDiffs.values()) entry.cancel();
     activeDiffs.clear();
@@ -272,6 +302,15 @@ export function createSideBySide(deps: SideBySideDeps = {}): SideBySide {
     activeDiffs.clear();
   };
 
+  const clearFallback = () => {
+    cancelAllActive();
+    fallenBack = false;
+    delete record.fallenBackAt;
+    delete record.fallenBackVersion;
+    persistNow();
+    notify();
+  };
+
   return {
     compare({ key, conversationIds, platforms, copyValue, liveValue, ready }: CompareInput): CompareResult {
       if (fallenBack) return { useCopy: false, differed: false, fallenBack: true };
@@ -288,6 +327,7 @@ export function createSideBySide(deps: SideBySideDeps = {}): SideBySide {
       const copyJson = canonicalCompareJson(copyValue);
       const liveJson = canonicalCompareJson(liveValue);
       const equal = !planted && copyJson === liveJson;
+      if (!sameViews) return { useCopy: equal, differed: !equal, fallenBack: false };
       const sig = `${planted ? "P" : "E"}:${copyJson}\0${liveJson}`;
       const isNewSample = lastSignature.get(key) !== sig;
       if (isNewSample) {
@@ -354,12 +394,20 @@ export function createSideBySide(deps: SideBySideDeps = {}): SideBySide {
       notify();
     },
 
-    clearFallback(): void {
-      cancelAllActive();
-      fallenBack = false;
-      delete record.fallenBackAt;
-      persistNow();
-      notify();
+    clearFallback,
+
+    setServer(terms: ServerTerms | null): void {
+      server = terms;
+      sameViews = terms?.views === views;
+      if (!sameViews) {
+        cancelAllActive();
+        lastSignature.clear();
+      }
+      if (!terms || !fallenBack) return;
+      if (record.fallenBackVersion === undefined) {
+        record.fallenBackVersion = terms.version;
+        persistNow();
+      } else if (terms.version > record.fallenBackVersion) clearFallback();
     },
 
     flush(): void {

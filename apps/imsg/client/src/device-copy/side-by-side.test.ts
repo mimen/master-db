@@ -221,4 +221,80 @@ describe("side-by-side comparator", () => {
     clock.advance(20_000);
     expect(sbs.isFallenBack()).toBe(false);
   });
+
+  const differ = { key: "conversations", copyValue: [{ _id: "c1", unreadCount: 1 }], liveValue: [{ _id: "c1", unreadCount: 0 }], ready: true };
+
+  test("a server running other view code is corrected on screen but never counted or taken for a fault", () => {
+    const store = memoryStore();
+    const clock = fakeClock();
+    const sbs = createSideBySide({ store, now: clock.now, after: clock.after, flushAfterMs: 0, views: "page" });
+    sbs.setServer({ views: "page", version: 3 });
+    // Convex is pushed first: its rows arrive, and then the word that it changed.
+    expect(sbs.compare(differ)).toMatchObject({ useCopy: false, differed: true });
+    sbs.setServer({ views: "newer", version: 3 });
+    const before = store.raw();
+    clock.advance(LONG_DIFF_MS * 60);
+    expect(sbs.compare(differ)).toEqual({ useCopy: false, differed: true, fallenBack: false });
+    expect(sbs.compare({ ...differ, liveValue: differ.copyValue })).toEqual({ useCopy: true, differed: false, fallenBack: false });
+    expect(sbs.isFallenBack()).toBe(false);
+    expect(store.raw()).toBe(before);
+
+    // An older server that cannot say what it runs is treated the same way.
+    sbs.setServer(null);
+    sbs.compare(differ);
+    clock.advance(LONG_DIFF_MS * 2);
+    expect(sbs.isFallenBack()).toBe(false);
+
+    // On the same code again, a lasting difference is a fault again.
+    sbs.setServer({ views: "page", version: 3 });
+    sbs.compare(differ);
+    clock.advance(LONG_DIFF_MS + 100);
+    expect(sbs.isFallenBack()).toBe(true);
+  });
+
+  test("before the server has said anything, a lasting difference still ends the use of the copy", () => {
+    const clock = fakeClock();
+    const sbs = createSideBySide({ store: null, now: clock.now, after: clock.after, flushAfterMs: 0 });
+    sbs.compare(differ);
+    clock.advance(LONG_DIFF_MS + 100);
+    expect(sbs.isFallenBack()).toBe(true);
+  });
+
+  test("a fallen back device reads its copy again only when the copy version is raised, reloads included", () => {
+    const store = memoryStore();
+    const clock = fakeClock();
+    const open = () => createSideBySide({ store, now: clock.now, after: clock.after, flushAfterMs: 0, views: "page" });
+    const first = open();
+    first.setServer({ views: "page", version: 3 });
+    first.compare(differ);
+    clock.advance(LONG_DIFF_MS + 100);
+    expect(first.isFallenBack()).toBe(true);
+    first.setServer({ views: "page", version: 3 });
+    expect(first.isFallenBack()).toBe(true);
+
+    const second = open();
+    second.setServer({ views: "newer", version: 3 });
+    expect(second.isFallenBack()).toBe(true);
+    let told = 0;
+    second.subscribe(() => { told++; });
+    second.setServer({ views: "newer", version: 4 });
+    expect(second.isFallenBack()).toBe(false);
+    expect(told).toBe(1);
+    expect(open().isFallenBack()).toBe(false);
+    const day = Object.values((JSON.parse(store.raw()!) as SideBySideRecord).days)[0]!;
+    expect(day.longDiffs, "the day it fell back stays on record").toBe(1);
+    expect(day.fallenBackAt).toBeTypeOf("number");
+  });
+
+  test("a device that fell back before hearing the version waits for the next raise", () => {
+    const store = memoryStore();
+    const clock = fakeClock();
+    const sbs = createSideBySide({ store, now: clock.now, after: clock.after, flushAfterMs: 0, views: "page" });
+    sbs.compare(differ);
+    clock.advance(LONG_DIFF_MS + 100);
+    sbs.setServer({ views: "page", version: 7 });
+    expect(sbs.isFallenBack()).toBe(true);
+    sbs.setServer({ views: "page", version: 8 });
+    expect(sbs.isFallenBack()).toBe(false);
+  });
 });
