@@ -3569,7 +3569,7 @@ export declare const api: {
       searchPeople: FunctionReference<
         "query",
         "public",
-        { key?: string; name: string },
+        { key?: string; limit?: number; name: string },
         any
       >;
       topLinkedPeople: FunctionReference<

@@ -1,6 +1,7 @@
 import { convexTest, type TestConvex } from "convex-test";
 import { beforeEach, describe, expect, test } from "vitest";
 
+import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
@@ -383,5 +384,45 @@ describe("group CRM belongs to the conversation", () => {
     const t = convexTest(schema, modules);
     await expect(t.mutation(setChatFavoriteRef, { key: TEST_KEY, chatGuid: "iMessage;+;nowhere", is_favorite: true }))
       .rejects.toThrow("No conversation");
+  });
+
+  test("Slack and Gmail group conversations without primaryChatGuid support favorite, priority, tags, and chatCrm", async () => {
+    const t = convexTest(schema, modules);
+    const slackGroup = await t.run((ctx) =>
+      ctx.db.insert("comma_conversations", {
+        platform: "slack",
+        conversationKey: "channel:C123",
+        chatGuids: [],
+        isGroup: true,
+        displayName: "#general",
+        participants: [],
+        lastMessageAt: 1000,
+        isSpam: false,
+        hasGroupPhoto: false,
+        updatedAt: 1000,
+      }),
+    );
+    await t.mutation(setChatFavoriteRef, { key: TEST_KEY, conversationId: slackGroup, is_favorite: true });
+    await t.mutation(setChatPriorityRef, { key: TEST_KEY, conversationId: slackGroup, priority: 1 });
+    await t.mutation(addChatTagRef, { key: TEST_KEY, conversationId: slackGroup, tag: "ops" });
+
+    const byId = await t.query(api.identity.queries.chatCrm, { key: TEST_KEY, conversationIds: [slackGroup] });
+    expect(byId[slackGroup]).toEqual({ is_favorite: true, priority: 1, tags: ["ops"], events: [] });
+    // Unfiltered full-scan skips rows with no iMessage chat_guid rather than crashing.
+    expect(await t.query(api.identity.queries.chatCrm, { key: TEST_KEY })).toEqual({});
+  });
+
+  test("rejects tombstoned people on all person CRM mutations and rejects NaN priority", async () => {
+    const t = convexTest(schema, modules);
+    const keep = await seedPerson(t);
+    const gone = await seedPerson(t);
+    await t.run((ctx) => ctx.db.patch(gone, { merged_into: keep }));
+
+    expect(() => clampPriority(Number.NaN)).toThrow("Priority must be a number");
+    await expect(t.mutation(setFavoriteRef, { key: TEST_KEY, personId: gone, is_favorite: true })).rejects.toThrow("Person not found");
+    await expect(t.mutation(setPriorityRef, { key: TEST_KEY, personId: gone, priority: 2 })).rejects.toThrow("Person not found");
+    await expect(t.mutation(addTagRef, { key: TEST_KEY, personId: gone, tag: "vip" })).rejects.toThrow("Person not found");
+    await expect(t.mutation(removeTagRef, { key: TEST_KEY, personId: gone, tag: "vip" })).rejects.toThrow("Person not found");
+    await expect(t.mutation(api.identity.crm.setNotes, { key: TEST_KEY, personId: gone, notes: "hi" })).rejects.toThrow("Person not found");
   });
 });

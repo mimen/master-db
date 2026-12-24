@@ -138,4 +138,18 @@ describe("two cards merged into one", () => {
     await sync(t, [{ ...other, emails: ["office@example.test"] }, bob]);
     expect((await people(t)).filter((p) => p.merged_into)).toEqual([]);
   });
+
+  test("malformed JSON shapes return HTTP 400 instead of crashing with 500", async () => {
+    const t = convexTest(schema, modules);
+    const post = (body: unknown) =>
+      t.fetch("/identity/ingest-contacts", {
+        method: "POST",
+        headers: { Authorization: "Bearer test-secret", "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await post(null)).status).toBe(400);
+    expect((await post({ source: 123, contacts: [] })).status).toBe(400);
+    expect((await post({ source: "apple_contact", complete: true, contacts: [{ display_name: "Bad" }] })).status).toBe(400);
+    expect((await post({ source: "apple_contact", contacts: [{ phones: [], emails: [], img_url: "data:image/png;base64,abc" }] })).status).toBe(400);
+  });
 });

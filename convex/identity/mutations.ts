@@ -1,8 +1,10 @@
 import { v } from "convex/values";
 
-import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
+import { normalizeEmail, normalizePhone, parseHandle } from "../../apps/imsg/shared/address";
 import { mutation } from "../comma/changeLog";
+import { normalizedAddress } from "../comma/personLookup";
 
+import { RECORD_ID } from "./canonicalContacts";
 import { ingestOneCard } from "./ingestContacts";
 import { recomputePersonAggregates } from "./internal";
 import { requireIdentityAccess } from "./key";
@@ -63,8 +65,11 @@ export const createPerson = mutation({
   handler: async (ctx, { key, handle, display_name, first_name, last_name, nickname, organization }) => {
     await requireIdentityAccess(ctx, key);
     const trimmed = handle.trim();
-    const normalized = normalizePhone(trimmed) || normalizeEmail(trimmed) || trimmed;
-    const kind: "phone" | "email" = normalizePhone(trimmed) ? "phone" : "email";
+    const parsed = parseHandle(trimmed);
+    const normalized = normalizedAddress(trimmed);
+    if (!normalized) throw new Error("Enter a phone number or email");
+    const kind =
+      parsed?.kind === "slack" ? "slack" : parsed?.kind === "phone" && normalizePhone(parsed.address) ? "phone" : "email";
 
     const trimmedFirst = trimOrUndefined(first_name);
     const trimmedLast = trimOrUndefined(last_name);
@@ -193,6 +198,7 @@ export const addPersonFromAirtable = mutation({
   },
   handler: async (ctx, { key, record_id, display_name, first_name, last_name, phone, email, phones, emails }) => {
     await requireIdentityAccess(ctx, key);
+    if (!RECORD_ID.test(record_id)) throw new Error("Invalid Airtable record id");
     const result = await ingestOneCard(
       ctx,
       "airtable_human",
@@ -248,26 +254,33 @@ export const renamePerson = mutation({
   handler: async (ctx, { key, personId, display_name, first_name, last_name, nickname, organization }) => {
     await requireIdentityAccess(ctx, key);
     const person = await ctx.db.get(personId);
-    if (!person) throw new Error("Person not found");
+    if (!person || person.merged_into) throw new Error("Person not found");
 
     const trimmedFirst = trimOrUndefined(first_name);
     const trimmedLast = trimOrUndefined(last_name);
     const trimmedNickname = trimOrUndefined(nickname);
     const trimmedOrg = trimOrUndefined(organization);
 
+    const nextFirst = first_name !== undefined ? trimmedFirst : person.first_name;
+    const nextLast = last_name !== undefined ? trimmedLast : person.last_name;
+
     let nextDisplay: string | undefined;
     if (display_name !== undefined) {
       const trimmedDisplay = display_name.trim();
       if (!trimmedDisplay) throw new Error("Name can't be empty");
       nextDisplay = trimmedDisplay;
+    } else if (first_name !== undefined || last_name !== undefined) {
+      nextDisplay = deriveDisplayName(nextFirst, nextLast) ?? person.display_name;
     } else {
-      nextDisplay = deriveDisplayName(trimmedFirst, trimmedLast) ?? person.display_name;
+      nextDisplay = person.display_name;
     }
 
+    const touchedName =
+      display_name !== undefined || first_name !== undefined || last_name !== undefined || nickname !== undefined;
     const now = new Date().toISOString();
     await ctx.db.patch(personId, {
       display_name: nextDisplay,
-      display_name_locked: true,
+      ...(touchedName ? { display_name_locked: true } : {}),
       ...(first_name !== undefined ? { first_name: trimmedFirst } : {}),
       ...(last_name !== undefined ? { last_name: trimmedLast } : {}),
       ...(nickname !== undefined ? { nickname: trimmedNickname } : {}),
@@ -288,9 +301,9 @@ export const setPrimaryHandle = mutation({
   handler: async (ctx, { key, personId, handle }) => {
     await requireIdentityAccess(ctx, key);
     const person = await ctx.db.get(personId);
-    if (!person) throw new Error("Person not found");
-    const normalized = normalizePhone(handle) || normalizeEmail(handle) || handle.trim();
-    if (!reachableHandles(person).includes(normalized)) throw new Error("Handle doesn't belong to this person");
+    if (!person || person.merged_into) throw new Error("Person not found");
+    const normalized = normalizedAddress(handle);
+    if (!normalized || !reachableHandles(person).includes(normalized)) throw new Error("Handle doesn't belong to this person");
     if (person.primary_handle === normalized) return;
     await ctx.db.patch(personId, { primary_handle: normalized, updated_at: new Date().toISOString() });
   },
@@ -307,8 +320,10 @@ export const addHandle = mutation({
     const person = await ctx.db.get(personId);
     if (!person || person.merged_into) throw new Error("Person not found");
     const trimmed = handle.trim();
-    const phone = normalizePhone(trimmed);
-    const normalized = phone || normalizeEmail(trimmed);
+    const parsed = parseHandle(trimmed);
+    const phone = parsed?.kind === "phone" ? normalizePhone(parsed.address) : "";
+    const email = parsed?.kind === "email" ? normalizeEmail(parsed.address) : "";
+    const normalized = phone || email;
     if (!normalized) throw new Error("Enter a phone number or email");
 
     const rows = await ctx.db
@@ -382,10 +397,24 @@ export const mergePeople = mutation({
 
     const priorities = [keep.priority, gone.priority].filter((p): p is number => typeof p === "number");
     const notes = [keep.notes?.trim(), gone.notes?.trim()].filter(Boolean).join("\n\n");
+    const keepHasName = Boolean(keep.display_name || keep.first_name || keep.last_name || keep.nickname);
+    const combinedNotDup = [...new Set([...(keep.not_duplicate_of ?? []), ...(gone.not_duplicate_of ?? [])])]
+      .filter((id) => id !== keepId && id !== mergeId);
+    for (const peerId of gone.not_duplicate_of ?? []) {
+      if (peerId === keepId || peerId === mergeId) continue;
+      const peer = await ctx.db.get(peerId);
+      if (!peer || peer.merged_into) continue;
+      const updated = [...new Set((peer.not_duplicate_of ?? []).map((id) => (id === mergeId ? keepId : id)))];
+      await ctx.db.patch(peerId, { not_duplicate_of: updated, updated_at: now });
+    }
+    for (const prior of await ctx.db.query("people").withIndex("by_merged_into", (q) => q.eq("merged_into", mergeId)).collect()) {
+      await ctx.db.patch(prior._id, { merged_into: keepId, updated_at: now });
+    }
     await ctx.db.patch(keepId, {
-      // Lock the kept name so the next sync can't swap in the merged person's.
-      display_name_locked: true,
+      // Lock the kept name so the next sync can't swap in the merged person's — only if keep actually has a name.
+      ...(keepHasName ? { display_name_locked: true } : {}),
       organization: keep.organization ?? gone.organization,
+      vault_entity: keep.vault_entity ?? gone.vault_entity,
       is_favorite: keep.is_favorite || gone.is_favorite || undefined,
       ...(priorities.length > 0 ? { priority: Math.min(...priorities) } : {}),
       ...(notes && notes !== keep.notes ? { notes, notes_updated_at: now } : {}),
@@ -394,7 +423,7 @@ export const mergePeople = mutation({
         ? { photoStorageId: gone.photoStorageId, ...(gone.photoHash ? { photoHash: gone.photoHash } : {}) }
         : {}),
       ...(!keep.avatar_url && gone.avatar_url ? { avatar_url: gone.avatar_url } : {}),
-      not_duplicate_of: keep.not_duplicate_of?.filter((id) => id !== mergeId),
+      not_duplicate_of: combinedNotDup.length > 0 || keep.not_duplicate_of ? combinedNotDup : undefined,
       updated_at: now,
     });
     await ctx.db.patch(mergeId, { merged_into: keepId, updated_at: now });
@@ -409,13 +438,14 @@ export const markNotDuplicate = mutation({
   handler: async (ctx, { key, personId, otherId }) => {
     await requireIdentityAccess(ctx, key);
     if (personId === otherId) return;
+    const first = await ctx.db.get(personId);
+    const second = await ctx.db.get(otherId);
+    if (!first || first.merged_into || !second || second.merged_into) throw new Error("Person not found");
     const now = new Date().toISOString();
-    for (const [self, other] of [[personId, otherId], [otherId, personId]] as const) {
-      const person = await ctx.db.get(self);
-      if (!person) throw new Error("Person not found");
+    for (const [person, other] of [[first, otherId], [second, personId]] as const) {
       const current = person.not_duplicate_of ?? [];
       if (current.includes(other)) continue;
-      await ctx.db.patch(self, { not_duplicate_of: [...current, other], updated_at: now });
+      await ctx.db.patch(person._id, { not_duplicate_of: [...current, other], updated_at: now });
     }
   },
 });

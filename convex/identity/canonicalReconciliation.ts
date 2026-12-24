@@ -1,6 +1,5 @@
 import { v } from "convex/values";
 
-import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
 import type { Id } from "../_generated/dataModel";
 import { internalQuery } from "../_generated/server";
 import { internalMutation } from "../comma/changeLog";
@@ -75,9 +74,12 @@ export const reconcileBatch = internalMutation({
           validated.add(ingested.personId);
         } else if (ingested.outcome === "skipped_no_match") result.skippedNoMatch++;
       }
-      const keys = new Set([...card.phones.map((value) => `phone:${normalizePhone(value)}`), ...card.emails.map((value) => `email:${normalizeEmail(value)}`)]);
+      const values = new Set([
+        ...card.phones.filter(Boolean).map((value) => `phone:${value}`),
+        ...card.emails.filter(Boolean).map((value) => `email:${value}`),
+      ]);
       for (const row of prior) {
-        if (card.canonicalHumanId === card.humanId && keys.has(`${row.kind}:${row.normalized}`)) continue;
+        if (card.canonicalHumanId === card.humanId && values.has(`${row.kind}:${row.value}`)) continue;
         await ctx.db.delete(row._id);
         if (row.person_id) affected.add(row.person_id);
         result.identitiesRemoved++;

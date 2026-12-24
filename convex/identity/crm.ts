@@ -36,6 +36,7 @@ import { requireIdentityAccess } from "./key";
  * input is clamped/rounded into range rather than rejected, so a slightly
  * malformed client call degrades gracefully instead of throwing. */
 export function clampPriority(n: number): number {
+  if (Number.isNaN(n)) throw new Error("Priority must be a number");
   return Math.min(5, Math.max(1, Math.round(n)));
 }
 
@@ -49,7 +50,7 @@ export const setFavorite = mutation({
   handler: async (ctx, { key, personId, is_favorite }) => {
     await requireIdentityAccess(ctx, key);
     const person = await ctx.db.get(personId);
-    if (!person) throw new Error("Person not found");
+    if (!person || person.merged_into) throw new Error("Person not found");
 
     const current = person.is_favorite ?? false;
     if (current === is_favorite) return;
@@ -71,7 +72,7 @@ export const setPriority = mutation({
   handler: async (ctx, { key, personId, priority }) => {
     await requireIdentityAccess(ctx, key);
     const person = await ctx.db.get(personId);
-    if (!person) throw new Error("Person not found");
+    if (!person || person.merged_into) throw new Error("Person not found");
 
     const next = priority == null ? undefined : clampPriority(priority);
     if (person.priority === next) return;
@@ -88,7 +89,7 @@ export const addTag = mutation({
   handler: async (ctx, { key, personId, tag }) => {
     await requireIdentityAccess(ctx, key);
     const person = await ctx.db.get(personId);
-    if (!person) throw new Error("Person not found");
+    if (!person || person.merged_into) throw new Error("Person not found");
     await addTagRow(ctx, { person_id: personId }, tag);
   },
 });
@@ -100,7 +101,7 @@ export const removeTag = mutation({
   handler: async (ctx, { key, personId, tag }) => {
     await requireIdentityAccess(ctx, key);
     const person = await ctx.db.get(personId);
-    if (!person) throw new Error("Person not found");
+    if (!person || person.merged_into) throw new Error("Person not found");
     await removeTagRow(ctx, { person_id: personId }, tag);
   },
 });
@@ -111,7 +112,7 @@ export const setNotes = mutation({
   handler: async (ctx, { key, personId, notes }) => {
     await requireIdentityAccess(ctx, key);
     const person = await ctx.db.get(personId);
-    if (!person) throw new Error("Person not found");
+    if (!person || person.merged_into) throw new Error("Person not found");
     const next = notes.trim() || undefined;
     if ((person.notes ?? undefined) === next) return;
     const now = new Date().toISOString();
