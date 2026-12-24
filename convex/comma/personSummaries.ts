@@ -173,6 +173,7 @@ export const get = query({
     const rows = (await Promise.all([...ids].map((id) => ctx.db.get(id)))).filter((row): row is Doc<"comma_conversations"> => row !== null);
     const open = [];
     for (const row of rows) {
+      if (!speaksForPerson(row)) continue;
       const state = await ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", row._id)).unique();
       const { flags } = conversationFlags(ruledOf(row), state ?? undefined, row.lastMessage ?? null, row.lastMessageAt, unreadOf(row));
       if (flags.unresponded || flags.waiting) open.push({ row, state: flags.unresponded ? "needsYou" as const : "waiting" as const });

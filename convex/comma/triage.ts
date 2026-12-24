@@ -130,11 +130,13 @@ export async function settleConversation(ctx: MutationCtx, conversationId: Conve
   if (!last) throw new ConvexError("chat has no last message");
   if (anchor !== undefined && anchor !== last.guid && !(await sameSend(ctx, conversation, anchor, last.guid))) throw new ConvexError("latest message changed");
   const mention = (await stateOf(ctx, conversationId))?.mentionAnchor;
+  const mentionDismiss = conversation.slack?.inChannel ? mention : undefined;
   await writeState(ctx, conversationId, {
+    ...(mentionDismiss ? { dismissedUnrespondedGuid: mentionDismiss } : {}),
     ...(last.isFromMe ? { dismissedWaitingGuid: last.guid } : { dismissedUnrespondedGuid: mention ?? last.guid }),
     ...await handledDeferrals(ctx, conversationId),
   });
-  if (source.by === "user" || !source.quiet) await logClear(ctx, conversationId, last.guid, "dismiss", Date.now());
+  if (source.by === "user" || !source.quiet) await logClear(ctx, conversationId, mentionDismiss ?? last.guid, "dismiss", Date.now());
   await settleConversationChats(ctx, conversationId);
   return await writeBack(ctx, conversation, source, { kind: "archive", anchor: last.guid });
 }

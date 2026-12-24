@@ -2,7 +2,7 @@ import { makeFunctionReference } from "convex/server";
 import { v } from "convex/values";
 
 import { conversationFlags } from "../../apps/imsg/shared/chat-state";
-import { todayCandidateState, todayWindow } from "../../apps/imsg/shared/today";
+import { TODAY_TIME_ZONE, todayCandidateState, todayWindow } from "../../apps/imsg/shared/today";
 import type { Doc, Id } from "../_generated/dataModel";
 import { query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
@@ -56,8 +56,9 @@ export const get = query({
     await assertAllowed(ctx);
     const row = await rowFor(ctx, day);
     if (!row) return null;
+    const nextDayStart = todayWindow(row.dayStart + 26 * 3_600_000).start;
     const events = await ctx.db.query("comma_triage_events")
-      .withIndex("by_clearedAt", (q) => q.gte("clearedAt", row.dayStart))
+      .withIndex("by_clearedAt", (q) => q.gte("clearedAt", row.dayStart).lt("clearedAt", nextDayStart))
       .collect();
     const latest = new Map<Id<"comma_conversations">, number>();
     for (const event of events) latest.set(event.conversationId, Math.max(latest.get(event.conversationId) ?? 0, event.clearedAt));
@@ -95,12 +96,14 @@ export const pendingBuild = query({
 
 // Ingest routes. They are mutations because the ingest route runs mutations.
 
-const MORNING_MS = 7 * 3_600_000;
+const laHour = new Intl.DateTimeFormat("en-US", { timeZone: TODAY_TIME_ZONE, hour: "2-digit", hourCycle: "h23" });
 
-/** A build Milad ran before 7:00 AM is overnight work, so the morning build still runs, once. */
-function builtOvernight(run: TodayRun, dayStart: number): boolean {
+/** A build Milad ran before 7:00 AM LA wall clock is overnight work, so the morning build still runs, once. */
+function builtOvernight(run: TodayRun, day: string): boolean {
   const endedAt = run.status === "done" ? run.finishedAt : run.status === "failed" ? run.failedAt : Infinity;
-  return run.source === "user" && endedAt < dayStart + MORNING_MS;
+  if (run.source !== "user" || !Number.isFinite(endedAt)) return false;
+  const ended = todayWindow(endedAt);
+  return ended.day < day || (ended.day === day && Number(laHour.format(endedAt)) < 7);
 }
 
 /** The 7:00 AM trigger, an Update. Requests when the day has no build yet, or only an overnight one; every call returns the current run. */
@@ -110,7 +113,7 @@ export const todaySchedule = internalMutation({
   handler: async (ctx, { day, dayStart }) => {
     assertDay(day, dayStart);
     const row = await rowFor(ctx, day);
-    return row && !builtOvernight(row.run, dayStart) ? row.run : await request(ctx, day, dayStart, "schedule", "update");
+    return row && !builtOvernight(row.run, day) ? row.run : await request(ctx, day, dayStart, "schedule", "update");
   },
 });
 

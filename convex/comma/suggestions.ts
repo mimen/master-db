@@ -16,6 +16,27 @@ import { resolveConversationNames } from "./names";
 const suggestionModel = commandSuggestions.fields.selectedModel;
 
 const CLEAR_KEY = "suggestion_learning_cleared";
+const CLEAR_BATCH = 500;
+const clearBatchRef = makeFunctionReference<"mutation", { clearedAt: number }, null>("comma/suggestions:clearBatch");
+
+export const clearBatch = internalMutation({
+  args: { clearedAt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { clearedAt }) => {
+    const batch = await ctx.db.query("comma_suggestions").take(CLEAR_BATCH);
+    let deleted = 0;
+    for (const shelf of batch) {
+      if (shelf.createdAt <= clearedAt) {
+        await ctx.db.delete(shelf._id);
+        deleted++;
+      }
+    }
+    if (batch.length === CLEAR_BATCH && deleted > 0) {
+      await ctx.scheduler.runAfter(0, clearBatchRef, { clearedAt });
+    }
+    return null;
+  },
+});
 
 export const shelfUpdate = v.union(
   v.object({
@@ -34,10 +55,12 @@ export const publish = internalMutation({
       .withIndex("by_key", (q) => q.eq("key", CLEAR_KEY)).unique();
     if (update.kind === "clear") {
       if (cleared?.cursor === update.clientKey) return true;
-      for (const shelf of await ctx.db.query("comma_suggestions").collect()) await ctx.db.delete(shelf._id);
+      const batch = await ctx.db.query("comma_suggestions").take(CLEAR_BATCH);
+      for (const shelf of batch) await ctx.db.delete(shelf._id);
       const row = { key: CLEAR_KEY, cursor: update.clientKey, lastEventAt: update.clearedAt, updatedAt: Date.now() };
       if (cleared) await ctx.db.replace(cleared._id, row);
       else await ctx.db.insert("comma_sync_state", row);
+      if (batch.length === CLEAR_BATCH) await ctx.scheduler.runAfter(0, clearBatchRef, { clearedAt: update.clearedAt });
       return true;
     }
     const { model, conversationId, suggestions, startedAt } = update;

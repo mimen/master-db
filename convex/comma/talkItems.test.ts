@@ -278,6 +278,21 @@ test("upsert by personId for a person with a DM sets writtenTo to their newest D
   expect(await w.as.query(api.comma.talkItems.listOpenPeople, {})).toEqual([]);
 });
 
+test("forConversation still returns new open items after more than 100 closed items exist for the same person", async () => {
+  const w = await world();
+  await w.t.run(async (ctx) => {
+    for (let i = 0; i < 105; i++) {
+      await ctx.db.insert("comma_talk_items", {
+        bot: "uw27", itemId: `closed-${i}`, personId: w.personId, why: `done ${i}`,
+        doneAt: 1000 + i, doneBy: "milad", updatedAt: 1000 + i,
+      });
+    }
+  });
+  await w.upsert("OPEN-106", { personId: w.personId }, { due: "2026-12-29" });
+  const strip = await w.as.query(api.comma.talkItems.forConversation, { conversationId: w.ids.alexEmail });
+  expect(strip.items.map((item) => item.itemId)).toEqual(["OPEN-106"]);
+});
+
 test("creating a DM conversation later moves a person-only talk item from listOpenPeople to listOpen and forConversation", async () => {
   const w = await world();
   const JORDAN = "+15550005555";

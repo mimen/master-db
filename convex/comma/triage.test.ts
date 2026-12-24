@@ -390,4 +390,38 @@ describe("Today's clear log", () => {
     const cleared = (await as.query(api.comma.today.get, { day }))?.cleared.map((row) => row.conversationId);
     expect(cleared?.sort()).toEqual([c, other].sort());
   });
+
+  test("Slack channel thread settle logs mentionAnchor so unsettle cleans Today's clear log, and clears mentions past a failed send", async () => {
+    const { t, as } = await setup();
+    const thread = await t.run(async (ctx) => {
+      const accountId = await ctx.db.insert("comma_accounts", {
+        platform: "slack", externalId: "T1", label: "Team", selfHandles: ["slack:U0"], health: "ok", createdAt: 1,
+      });
+      const convId = await ctx.db.insert("comma_conversations", {
+        platform: "slack", accountId, conversationKey: "th:C1:100.000", kind: "thread",
+        slack: { channel: "C1", threadTs: "100.000", inChannel: true },
+        displayName: "#ops", isGroup: true, participants: [],
+        lastMessageAt: 200, isSpam: false, hasGroupPhoto: false, updatedAt: 200,
+        lastMessage: { guid: "C1:200.000", text: "later chatter", dateCreated: 200, isFromMe: false, senderName: null, hasAttachments: false },
+      });
+      await ctx.db.insert("comma_conversation_state", {
+        conversationId: convId, mentionAnchor: "C1:100.000", mutedUnresponded: false, markedUnread: false, pinned: false, readAt: 0, updatedAt: 200,
+      });
+      return convId;
+    });
+
+    await as.mutation(api.comma.triage.settle, { conversationId: thread });
+    const eventsAfterSettle = await t.run((ctx) => ctx.db.query("comma_triage_events").collect());
+    expect(eventsAfterSettle).toMatchObject([{ conversationId: thread, messageGuid: "C1:100.000", reason: "dismiss" }]);
+    await as.mutation(api.comma.triage.unsettle, { conversationId: thread });
+    expect(await t.run((ctx) => ctx.db.query("comma_triage_events").collect())).toEqual([]);
+
+    // When lastMessage is a failed outbound send, settle still dismisses the mentionAnchor.
+    await t.run((ctx) => ctx.db.patch(thread, {
+      lastMessage: { guid: "pending:k1", text: "failed reply", dateCreated: 300, isFromMe: true, senderName: null, hasAttachments: false, sendState: "failed" },
+    }));
+    await as.mutation(api.comma.triage.settle, { conversationId: thread });
+    const state = await t.run((ctx) => ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", thread)).unique());
+    expect(state).toMatchObject({ dismissedUnrespondedGuid: "C1:100.000", dismissedWaitingGuid: "pending:k1" });
+  });
 });

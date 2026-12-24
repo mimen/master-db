@@ -751,6 +751,8 @@ export const draftFields = {
   attachments: v.optional(v.array(draftAttachment)),
   /** The agent chat that wrote the draft; sending it settles that chat. */
   agentChatId: v.optional(v.id("comma_agent_chats")),
+  /** Pinned Gmail reply target captured when a T3 email card is prepared, so later replies never reroute Send. */
+  gmailTarget: v.optional(v.object({ replyToGuid: v.string(), to: v.array(v.string()), cc: v.array(v.string()) })),
 };
 
 /**

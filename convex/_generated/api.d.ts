@@ -8335,6 +8335,12 @@ export declare const internal: {
       >;
     };
     suggestions: {
+      clearBatch: FunctionReference<
+        "mutation",
+        "internal",
+        { clearedAt: number },
+        null
+      >;
       precompute: FunctionReference<
         "mutation",
         "internal",
@@ -8408,6 +8414,7 @@ export declare const internal: {
         "mutation",
         "internal",
         {
+          baseUpdatedAt?: number;
           clientKey?: string;
           conversationId: Id<"comma_conversations">;
           draftId: Id<"comma_drafts">;
@@ -8422,6 +8429,7 @@ export declare const internal: {
             };
             status: "existing";
           }
+        | { status: "changed"; text: string; updatedAt: number }
         | { status: "discarded" }
       >;
       history: FunctionReference<
@@ -8511,6 +8519,7 @@ export declare const internal: {
           clientKey: string;
           conversationId: Id<"comma_conversations">;
           draftId: Id<"comma_drafts">;
+          recipientAddress?: string;
           subject?: string;
           text: string;
         },
@@ -8567,6 +8576,7 @@ export declare const internal: {
         "mutation",
         "internal",
         {
+          baseUpdatedAt?: number;
           clientKey?: string;
           conversationId: Id<"comma_conversations">;
           draftId: Id<"comma_drafts">;
@@ -8582,6 +8592,7 @@ export declare const internal: {
             };
             status: "existing";
           }
+        | { status: "changed"; text: string; updatedAt: number }
         | { status: "saved"; updatedAt: number }
       >;
     };

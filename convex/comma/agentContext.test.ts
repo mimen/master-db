@@ -220,3 +220,109 @@ test("aiSentText reads the account's own sent texts newest first, counting rows 
   expect(await t.mutation(internal.comma.agentContext.aiSentText, { platform: "imessage" }), "a route without an account reads the only one's")
     .toEqual(["on it, doors at 9", "see you there", "stamped before accounts", "m3"]);
 });
+
+test("agentAttachment reads Slack and Gmail attachments using the conversation scope", async () => {
+  const { t } = await setup();
+  const { gmailThread, slackDm } = await t.run(async (ctx) => {
+    const gmailAccount = await ctx.db.insert("comma_accounts", {
+      platform: "gmail", externalId: "m@example.test", label: "m@example.test", selfHandles: ["m@example.test"], health: "ok", createdAt: 1,
+    });
+    const slackAccount = await ctx.db.insert("comma_accounts", {
+      platform: "slack", externalId: "T1", label: "Team", selfHandles: ["slack:U0"], health: "ok", createdAt: 1,
+    });
+    const gmailThread = await ctx.db.insert("comma_conversations", {
+      platform: "gmail", accountId: gmailAccount, conversationKey: "t:1", kind: "emailThread",
+      gmail: { threadId: "1", subject: "Deck", inInbox: true, bulk: false },
+      displayName: "Deck", isGroup: true, participants: [{ address: "a@example.test", name: null }],
+      lastMessageAt: 10, isSpam: false, hasGroupPhoto: false, updatedAt: 10,
+    });
+    const slackDm = await ctx.db.insert("comma_conversations", {
+      platform: "slack", accountId: slackAccount, conversationKey: "im:D1", kind: "dm",
+      slack: { channel: "D1" }, displayName: "Alex", isGroup: false, participants: [{ address: "slack:U1", name: null }],
+      lastMessageAt: 10, isSpam: false, hasGroupPhoto: false, updatedAt: 10,
+    });
+    const storageId = await ctx.storage.store(new Blob(["pdf"], { type: "application/pdf" }));
+    await ctx.db.insert("comma_messages", {
+      platform: "gmail", accountId: gmailAccount, guid: "gm-1", conversationId: gmailThread, dateCreated: 10,
+      isFromMe: false, text: "See deck", edited: false, retracted: false, isGroupEvent: false, mentions: [],
+      attachmentGuids: ["gm-att-1"], sourceVersion: 0,
+    });
+    await ctx.db.insert("comma_attachments", {
+      platform: "gmail", accountId: gmailAccount, guid: "gm-att-1", messageGuid: "gm-1", conversationId: gmailThread,
+      filename: "deck.pdf", mimeType: "application/pdf", originalStorageId: storageId,
+      isSticker: false, hideAttachment: false, sourceVersion: 0,
+    });
+    await ctx.db.insert("comma_messages", {
+      platform: "slack", accountId: slackAccount, guid: "C1:1.0", conversationId: slackDm, dateCreated: 10,
+      isFromMe: false, text: "Photo", edited: false, retracted: false, isGroupEvent: false, mentions: [],
+      attachmentGuids: ["F123"], sourceVersion: 0,
+    });
+    await ctx.db.insert("comma_attachments", {
+      platform: "slack", accountId: slackAccount, guid: "F123", messageGuid: "C1:1.0", conversationId: slackDm,
+      filename: "flyer.png", mimeType: "image/png", originalStorageId: storageId,
+      isSticker: false, hideAttachment: false, sourceVersion: 0,
+    });
+    return { gmailThread, slackDm };
+  });
+
+  expect(await t.mutation(internal.comma.agentContext.agentAttachment, { conversationId: gmailThread, guid: "gm-att-1" }))
+    .toMatchObject({ name: "deck.pdf", mime: "application/pdf", url: expect.any(String) });
+  expect(await t.mutation(internal.comma.agentContext.agentAttachment, { conversationId: slackDm, guid: "F123" }))
+    .toMatchObject({ name: "flyer.png", mime: "image/png", url: expect.any(String) });
+});
+
+test("agentContext and aiThread include a Slack thread's root message from its parent channel", async () => {
+  const { t } = await setup();
+  const threadId = await t.run(async (ctx) => {
+    const accountId = await ctx.db.insert("comma_accounts", {
+      platform: "slack", externalId: "T1", label: "Team", selfHandles: ["slack:U0"], health: "ok", createdAt: 1,
+    });
+    const channelId = await ctx.db.insert("comma_conversations", {
+      platform: "slack", accountId, conversationKey: "ch:C1", kind: "channel", slack: { channel: "C1" },
+      displayName: "#ops", isGroup: true, participants: [], lastMessageAt: 100, isSpam: false, hasGroupPhoto: false, updatedAt: 100,
+    });
+    const threadId = await ctx.db.insert("comma_conversations", {
+      platform: "slack", accountId, conversationKey: "th:C1:100.000", kind: "thread",
+      slack: { channel: "C1", threadTs: "100.000", inChannel: true },
+      displayName: "#ops", isGroup: true, participants: [{ address: "slack:U1", name: "Sam" }],
+      lastMessageAt: 200, isSpam: false, hasGroupPhoto: false, updatedAt: 200,
+    });
+    await ctx.db.insert("comma_messages", {
+      platform: "slack", accountId, guid: "C1:100.000", conversationId: channelId, dateCreated: 100,
+      isFromMe: false, sender: { address: "slack:U1", name: "Sam" }, text: "Can you confirm doors?",
+      edited: false, retracted: false, isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 0,
+    });
+    await ctx.db.insert("comma_messages", {
+      platform: "slack", accountId, guid: "C1:200.000", conversationId: threadId, dateCreated: 200,
+      isFromMe: false, sender: { address: "slack:U1", name: "Sam" }, text: "Need by 5pm",
+      edited: false, retracted: false, isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 0,
+    });
+    return threadId;
+  });
+
+  const ctxView = await t.mutation(internal.comma.agentContext.agentContext, { conversationId: threadId, limit: 10 });
+  expect(ctxView.messages.map((m) => m.text)).toEqual(["Can you confirm doors?", "Need by 5pm"]);
+  const deltaView = await t.mutation(internal.comma.agentContext.agentContext, { conversationId: threadId, sinceMessageAt: 150, limit: 10 });
+  expect(deltaView.messages.map((m) => m.text)).toEqual(["Need by 5pm"]);
+  const aiView = await t.mutation(internal.comma.agentContext.aiThread, { conversationId: threadId });
+  expect(aiView.messages.map((m) => m.text)).toEqual(["Can you confirm doors?", "Need by 5pm"]);
+});
+
+test("agentPersonContext throws Person not found instead of TypeError when merged_into points to a deleted person", async () => {
+  const { t, conversationId } = await setup();
+  const brokenId = await t.run(async (ctx) => {
+    const target = await ctx.db.insert("people", {
+      normalized_phones: [], normalized_emails: [], identity_count: 0, message_count: 0,
+      is_self: false, auto_clustered: false, created_at: "x", updated_at: "x",
+    });
+    const broken = await ctx.db.insert("people", {
+      merged_into: target, normalized_phones: [], normalized_emails: [], identity_count: 0, message_count: 0,
+      is_self: false, auto_clustered: false, created_at: "x", updated_at: "x",
+    });
+    await ctx.db.delete(target);
+    return broken;
+  });
+  await expect(
+    t.mutation(internal.comma.agentContext.agentPersonContext, { conversationId, personId: brokenId, limit: 5, maxChars: 500 }),
+  ).rejects.toThrow("Person not found");
+});
