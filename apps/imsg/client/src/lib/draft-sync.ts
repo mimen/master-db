@@ -2,6 +2,8 @@ export type RemoteDraft = { text: string; updatedAt: number } | null;
 
 type MergeState = {
   text: string;
+  /** Last text Convex confirmed for this conversation, if any. */
+  confirmed?: string;
   focused: boolean;
   dirty: boolean;
   pending: boolean;
@@ -10,19 +12,22 @@ type MergeState = {
 };
 
 export function mergeRemoteDraft(state: MergeState, remote: RemoteDraft): string | undefined {
-  if (state.pending || (state.focused && state.dirty)) return undefined;
-  if (state.initial && state.text !== "") return undefined;
+  // An empty focused input (e.g. right after sending) still accepts an incoming remote/agent draft.
+  if (state.pending || (state.focused && state.dirty && state.text !== "")) return undefined;
+  // Keep a nonempty initial local draft only when it holds unconfirmed local edits.
+  if (state.initial && state.text !== "" && state.text !== state.confirmed) return undefined;
   if (remote && remote.updatedAt < state.updatedAt) return undefined;
   return remote?.text ?? "";
 }
 
-export function createDraftSync({ text, write, onRemote, onError }: {
+export function createDraftSync({ text, confirmed, write, onRemote, onError }: {
   text: string;
+  confirmed?: string;
   write: (text: string) => Promise<unknown>;
   onRemote: (text: string) => void;
   onError: () => void;
 }) {
-  const state: MergeState = { text, focused: false, dirty: false, pending: false, initial: true, updatedAt: 0 };
+  const state: MergeState = { text, confirmed, focused: false, dirty: false, pending: false, initial: true, updatedAt: 0 };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let queued: string | undefined;
   let revision = 0;
@@ -37,7 +42,10 @@ export function createDraftSync({ text, write, onRemote, onError }: {
     writes = writes.then(async () => {
       try {
         await write(value);
-        if (version === revision) state.pending = false;
+        if (version === revision) {
+          state.pending = false;
+          state.confirmed = value || undefined;
+        }
       } catch {
         if (version === revision) queued = value;
         onError();
@@ -68,9 +76,12 @@ export function createDraftSync({ text, write, onRemote, onError }: {
       const next = mergeRemoteDraft(state, remote);
       state.initial = false;
       state.updatedAt = Math.max(state.updatedAt, remote?.updatedAt ?? 0);
-      if (next !== undefined && next !== state.text) {
-        state.text = next;
-        onRemote(next);
+      if (next !== undefined) {
+        state.confirmed = next || undefined;
+        if (next !== state.text) {
+          state.text = next;
+          onRemote(next);
+        }
       }
     },
   };

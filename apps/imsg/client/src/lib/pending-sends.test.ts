@@ -461,4 +461,32 @@ describe("a send kept on the device", () => {
     expect(pendingSends.read(ALEX).map((m) => m.text)).toEqual(["theirs"]);
     expect(box.calls).toEqual([`comma/outbox:enqueue:${theirs}`]);
   });
+
+  test("a send Convex refused at enqueue survives a reload as Not sent", async () => {
+    const box = outbox(true);
+    box.refuseNext(new Error("temporary refusal"));
+    await expect(pendingSends.send(alex, { text: "keep after refusal" }, box.client)).rejects.toThrow("temporary refusal");
+    await flush();
+    expect(disk.records.size).toBe(1);
+    await reload();
+    await pendingSends.restore(outbox(true).client);
+    await flush();
+    expect(pendingSends.read(ALEX).map((m) => [m.text, m.sendState])).toEqual([["keep after refusal", "notSent"]]);
+  });
+
+  test("an expired kept send that Convex already accepted is dropped on restore instead of showing Not sent", async () => {
+    jest.useFakeTimers();
+    const box = outbox(false);
+    void pendingSends.send(alex, { text: "already delivered" }, box.client).catch(() => undefined);
+    await flush();
+    const key = keyOf();
+    await reload();
+    jest.advanceTimersByTime(NOT_SENT_AFTER_MS + 10_000);
+    const online = outbox(true);
+    online.client.query = (async () => [{ clientKey: key, status: "sent", updatedAt: Date.now() }]) as never;
+    await pendingSends.restore(online.client);
+    await flush();
+    expect(pendingSends.read(ALEX)).toEqual([]);
+    expect(disk.records.size).toBe(0);
+  });
 });
