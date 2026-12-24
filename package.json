@@ -39,7 +39,7 @@
     "@eslint/js": "10.0.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@types/jsdom": "^28.0.3",
-    "@types/node": "^24.5.2",
+    "@types/node": "^24.19.5",
     "@typescript-eslint/eslint-plugin": "8.77.0",
     "@typescript-eslint/parser": "8.77.0",
     "@vitejs/plugin-react": "6.4.0",
