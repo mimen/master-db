@@ -84,7 +84,12 @@ const sendEnqueues = (calls: Array<{ name: string; args: Record<string, unknown>
 async function reopenAlex(page: Page) {
   await page.reload({ waitUntil: "domcontentloaded" });
   const thread = page.getByTestId("thread-view");
-  if (!(await thread.isVisible().catch(() => false))) await page.getByTestId("conversation-row").filter({ hasText: "Alex Rivera" }).click();
+  const alex = page.getByTestId("conversation-row").filter({ hasText: "Alex Rivera" });
+  await expect(thread.or(alex)).toBeVisible({ timeout: 15_000 });
+  if (!(await thread.isVisible().catch(() => false))) {
+    const opened = await thread.waitFor({ state: "visible", timeout: 5_000 }).then(() => true, () => false);
+    if (!opened) await alex.click();
+  }
   await expect(thread).toBeVisible();
   return thread;
 }
