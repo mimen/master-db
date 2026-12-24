@@ -26,7 +26,7 @@ export const whoIsRef = makeFunctionReference<
 
 export const searchPeopleRef = makeFunctionReference<
   "query",
-  { key: string; name: string },
+  { key: string; name: string; limit?: number },
   unknown
 >("identity/queries:searchPeople");
 
@@ -166,7 +166,7 @@ export type ChatCrmProjection = {
   is_favorite?: boolean;
   priority?: number;
   tags: string[];
-  events: Array<{ id: string; name: string; linkId: Id<"event_links"> }>;
+  events: Array<{ id: string; name: string; linkId: Id<"event_links">; start_date?: string }>;
 };
 
 export const chatCrmRef = makeFunctionReference<
@@ -183,7 +183,7 @@ export const searchEventsRef = makeFunctionReference<
 
 export const linkEventRef = makeFunctionReference<
   "mutation",
-  { key: string; personId?: Id<"people">; conversationId?: Id<"comma_conversations">; chatGuid?: string; airtable_event_id: string; event_name: string },
+  { key: string; personId?: Id<"people">; conversationId?: Id<"comma_conversations">; chatGuid?: string; airtable_event_id: string; event_name: string; start_date?: string },
   { linkId: Id<"event_links"> }
 >("identity/events:linkEvent");
 

@@ -203,19 +203,51 @@ describe("whoIs", () => {
     };
     expect(result.events).toEqual([{ id: "evt1", name: "Summer Bash", linkId: expect.any(String) }]);
   });
+
+  test("resolves 10-digit emails, Slack handles, and service suffixes, and ignores blank handles", async () => {
+    const t = convexTest(schema, modules);
+    const p1 = await seedPerson(t, { display_name: "Gateway" });
+    const p2 = await seedPerson(t, { display_name: "Slack Person" });
+    const p3 = await seedPerson(t, { display_name: "Shortcode" });
+    await t.run(async (ctx) => {
+      const now = "2026-01-01T00:00:00Z";
+      await ctx.db.insert("identities", {
+        person_id: p1, kind: "email", value: "5551234567@vtext.com", normalized: "5551234567@vtext.com",
+        source: "manual", message_count: 0, chat_count: 0, is_self: false, created_at: now, updated_at: now,
+      });
+      await ctx.db.insert("identities", {
+        person_id: p2, kind: "slack", value: "slack:U0123456789", normalized: "slack:U0123456789",
+        source: "slack", message_count: 0, chat_count: 0, is_self: false, created_at: now, updated_at: now,
+      });
+      await ctx.db.insert("identities", {
+        person_id: p3, kind: "phone", value: "12345", normalized: "",
+        source: "manual", message_count: 0, chat_count: 0, is_self: false, created_at: now, updated_at: now,
+      });
+    });
+
+    expect(await t.query(whoIsRef, { key: TEST_KEY, handle: "5551234567@vtext.com (imessage)" }))
+      .toMatchObject({ found: true, normalized: "5551234567@vtext.com" });
+    expect(await t.query(whoIsRef, { key: TEST_KEY, handle: "slack:U0123456789" }))
+      .toMatchObject({ found: true, normalized: "slack:U0123456789" });
+    expect(await t.query(whoIsRef, { key: TEST_KEY, handle: "   " }))
+      .toEqual({ found: false, normalized: "" });
+  });
 });
 
 describe("searchPeople", () => {
-  test("case-insensitive substring match, excludes merged-away people", async () => {
+  test("case-insensitive substring match, excludes merged-away people, guards empty needle and respects limit", async () => {
     const t = convexTest(schema, modules);
     await seedPerson(t, { display_name: "Milad Imen" });
+    await seedPerson(t, { display_name: "Milad Two" });
     const merged = await seedPerson(t, { display_name: "Ghost" });
     await seedPerson(t, { display_name: "Ghost Two", merged_into: merged });
 
-    const results = (await t.query(searchPeopleRef, { key: TEST_KEY, name: "milad" })) as Array<{
+    expect(await t.query(searchPeopleRef, { key: TEST_KEY, name: "   " })).toEqual([]);
+    const results = (await t.query(searchPeopleRef, { key: TEST_KEY, name: "milad", limit: 1 })) as Array<{
       display_name?: string;
     }>;
-    expect(results.map((r) => r.display_name)).toEqual(["Milad Imen"]);
+    expect(results).toHaveLength(1);
+    expect(results[0]?.display_name).toContain("Milad");
   });
 });
 
@@ -552,14 +584,24 @@ describe("chatCrm", () => {
     expect(results.g1).toEqual({ tags: ["planning"], events: [] });
   });
 
-  test("omitting chatGuids returns every chat with any CRM data", async () => {
+  test("omitting chatGuids returns every chat with any CRM data and preserves event start_date", async () => {
     const t = convexTest(schema, modules);
-    await seedGroup(t, ["g1"]);
+    const g1 = await seedGroup(t, ["g1"]);
     await t.mutation(setChatFavoriteRef, { key: TEST_KEY, chatGuid: "g1", is_favorite: true });
+    await t.mutation(linkEventRef, {
+      key: TEST_KEY,
+      conversationId: g1,
+      airtable_event_id: "evt1",
+      event_name: "Fall Show",
+      start_date: "2026-10-10",
+    });
     await seedChatTag(t, "g2", "vip");
 
     const results = await t.query(chatCrmRef, { key: TEST_KEY });
     expect(Object.keys(results).sort()).toEqual(["g1", "g2"]);
+    expect(results.g1?.events).toEqual([{ id: "evt1", name: "Fall Show", linkId: expect.any(String), start_date: "2026-10-10" }]);
+    const targeted = await t.query(chatCrmRef, { key: TEST_KEY, conversationIds: [g1] });
+    expect(targeted[g1]?.events).toEqual([{ id: "evt1", name: "Fall Show", linkId: expect.any(String), start_date: "2026-10-10" }]);
   });
 
   test("never includes a person's tags/events under a chat guid", async () => {

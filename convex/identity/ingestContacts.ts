@@ -4,6 +4,7 @@ import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalQuery, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { internalMutation } from "../comma/changeLog";
+import { personForNormalized } from "../comma/personLookup";
 
 import { recomputeAggregatesOf, recomputePersonAggregates } from "./internal";
 
@@ -146,16 +147,10 @@ export async function ingestOneCard(
   if (!person) {
     for (const h of handles) {
       if (!h.normalized) continue;
-      const match = await ctx.db
-        .query("identities")
-        .withIndex("by_normalized", (q) => q.eq("normalized", h.normalized))
-        .first();
-      if (match?.person_id) {
-        const p = await ctx.db.get(match.person_id);
-        if (p && !p.merged_into) {
-          person = p;
-          break;
-        }
+      const found = await personForNormalized(ctx, h.normalized);
+      if (found) {
+        person = found;
+        break;
       }
     }
   }

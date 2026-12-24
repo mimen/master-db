@@ -176,6 +176,45 @@ describe("unlinkEvent", () => {
     await t.mutation(unlinkEventRef, { key: TEST_KEY, linkId });
     await expect(t.mutation(unlinkEventRef, { key: TEST_KEY, linkId })).resolves.toBeNull();
   });
+
+  test("links events on non-iMessage group conversations and rejects missing or tombstoned people", async () => {
+    const t = convexTest(schema, modules);
+    const gmailThread = await t.run((ctx) =>
+      ctx.db.insert("comma_conversations", {
+        platform: "gmail",
+        conversationKey: "t:abc",
+        chatGuids: [],
+        isGroup: true,
+        displayName: "Production thread",
+        participants: [],
+        lastMessageAt: 1000,
+        isSpam: false,
+        hasGroupPhoto: false,
+        updatedAt: 1000,
+      }),
+    );
+    const { linkId } = await t.mutation(linkEventRef, {
+      key: TEST_KEY,
+      conversationId: gmailThread,
+      airtable_event_id: "evt1",
+      event_name: "Summer Bash",
+      start_date: "2026-07-04",
+    });
+    const row = await t.run((ctx) => ctx.db.get(linkId));
+    expect(row).toMatchObject({ conversation_id: gmailThread, airtable_event_id: "evt1", start_date: "2026-07-04" });
+    expect(row?.chat_guid).toBeUndefined();
+
+    const keep = await seedPerson(t);
+    const gone = await seedPerson(t);
+    await t.run((ctx) => ctx.db.patch(gone, { merged_into: keep }));
+    await expect(
+      t.mutation(linkEventRef, { key: TEST_KEY, personId: gone, airtable_event_id: "evt1", event_name: "X" }),
+    ).rejects.toThrow("Person not found");
+    await t.run((ctx) => ctx.db.delete(keep));
+    await expect(
+      t.mutation(linkEventRef, { key: TEST_KEY, personId: keep, airtable_event_id: "evt1", event_name: "X" }),
+    ).rejects.toThrow("Person not found");
+  });
 });
 
 describe("searchEvents", () => {
