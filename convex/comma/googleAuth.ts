@@ -152,12 +152,12 @@ export const accountCredentials = internalQuery({
 });
 
 export const saveCredentials = internalMutation({
-  args: { accountId: v.id("comma_accounts"), credentials: sealedCredentials },
+  args: { accountId: v.id("comma_accounts"), credentials: sealedCredentials, expectedIv: v.string() },
   returns: v.null(),
-  handler: async (ctx, { accountId, credentials }) => {
+  handler: async (ctx, { accountId, credentials, expectedIv }) => {
     const account = await ctx.db.get(accountId);
-    // A disconnect that landed during the refresh wins.
-    if (account?.credentials) await ctx.db.patch(accountId, { credentials, health: "ok" });
+    // A disconnect or reconnect that landed during the refresh wins.
+    if (account?.credentials?.iv === expectedIv) await ctx.db.patch(accountId, { credentials, health: "ok" });
     return null;
   },
 });
@@ -167,9 +167,11 @@ export const saveCredentials = internalMutation({
  * Settings shows Reconnect.
  */
 export const needsReconnect = internalMutation({
-  args: { accountId: v.id("comma_accounts"), code: v.string() },
+  args: { accountId: v.id("comma_accounts"), code: v.string(), expectedIv: v.string() },
   returns: v.null(),
-  handler: async (ctx, { accountId, code }) => {
+  handler: async (ctx, { accountId, code, expectedIv }) => {
+    const account = await ctx.db.get(accountId);
+    if (account?.credentials?.iv !== expectedIv) return null;
     await ctx.db.patch(accountId, { health: "needsAttention" });
     await publishExecutorStatus(ctx, {
       key: accountStatusKey("gmail", accountId), connected: false, lastSeenAt: Date.now(),
@@ -179,11 +181,11 @@ export const needsReconnect = internalMutation({
   },
 });
 
-async function openGmail(ctx: Pick<ActionCtx, "runQuery">, accountId: Id<"comma_accounts">): Promise<{ email: string; app: GmailApp; credentials: GmailCredentials } | null> {
+async function openGmail(ctx: Pick<ActionCtx, "runQuery">, accountId: Id<"comma_accounts">): Promise<{ email: string; app: GmailApp; iv: string; credentials: GmailCredentials } | null> {
   const account = await ctx.runQuery(internal.comma.googleAuth.accountCredentials, { accountId });
   if (!account?.credentials) return null;
   return {
-    email: account.externalId, app: account.app,
+    email: account.externalId, app: account.app, iv: account.credentials.iv,
     credentials: await openCredentials(account.credentials, `gmail:${account.externalId}`) as GmailCredentials,
   };
 }
@@ -195,9 +197,9 @@ async function openGmail(ctx: Pick<ActionCtx, "runQuery">, accountId: Id<"comma_
 export async function gmailToken(ctx: Pick<ActionCtx, "runQuery" | "runMutation">, accountId: Id<"comma_accounts">): Promise<string | null> {
   const opened = await openGmail(ctx, accountId);
   if (!opened) return null;
-  const { email, app, credentials } = opened;
+  const { email, app, iv, credentials } = opened;
   if (credentials.expiresAt - REFRESH_EARLY_MS > Date.now()) return credentials.accessToken;
-  // ponytail: two actions refreshing at once each get a token and the last save wins; both stay valid at Google.
+  // ponytail: two actions refreshing at once each get a token and the first save wins via iv CAS; both stay valid at Google.
   try {
     const tokens = await googleApi<TokenResponse>(TOKEN_URL, { form: {
       refresh_token: credentials.refreshToken, ...client(app), grant_type: "refresh_token",
@@ -205,11 +207,11 @@ export async function gmailToken(ctx: Pick<ActionCtx, "runQuery" | "runMutation"
     const next: GmailCredentials = {
       refreshToken: tokens.refresh_token ?? credentials.refreshToken, accessToken: tokens.access_token, expiresAt: Date.now() + tokens.expires_in * 1000,
     };
-    await ctx.runMutation(internal.comma.googleAuth.saveCredentials, { accountId, credentials: await sealCredentials(next, `gmail:${email}`) });
+    await ctx.runMutation(internal.comma.googleAuth.saveCredentials, { accountId, credentials: await sealCredentials(next, `gmail:${email}`), expectedIv: iv });
     return next.accessToken;
   } catch (error) {
     if (error instanceof GoogleApiError && (error.code === "invalid_grant" || error.code === "unauthorized_client")) {
-      await ctx.runMutation(internal.comma.googleAuth.needsReconnect, { accountId, code: error.code });
+      await ctx.runMutation(internal.comma.googleAuth.needsReconnect, { accountId, code: error.code, expectedIv: iv });
       return null;
     }
     throw error;
