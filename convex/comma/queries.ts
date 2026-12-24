@@ -174,9 +174,12 @@ export const getSuggestions = query({
   returns: v.union(suggestionDoc, v.null()),
   handler: async (ctx, args) => {
     await assertAllowed(ctx);
-    return await ctx.db
+    const shelves = await ctx.db
       .query("comma_suggestions")
       .withIndex("by_conversationId", (q) => q.eq("conversationId", args.conversationId))
-      .unique();
+      .collect();
+    if (!shelves.length) return null;
+    const opus = shelves.filter((row) => (row.model ?? "opus") === "opus").sort((a, b) => b.createdAt - a.createdAt)[0];
+    return opus ?? shelves.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
   },
 });

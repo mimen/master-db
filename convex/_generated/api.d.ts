@@ -5223,8 +5223,8 @@ export declare const internal: {
       inboxThreads: FunctionReference<
         "query",
         "internal",
-        { accountId: Id<"comma_accounts"> },
-        Array<string>
+        { accountId: Id<"comma_accounts">; cursor: string | null },
+        { cursor: string; done: boolean; threadIds: Array<string> }
       >;
       ingestThread: FunctionReference<
         "mutation",

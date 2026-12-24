@@ -341,20 +341,54 @@ describe("mergeDuplicateConversations", () => {
     expect(rows.map((row) => [row._id, row.conversationKey])).toEqual([[ids.old, "dm:900080006201"]]);
     expect(alias?.conversationId).toBe(ids.old);
   });
+
+  test("merges singleton state/draft/suggestion/crm conflicts without breaking .unique() and re-points agent chats", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await t.run(async (ctx) => {
+      const base = { primaryChatGuid: "SMS;-;900080006202", displayName: "x", isGroup: false, participants: [], isSpam: false, hasGroupPhoto: false, updatedAt: 1 };
+      const old = await ctx.db.insert("comma_conversations", { ...base, conversationKey: "dm:+900080006202", chatGuids: ["SMS;-;900080006202"], lastMessageAt: 5, lastMessage: { guid: "m1", text: "old", dateCreated: 5, isFromMe: false, hasAttachments: false, senderName: null } });
+      const dup = await ctx.db.insert("comma_conversations", { ...base, conversationKey: "dm:900080006202", chatGuids: ["SMS;-;900080006202", "iMessage;-;900080006202"], lastMessageAt: 10, lastMessage: { guid: "m2", text: "newer", dateCreated: 10, isFromMe: false, hasAttachments: false, senderName: null } });
+      await ctx.db.insert("comma_drafts", { conversationId: old, text: "older draft", updatedAt: 5 });
+      await ctx.db.insert("comma_drafts", { conversationId: dup, text: "newer draft", updatedAt: 20 });
+      await ctx.db.insert("comma_conversation_state", { conversationId: old, pinned: true, mutedUnresponded: false, markedUnread: false, readAt: 10, updatedAt: 5 });
+      await ctx.db.insert("comma_conversation_state", { conversationId: dup, pinned: false, mutedUnresponded: true, markedUnread: false, readAt: 30, updatedAt: 15 });
+      const payload = { suggestions: [], event: null, recipeVersion: 1, selectedModel: "opus" as const, servedModel: "opus" as const, fallback: false, noReply: true };
+      await ctx.db.insert("comma_suggestions", { conversationId: old, model: "opus", anchorGuid: "a1", payload, createdAt: 1 });
+      await ctx.db.insert("comma_suggestions", { conversationId: dup, model: "opus", anchorGuid: "a2", payload, createdAt: 2 });
+      await ctx.db.insert("comma_agent_chats", { conversationId: dup, model: "claude-opus-5-6", effort: "high", state: "idle", createdAt: 1, updatedAt: 1 });
+      return { old, dup };
+    });
+    await t.mutation(internal.comma.internal.mergeDuplicateConversations, { dryRun: false });
+    const after = await t.run(async (ctx) => ({
+      conv: await ctx.db.get(ids.old),
+      draft: await ctx.db.query("comma_drafts").withIndex("by_conversationId", (q) => q.eq("conversationId", ids.old)).unique(),
+      state: await ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", ids.old)).unique(),
+      shelf: await ctx.db.query("comma_suggestions").withIndex("by_conversation_model", (q) => q.eq("conversationId", ids.old).eq("model", "opus")).unique(),
+      agent: await ctx.db.query("comma_agent_chats").withIndex("by_conversationId", (q) => q.eq("conversationId", ids.old)).collect(),
+    }));
+    expect(after.conv?.chatGuids).toEqual(["SMS;-;900080006202", "iMessage;-;900080006202"]);
+    expect(after.conv?.lastMessage?.guid).toBe("m2");
+    expect(after.draft?.text).toBe("newer draft");
+    expect(after.state).toMatchObject({ pinned: true, mutedUnresponded: true, readAt: 30 });
+    expect(after.shelf?.anchorGuid).toBe("a2");
+    expect(after.agent).toHaveLength(1);
+  });
 });
 
-test("suggestions replace the latest shelf for one conversation without duplicating rows", async () => {
+test("suggestions replace the latest shelf per model without crashing when both models exist", async () => {
   const t = convexTest(schema, modules);
   const conversationId = await seedDm(t, "+15550001111", [{ chatGuid: "iMessage;-;+15550001111", lastMessageAt: 1 }]);
   const otherId = await seedDm(t, "+15550002222", [{ chatGuid: "iMessage;-;+15550002222", lastMessageAt: 1 }]);
   const payload = { suggestions: [], event: null, recipeVersion: 1, selectedModel: "opus" as const,
     servedModel: "opus" as const, fallback: false, noReply: true };
   await t.mutation(internal.comma.internal.setSuggestions, { conversationId, anchorGuid: "first", payload });
+  await t.mutation(internal.comma.internal.setSuggestions, { conversationId, anchorGuid: "terra-1", payload: { ...payload, selectedModel: "terra", servedModel: "terra" } });
   await t.mutation(internal.comma.internal.setSuggestions, { conversationId: otherId, anchorGuid: "other", payload });
   await t.mutation(internal.comma.internal.setSuggestions, { conversationId, anchorGuid: "newest", payload: { ...payload, recipeVersion: 2 } });
   await t.mutation(internal.comma.internal.setSuggestions, { conversationId, anchorGuid: "newest", payload: { ...payload, recipeVersion: 2 } });
   const rows = await t.run((ctx) => ctx.db.query("comma_suggestions").collect());
-  expect(rows).toHaveLength(2);
-  expect(rows.find((row) => row.conversationId === conversationId)).toMatchObject({ anchorGuid: "newest", payload: { recipeVersion: 2 } });
+  expect(rows).toHaveLength(3);
+  expect(rows.find((row) => row.conversationId === conversationId && row.model === "opus")).toMatchObject({ anchorGuid: "newest", payload: { recipeVersion: 2 } });
+  expect(rows.find((row) => row.conversationId === conversationId && row.model === "terra")?.anchorGuid).toBe("terra-1");
   expect(rows.find((row) => row.conversationId === otherId)?.anchorGuid).toBe("other");
 });

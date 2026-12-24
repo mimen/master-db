@@ -419,7 +419,8 @@ test("suggestions require the allowed identity and return only the requested con
   expect(await allowed.query(api.comma.queries.getSuggestions, { conversationId: id })).toBeNull();
   const payload = { suggestions: [], event: null, recipeVersion: 1, selectedModel: "opus" as const,
     servedModel: "opus" as const, fallback: false, noReply: true };
-  await t.run((ctx) => ctx.db.insert("comma_suggestions", { conversationId: id, anchorGuid: "latest", payload, createdAt: 42 }));
+  await t.run((ctx) => ctx.db.insert("comma_suggestions", { conversationId: id, model: "opus", anchorGuid: "latest", payload, createdAt: 42 }));
+  await t.run((ctx) => ctx.db.insert("comma_suggestions", { conversationId: id, model: "terra", anchorGuid: "terra-latest", payload: { ...payload, selectedModel: "terra", servedModel: "terra" }, createdAt: 43 }));
   expect(await allowed.query(api.comma.queries.getSuggestions, { conversationId: id })).toMatchObject({ anchorGuid: "latest", payload, createdAt: 42 });
   const other = await t.run((ctx) => ctx.db.insert("comma_conversations", conversation("other", 2)));
   expect(await allowed.query(api.comma.queries.getSuggestions, { conversationId: other })).toBeNull();

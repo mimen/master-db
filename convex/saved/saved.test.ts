@@ -92,6 +92,54 @@ describe("saved items", () => {
     expect(await t.run((ctx) => ctx.storage.get(dupe))).toBeNull();
   });
 
+  test("re-ingest merges partial carousel backfills, dedupes duplicate deletes, and preserves non-empty sparse fields", async () => {
+    const t = convexTest(schema, modules);
+    const [slot0, slot1, dupe0] = await t.run(async (ctx) => [
+      await ctx.storage.store(new Blob(["0"])),
+      await ctx.storage.store(new Blob(["1"])),
+      await ctx.storage.store(new Blob(["dup"])),
+    ]);
+    await t.mutation(internal.saved.ingest.upsertItems, {
+      items: [{
+        ...post("c1", "carousel"),
+        links: ["https://example.com"],
+        collections: ["Inspo"],
+        media: [
+          { type: "image" as const, url: "https://cdn/0.jpg", storage_id: slot0 },
+          { type: "image" as const, url: "https://cdn/1.jpg" },
+        ],
+      }],
+    });
+    // Backfill fills missing slot 1 while preserving slot 0 and freeing duplicate dupe0.
+    await t.mutation(internal.saved.ingest.upsertItems, {
+      items: [{
+        ...post("c1", "carousel"),
+        links: [],
+        collections: [],
+        media: [
+          { type: "image" as const, url: "https://cdn/0.jpg", storage_id: dupe0 },
+          { type: "image" as const, url: "https://cdn/1.jpg", storage_id: slot1 },
+        ],
+      }],
+    });
+    // Sparse re-import with empty media/links/collections preserves stored values.
+    await t.mutation(internal.saved.ingest.upsertItems, {
+      items: [{ ...post("c1", "carousel"), links: [], collections: [], media: [] }],
+    });
+    const [row] = await t.run((ctx) => ctx.db.query("saved_items").collect());
+    expect(row.media.map((m) => m.storage_id)).toEqual([slot0, slot1]);
+    expect(row.links).toEqual(["https://example.com"]);
+    expect(row.collections).toEqual(["Inspo"]);
+    expect(await t.run(async (ctx) => (await ctx.storage.get(dupe0)) === null)).toBe(true);
+    expect(await t.run(async (ctx) => (await ctx.storage.get(slot1)) !== null)).toBe(true);
+  });
+
+  test("listUntriaged rejects invalid limits and caps large limits at 500", async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.query(internal.saved.ingest.listUntriaged, { limit: -1 })).rejects.toThrow(/limit/);
+    expect(await t.query(internal.saved.ingest.listUntriaged, { limit: 10_000 })).toEqual([]);
+  });
+
   test("http routes require the bearer secret", async () => {
     process.env.SAVED_INGEST_SECRET = "s3cret";
     const t = convexTest(schema, modules);
