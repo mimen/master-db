@@ -69,7 +69,17 @@ export function startBridge(deps: {
       typing = new OutboundTyping(deps.bb, deps.now);
       // BlueBubbles capabilities can change during its periodic REST reconnect, and a socket reconnect re-reads them.
       state = new StatusPublisher({ key: accountStatusKey("imessage", accountId), ingest, now: deps.now,
-        report: () => ({ connected: true, capabilities: { executor: "imessage", privateApi: deps.bb.hasPrivateApi, emojiReactions: deps.bb.hasEmojiReactions } }),
+        report: () => {
+          const socketDown = deps.bb.isSocketConnected === false;
+          const reconcileBroken = (reconcile?.consecutiveFailures ?? 0) >= 2;
+          const connected = !socketDown && !reconcileBroken;
+          const detail = socketDown ? "BlueBubbles stream disconnected" : reconcileBroken ? "iMessage reconcile failing" : undefined;
+          return {
+            connected,
+            ...(detail ? { detail } : {}),
+            capabilities: { executor: "imessage", privateApi: deps.bb.hasPrivateApi, emojiReactions: deps.bb.hasEmojiReactions },
+          };
+        },
         reconnects: (listener) => deps.bb.onEvent((event) => { if (event.kind === "stream-connected") listener(); }) });
       reconcile = new ReconcileBridge(writer, deps.config, { chatDbPath: deps.chatDbPath, now: deps.now });
       scheduled = new ScheduledMirror(deps.bb, ingest);

@@ -27,4 +27,11 @@ describe("splitQuote", () => {
     expect(splitQuote("---------- Forwarded message ---------\nFrom: x")).toBeNull();
     expect(splitQuote("\n\n> only quoted")).toBeNull();
   });
+
+  test("inline replies written between > quoted lines stay visible instead of folding", () => {
+    const inline = "Answers below:\n\n> Doors at 8?\nYes, 8pm sharp.\n\n> Parking?\nBehind the venue.";
+    expect(splitQuote(inline)).toBeNull();
+    const withAttr = "Inline:\n\nOn Sun, Mar 1, Sam wrote:\n> Question 1?\nAnswer 1.\n> Question 2?\nAnswer 2.";
+    expect(splitQuote(withAttr)).toBeNull();
+  });
 });

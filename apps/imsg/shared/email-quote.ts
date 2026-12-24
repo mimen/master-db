@@ -8,7 +8,8 @@ export const QUOTE_START = [
 
 /**
  * A plain-text email split where its quoted history starts: the first attribution line or `>` line. Null when it quotes
- * nothing, or when the quote is all there is, as in a bare forward.
+ * nothing, when the quote is all there is (as in a bare forward), or when the sender wrote inline answers between `>`
+ * quoted lines (so neither the reader nor models lose those answers behind a fold).
  */
 export function splitQuote(text: string): { fresh: string; quote: string } | null {
   const normal = text.replace(/\r\n/g, "\n");
@@ -16,5 +17,13 @@ export function splitQuote(text: string): { fresh: string; quote: string } | nul
   if (!starts.length) return null;
   const at = Math.min(...starts);
   const fresh = normal.slice(0, at).trimEnd();
-  return fresh.trim() ? { fresh, quote: normal.slice(at) } : null;
+  if (!fresh.trim()) return null;
+  const quote = normal.slice(at);
+  // If the quote uses `>` markers and non-empty non-`>` reply lines appear after a `>` line, keep inline replies visible.
+  const lines = quote.split("\n");
+  const firstQuoted = lines.findIndex((line) => line.startsWith(">"));
+  if (firstQuoted >= 0 && lines.slice(firstQuoted + 1).some((line) => line.trim() !== "" && !line.startsWith(">"))) {
+    return null;
+  }
+  return { fresh, quote };
 }

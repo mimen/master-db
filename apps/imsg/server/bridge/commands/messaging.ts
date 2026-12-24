@@ -26,8 +26,13 @@ export const messagingHandlers = {
     return { kind: "delete", ok: true };
   } },
   // Convex has already read the conversation; this only sends iMessage's read receipt.
+  // Skip if a newer inbound message arrived after this read was queued so Messages does not mark it read unseen.
   markRead: { execute: async (ctx) => {
-    accept({ ok: await ctx.commands.markRead(ctx.writer.siblingGuids(requireChat(ctx))), error: "BlueBubbles mark read failed" });
+    const siblings = ctx.writer.siblingGuids(requireChat(ctx));
+    const queuedAt = ctx.row.createdAt;
+    if (!Number.isFinite(queuedAt) || !ctx.writer.hasInboundAfter(siblings, queuedAt)) {
+      accept({ ok: await ctx.commands.markRead(siblings), error: "BlueBubbles mark read failed" });
+    }
     return { kind: "markRead", ok: true };
   } },
   markUnread: ownedByConvex(), pin: ownedByConvex(), mute: ownedByConvex(), settle: ownedByConvex(), unsettle: ownedByConvex(),

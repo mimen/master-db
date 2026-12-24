@@ -88,6 +88,7 @@ export interface BlueBubbles {
   connect(): Promise<Result<BBServerInfo>>;
   readonly hasPrivateApi: boolean;
   readonly hasEmojiReactions: boolean;
+  readonly isSocketConnected?: boolean;
   queryChats(limit?: number, offset?: number): Promise<Result<BBChat[]>>;
   chatMessages(
     chatGuid: string,
@@ -148,7 +149,12 @@ export class BlueBubblesClient implements BlueBubbles {
   private privateApi = false;
   private emojiReactions = false;
   private socket: Socket | null = null;
+  private socketConnected = true;
   private listeners = new Set<(event: BBEvent) => void>();
+
+  get isSocketConnected(): boolean {
+    return this.socketConnected;
+  }
 
   constructor(
     private baseUrl: string,
@@ -179,11 +185,15 @@ export class BlueBubblesClient implements BlueBubbles {
     });
     this.socket = socket;
     socket.on("connect", () => {
+      this.socketConnected = true;
       console.log("socket.io connected to BlueBubbles");
       if (!this.privateApi) void this.connect();
       this.emit({ kind: "stream-connected" });
     });
-    socket.on("disconnect", (reason: string) => console.log(`socket.io disconnected: ${reason}`));
+    socket.on("disconnect", (reason: string) => {
+      this.socketConnected = false;
+      console.log(`socket.io disconnected: ${reason}`);
+    });
     socket.on("connect_error", (err: Error) =>
       console.error("socket.io error:", redactBlueBubblesSecret(err.message, this.password)),
     );

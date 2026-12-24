@@ -94,3 +94,16 @@ test("health reports bridge progress without waiting on Convex", async () => {
     expect(deps.ingest.calls.map((call) => call.kind)).toContain("scheduled");
   } finally { dispose(); }
 });
+
+test("status reports connected false with fixed detail when BlueBubbles socket is disconnected", async () => {
+  const deps = fixture();
+  Object.defineProperty(deps.bb, "isSocketConnected", { value: false, configurable: true });
+  const bridge = startBridge({ ...deps, config });
+  try {
+    await bridge.flush();
+    const statuses = deps.ingest.calls
+      .filter((call) => call.kind === "ephemeral")
+      .map((call) => (call.body as { state: { connected: boolean; detail?: string } }).state);
+    expect(statuses.at(-1)).toMatchObject({ connected: false, detail: "BlueBubbles stream disconnected" });
+  } finally { bridge.stop(); }
+});

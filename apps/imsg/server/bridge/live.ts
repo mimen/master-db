@@ -28,6 +28,17 @@ export class MessageWriter {
   private chats = new Map<string, BBChat>();
   private outboxClientKeys = new Set<string>();
   private unreadableChats = new Map<string, number>();
+  private latestInboundAt = new Map<string, number>();
+
+  /** True when any sibling chat has observed an inbound message newer than `at` (C7). */
+  hasInboundAfter(chatGuids: readonly string[], at: number): boolean {
+    return chatGuids.some((guid) => (this.latestInboundAt.get(guid) ?? -Infinity) > at);
+  }
+
+  private noteInbound(chatGuid: string, dateCreated: number): void {
+    const prev = this.latestInboundAt.get(chatGuid) ?? -Infinity;
+    if (dateCreated > prev) this.latestInboundAt.set(chatGuid, dateCreated);
+  }
 
   rememberOutboxSend(clientKey: string): void {
     this.outboxClientKeys.add(clientKey);
@@ -78,7 +89,12 @@ export class MessageWriter {
     const chats = new Map<string, BBChat>();
     for (let offset = 0; ; offset += 1000) {
       const page = bbValue(await this.deps.bb.queryChats(1000, offset));
-      for (const chat of page) chats.set(chat.guid, chat);
+      for (const chat of page) {
+        chats.set(chat.guid, chat);
+        if (chat.lastMessage && !chat.lastMessage.isFromMe && chat.lastMessage.dateCreated) {
+          this.noteInbound(chat.guid, chat.lastMessage.dateCreated);
+        }
+      }
       if (page.length < 1000) break;
     }
     this.chats = chats;
@@ -156,6 +172,9 @@ export class MessageWriter {
       const id = this.conversationIds.get(chatGuid);
       if (!id) throw new Error(`Unresolved conversation ${chatGuid}`);
       const row = toMessageRow(message, id, 0);
+      if (!row.isFromMe && !row.isGroupEvent && !row.retracted && row.dateCreated > 0) {
+        this.noteInbound(chatGuid, row.dateCreated);
+      }
       // Match echoes against both memory and SQLite so sends still correlate after a Mini restart.
       if (message.tempGuid && (this.outboxClientKeys.has(message.tempGuid) || this.deps.db.hasOutboxSend(message.tempGuid))) {
         row.clientKey = message.tempGuid;

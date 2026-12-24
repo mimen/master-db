@@ -9,6 +9,7 @@ import type { CommaPendingSendState } from "../schema/comma/validators";
 import { internalMutation, mutation } from "./changeLog";
 import { findMessage } from "./conversationLookup";
 import { EXPIRING_KINDS, enqueueCommand } from "./enqueue";
+import { laneOfRow } from "./lanes";
 import { FLAT_MESSAGE_UNSET, isPreviewable, messageImessage, scopeOf } from "./messageShape";
 import { carryTempAnchor, refreshMentionAnchor } from "./triage";
 
@@ -172,6 +173,9 @@ export const cancelSend = mutation({
   },
 });
 
+/** Slack and Gmail check unknown sends at 20 s and 2 min; refuse Retry during that window so it never sends a duplicate. */
+const UNKNOWN_CHECK_WINDOW_MS = 2 * 60_000 + 15_000;
+
 /**
  * Sends a stranded send again as a new send under `retryKey`, in place of the old bubble. Only the user asks for
  * this: an unknown send may have gone out, so nothing retries one on its own.
@@ -185,6 +189,9 @@ export const retrySend = mutation({
     if (retried) return retried._id;
     const row = await sendRow(ctx, clientKey);
     if (!row?.conversationId || (row.status !== "failed" && row.status !== "unknown")) throw new ConvexError("Only a send that did not go out can be retried");
+    if (row.status === "unknown" && laneOfRow(row).onUnknown && Date.now() - row.updatedAt < UNKNOWN_CHECK_WINDOW_MS) {
+      throw new ConvexError("Still checking whether this send went through. Wait a moment before trying again.");
+    }
     if (row.retriedAs) {
       const prior = await sendRow(ctx, row.retriedAs);
       if (prior && prior.status !== "failed" && prior.status !== "unknown") return prior._id;

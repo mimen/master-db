@@ -184,40 +184,47 @@ async function deliver(raw: string, threadId: string | undefined, token: string,
 const headerOf = (headers: readonly Header[] | undefined, name: string) =>
   headers?.find((header) => header.name.toLowerCase() === name.toLowerCase())?.value.trim();
 
-/** The message a reply answers (the one it names, else the thread's newest), and the threading headers it gives the reply. */
+/** The message a reply answers (the one it names, else the thread's newest), its threading headers, and who it addressed. */
 async function threading(token: string, threadId: string, replyToGuid: string | undefined) {
   const params = new URLSearchParams({ format: "metadata" });
-  for (const header of ["Message-ID", "References"]) params.append("metadataHeaders", header);
+  for (const header of ["Message-ID", "References", "To", "Cc"]) params.append("metadataHeaders", header);
   // Nothing has been sent yet, so a failed read fails the send.
   const thread = await googleApi<RawThread>(`${GMAIL_API}/threads/${encodeURIComponent(threadId)}?${params}`, { token }).catch((error: unknown) => {
     throw new NotSentError(error instanceof Error ? error.message : String(error));
   });
   const messages = (thread.messages ?? []).filter((message) => !message.labelIds?.includes("DRAFT"));
   const parent = messages.find((message) => message.id === replyToGuid) ?? messages[messages.length - 1];
-  const parentId = headerOf(parent?.payload?.headers, "Message-ID");
-  if (!parentId) return {};
-  const references = [headerOf(parent?.payload?.headers, "References"), parentId].filter(Boolean).join(" ");
-  return { inReplyTo: parentId, references };
+  const headers = parent?.payload?.headers;
+  const addressed = parseAddresses([headerOf(headers, "To"), headerOf(headers, "Cc")].filter(Boolean).join(", ")).map((a) => a.address.toLowerCase());
+  const parentId = headerOf(headers, "Message-ID");
+  if (!parentId) return { addressed };
+  const references = [headerOf(headers, "References"), parentId].filter(Boolean).join(" ");
+  return { inReplyTo: parentId, references, addressed };
 }
 
 /** A reply into `threadId`, or with none, the first message of a new thread. */
 async function sendEmail(ctx: ActionCtx, row: OutboxRow, accountId: Id<"comma_accounts">, threadId: string | undefined, token: string): Promise<CommandResult> {
   const { payload } = row;
   if ((payload.kind !== "send" && payload.kind !== "sendEmail") || !payload.email) throw new NotSentError("An email needs someone to send it to");
-  const [address] = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
-  if (!address) throw new NotSentError("Gmail is not connected");
+  const handles = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
+  if (!handles.length) throw new NotSentError("Gmail is not connected");
   const to = parseAddresses(payload.email.to.join(", "));
   const cc = parseAddresses(payload.email.cc.join(", "));
   if (!to.length && !cc.length) throw new NotSentError("An email needs someone to send it to");
+  const threadInfo: { inReplyTo?: string; references?: string; addressed?: string[] } =
+    threadId && payload.kind === "send" ? await threading(token, threadId, payload.replyToGuid) : {};
+  // Reply from the mailbox alias the parent email addressed (restricted to verified selfHandles), else the primary address.
+  const handleSet = new Set(handles.map((handle) => handle.toLowerCase()));
+  const address = threadInfo.addressed?.find((candidate) => handleSet.has(candidate)) ?? handles[0]!;
   const sendAs = await googleApi<{ sendAs?: { sendAsEmail: string; displayName?: string }[] }>(`${GMAIL_API}/settings/sendAs`, { token })
     .catch(() => ({ sendAs: [] }));
-  const name = sendAs.sendAs?.find((alias) => alias.sendAsEmail.toLowerCase() === address)?.displayName || null;
-  // ponytail: always sends from the mailbox's own address; a reply to mail sent to an alias should send from that alias.
+  const name = sendAs.sendAs?.find((alias) => alias.sendAsEmail.toLowerCase() === address.toLowerCase())?.displayName || null;
   const files = await storedFiles(ctx, payload);
   const email: OutgoingEmail = {
     from: { address, name }, to, cc, subject: payload.email.subject, text: payload.text, files,
     messageId: messageIdOf(row.clientKey, address), date: new Date(),
-    ...threadId && payload.kind === "send" ? await threading(token, threadId, payload.replyToGuid) : {},
+    ...(threadInfo.inReplyTo ? { inReplyTo: threadInfo.inReplyTo } : {}),
+    ...(threadInfo.references ? { references: threadInfo.references } : {}),
   };
   const sent = await deliver(rfc822(email), threadId, token, files.length > 0);
   if (!sent.id || !(sent.threadId || threadId)) throw new Error("Gmail confirmed the send without its id");
