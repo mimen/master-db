@@ -1,7 +1,10 @@
 "use node";
 
 import { lookup } from "node:dns/promises";
+import * as http from "node:http";
+import * as https from "node:https";
 import { isIP } from "node:net";
+import { Readable } from "node:stream";
 
 import { v } from "convex/values";
 
@@ -13,23 +16,78 @@ const TIMEOUT_MS = 5_000;
 const MAX_HTML_BYTES = 512 * 1024;
 const MAX_REDIRECTS = 3;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
 export interface LinkPreviewDependencies {
-  fetch: (url: string, init: RequestInit) => Promise<Response>;
+  fetch: (url: string, init: RequestInit, address?: string) => Promise<Response>;
   resolve: (hostname: string) => Promise<string[]>;
 }
 
+/**
+ * Fetches `rawUrl` over a socket pinned to the already-validated IP `address` while keeping the URL's
+ * hostname in the Host header and TLS SNI, eliminating DNS-rebinding TOCTOU between validation and connect.
+ */
+export function pinnedFetch(rawUrl: string, init: RequestInit, address?: string): Promise<Response> {
+  if (!address) return fetch(rawUrl, init);
+  const family = isIP(address);
+  if (family !== 4 && family !== 6) return Promise.reject(new Error(`Invalid pinned IP: ${address}`));
+  const url = new URL(rawUrl);
+  const isHttps = url.protocol === "https:";
+  const pinnedLookup: NonNullable<http.RequestOptions["lookup"]> = (_host, options, callback) => {
+    if (typeof options === "object" && options?.all) {
+      callback(null, [{ address, family }]);
+      return;
+    }
+    callback(null, address, family);
+  };
+  const headers: Record<string, string> = {};
+  if (init.headers) {
+    new Headers(init.headers).forEach((value, key) => { headers[key] = value; });
+  }
+  return new Promise<Response>((resolve, reject) => {
+    const req = (isHttps ? https : http).request(
+      url,
+      {
+        method: init.method ?? "GET",
+        headers,
+        signal: init.signal ?? undefined,
+        lookup: pinnedLookup,
+        ...(isHttps ? { servername: url.hostname.replace(/^\[|\]$/g, "") } : {}),
+      },
+      (res) => {
+        const status = res.statusCode ?? 502;
+        const responseHeaders = new Headers();
+        for (const [key, value] of Object.entries(res.headers)) {
+          if (value === undefined) continue;
+          if (Array.isArray(value)) {
+            for (const entry of value) responseHeaders.append(key, entry);
+          } else {
+            responseHeaders.set(key, value);
+          }
+        }
+        const body = NULL_BODY_STATUSES.has(status) ? null : (Readable.toWeb(res) as ReadableStream);
+        if (body === null) res.resume();
+        resolve(new Response(body, { status, headers: responseHeaders }));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 const dependencies: LinkPreviewDependencies = {
-  fetch: (url, init) => fetch(url, init),
+  fetch: pinnedFetch,
   resolve: async (hostname) => (await lookup(hostname, { all: true })).map(({ address }) => address),
 };
 
-async function allowedUrl(rawUrl: string, resolve: LinkPreviewDependencies["resolve"]): Promise<URL | null> {
+async function allowedUrl(rawUrl: string, resolve: LinkPreviewDependencies["resolve"]): Promise<{ url: URL; address: string } | null> {
   const url = parsePublicPreviewUrl(rawUrl);
   if (!url) return null;
   const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
   const addresses = isIP(host) ? [host] : await resolve(host);
-  return addresses.length > 0 && addresses.every((address) => isIP(address) && isPublicPreviewHost(address)) ? url : null;
+  return addresses.length > 0 && addresses.every((address) => isIP(address) && isPublicPreviewHost(address))
+    ? { url, address: addresses[0]! }
+    : null;
 }
 
 function cancelBody(response: Response): void {
@@ -73,8 +131,9 @@ export async function fetchPreview(rawUrl: string, deps: LinkPreviewDependencies
     let nextUrl = rawUrl;
     let originalUrl: string | undefined;
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-      const url = await allowedUrl(nextUrl, deps.resolve);
-      if (!url || controller.signal.aborted) return null;
+      const target = await allowedUrl(nextUrl, deps.resolve);
+      if (!target || controller.signal.aborted) return null;
+      const { url, address } = target;
       originalUrl ??= url.href;
       const response = await deps.fetch(url.href, {
         redirect: "manual",
@@ -83,7 +142,7 @@ export async function fetchPreview(rawUrl: string, deps: LinkPreviewDependencies
           "User-Agent": "Mozilla/5.0 (compatible; CommaLinkPreview/1.0)",
           Accept: "text/html, application/xhtml+xml",
         },
-      });
+      }, address);
       if (controller.signal.aborted) { cancelBody(response); return null; }
       if (REDIRECT_STATUSES.has(response.status)) {
         cancelBody(response);

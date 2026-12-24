@@ -385,8 +385,8 @@ type HistoryPage = {
  * A cleanup in Gmail can change thousands of threads at once, so a sync that runs out of time or meets a rate limit
  * leaves the rest to the next one. A cursor Gmail forgot (404) resyncs the inbox.
  */
-export async function syncMailbox(ctx: ActionCtx, accountId: Id<"comma_accounts">): Promise<void> {
-  const stopAt = Date.now() + SYNC_BUDGET_MS;
+export async function syncMailbox(ctx: ActionCtx, accountId: Id<"comma_accounts">, budgetMs = SYNC_BUDGET_MS): Promise<void> {
+  const stopAt = Date.now() + budgetMs;
   const token = await gmailToken(ctx, accountId);
   let cursor = await ctx.runQuery(internal.comma.gmailSync.historyCursor, { accountId });
   if (!token || !cursor) return;
@@ -668,10 +668,11 @@ export const watch = internalAction({
 });
 
 /** Runs `work` for every connected mailbox. One mailbox failing does not keep the others from their turn. */
-async function eachMailbox(ctx: ActionCtx, work: (ctx: ActionCtx, accountId: Id<"comma_accounts">) => Promise<void>): Promise<void> {
+async function eachMailbox(ctx: ActionCtx, work: (ctx: ActionCtx, accountId: Id<"comma_accounts">, count: number) => Promise<void>): Promise<void> {
   const failures: unknown[] = [];
-  for (const accountId of await ctx.runQuery(internal.comma.gmailSync.mailboxes, {})) {
-    await work(ctx, accountId).catch((error: unknown) => failures.push(error));
+  const ids = await ctx.runQuery(internal.comma.gmailSync.mailboxes, {});
+  for (const accountId of ids) {
+    await work(ctx, accountId, ids.length).catch((error: unknown) => failures.push(error));
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} mailbox(es) failed, first: ${String(failures[0])}`);
 }
@@ -681,17 +682,17 @@ export const renewWatches = internalAction({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    await eachMailbox(ctx, watchMailbox);
+    await eachMailbox(ctx, (c, accountId) => watchMailbox(c, accountId));
     return null;
   },
 });
 
-/** The 5-minute cron: whatever a push missed lands within 5 minutes. */
+/** The 5-minute cron: whatever a push missed lands within 5 minutes, splitting the budget across mailboxes. */
 export const backstop = internalAction({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    await eachMailbox(ctx, syncMailbox);
+    await eachMailbox(ctx, (c, accountId, count) => syncMailbox(c, accountId, Math.max(30_000, Math.floor(SYNC_BUDGET_MS / Math.max(1, count)))));
     return null;
   },
 });

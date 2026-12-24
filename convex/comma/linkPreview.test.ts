@@ -1,3 +1,5 @@
+import * as http from "node:http";
+
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -7,7 +9,7 @@ import { ALLOWED_EMAIL } from "../_lib/authed";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
 
-import { createLinkPreviewAction, fetchPreview, type LinkPreviewDependencies } from "./linkPreview";
+import { createLinkPreviewAction, fetchPreview, pinnedFetch, type LinkPreviewDependencies } from "./linkPreview";
 
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
 const previewRef = makeFunctionReference<"action", { url: string }, LinkPreview | null>("comma/linkPreview:fetchLinkPreview");
@@ -48,6 +50,8 @@ describe("network validation", () => {
     "http://198.18.0.1/", "http://224.0.0.1/", "http://240.0.0.1/",
     "http://[::1]/", "http://[::]/", "http://[fe80::1]/", "http://[febf::1]/", "http://[fc00::1]/", "http://[fd00::1]/",
     "http://[::ffff:127.0.0.1]/", "http://[::ffff:192.168.1.1]/", "http://[::ffff:100.64.0.1]/", "http://[ff02::1]/",
+    "http://[64:ff9b::127.0.0.1]/", "http://[64:ff9b:1::10.0.0.1]/", "http://[::ffff:0:127.0.0.1]/",
+    "http://[2002:7f00:0001::1]/", "http://[2001:0::1]/", "http://[100::1]/",
     "https://anything.ts.net/", "https://ANYTHING.TS.NET./", "https://ts.net/", "http://printer.local/", "http://PRINTER.LOCAL./",
   ])("blocks %s without fetching or resolving", async (blockedUrl) => {
     const { as, deps } = setup();
@@ -261,4 +265,24 @@ test("XHTML and Twitter's image:src fallback retain the same preview shape", asy
   const deps = network();
   deps.fetch.mockResolvedValue(new Response('<meta name="twitter:image:src" content="//images.example.com/photo.jpg">', { headers: { "Content-Type": "Application/XHTML+XML; charset=utf-8" } }));
   expect(await fetchPreview(url, deps)).toEqual({ url, title: null, description: null, image: "https://images.example.com/photo.jpg", siteName: "example.com" });
+  expect(deps.fetch).toHaveBeenCalledWith(url, expect.any(Object), "93.184.215.14");
+});
+
+test("pinnedFetch connects to the validated IP while preserving the Host header", async () => {
+  let seenHost: string | undefined;
+  const server = http.createServer((req, res) => {
+    seenHost = req.headers.host;
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<title>Pinned</title>");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = server.address() as { port: number };
+  try {
+    const response = await pinnedFetch(`http://unresolvable.example.invalid:${port}/page`, { redirect: "manual" }, "127.0.0.1");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("<title>Pinned</title>");
+    expect(seenHost).toBe(`unresolvable.example.invalid:${port}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
