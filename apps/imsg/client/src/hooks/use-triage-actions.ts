@@ -2,7 +2,7 @@ import { isSnoozed, settleActionFor } from "@shared/chat-state";
 import type { ChatSummary, ConversationId } from "@shared/types";
 import { useCallback } from "react";
 import { beginUndoAction, commitUndoAction, runLatestUndo, runUndo } from "@/lib/action-undo";
-import { conversationState } from "@/lib/conversation-state";
+const conversationState = () => import("@/lib/conversation-state").then((m) => m.conversationState());
 import { showToast } from "@/lib/toast";
 import { runExclusiveTriageWrite, type TriageWriteOutcome } from "@/lib/triage-writes";
 

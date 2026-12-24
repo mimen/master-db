@@ -3,10 +3,12 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useSyncExternal
 import { Platform } from "react-native";
 import { bridgeSnapshot, getSealedChatSnapshot, saveChatSnapshot, subscribeSealedChatSnapshot } from "@/lib/chat-snapshot";
 import { agentApi } from "@/lib/agent-api";
-import { conversationToChat, withAgents, withDrafts, withTalk } from "@/lib/convex-adapters";
-import { startCopySoon } from "@/lib/copy-start";
+import { conversationToChat, type ConvexConversation, withAgents, withDrafts, withTalk } from "@/lib/convex-adapters";
+import { applyCopyOverlays, useCopyOverlays } from "@/lib/copy-overlays";
+import { shouldUseCopy, useCopyFollow } from "@/lib/copy-start";
 import { commaApi, talkItemsApi } from "@/lib/convex-api";
 import { isCaughtUp } from "@/lib/live-socket";
+import type { Question } from "@/device-copy/port";
 import { usePendingRenames } from "@/lib/pending-renames";
 import { useDirectoryWithPendingSends } from "@/lib/pending-sends";
 import { useAgentSettings } from "@/lib/settings";
@@ -26,12 +28,19 @@ interface UseChatsResult {
 
 /** Fills the tallest list on first paint; a smaller first page grows the list visibly as it loads. */
 const CONVERSATION_PAGE = 25;
+const CONVERSATIONS_QUESTION: Question = { ask: "conversations" };
 
 /**
- * Every conversation from Convex, live. Pages load one after another until the list is complete.
+ * Every conversation from the device copy when complete, with live Convex paginated queries beside
+ * it to feed the side-by-side comparator and correct on any mismatch.
  * Only ChatDirectoryProvider calls this; everything else reads useChatDirectory.
  */
 export function useConvexChats(): { chats: ChatSummary[] | null } {
+  const copyAnswer = useCopyFollow(CONVERSATIONS_QUESTION);
+  const overlays = useCopyOverlays();
+  const connection = useConvexConnectionState();
+  const browserOnline = useBrowserOnline();
+
   // A new message re-runs the page holding its conversation, and the busiest conversations sit
   // in the first page. Convex splits a page longer than twice initialNumItems and reads its rows
   // again for the halves, so loadMore asks for no more than that.
@@ -44,20 +53,33 @@ export function useConvexChats(): { chats: ChatSummary[] | null } {
     if (status === "CanLoadMore") loadMore(CONVERSATION_PAGE * 2);
   }, [status, loadMore]);
   // An optimistic update hands back the untouched rows themselves, so they keep their summaries and rows skip rendering.
-  const summaries = useRef(new WeakMap<(typeof results)[number], ChatSummary>());
-  const chats = useMemo(() => results.map((row) => {
+  const summaries = useRef(new WeakMap<ConvexConversation, ChatSummary>());
+  const toSummaries = useCallback((rows: readonly ConvexConversation[]) => rows.map((row) => {
     let chat = summaries.current.get(row);
     if (!chat) summaries.current.set(row, chat = conversationToChat(row));
     return chat;
-  }), [results]);
+  }), []);
+  const chats = useMemo(() => toSummaries(results), [results, toSummaries]);
+  const rawCopyRows = copyAnswer?.complete ? (copyAnswer.value as ConvexConversation[]) : null;
+  const copyRows = useMemo(() => applyCopyOverlays(rawCopyRows, overlays), [rawCopyRows, overlays]);
+  const copyChats = useMemo(() => (copyRows ? toSummaries(copyRows) : null), [copyRows, toSummaries]);
+
+  const useCopy = copyRows !== null && (status !== "Exhausted" || shouldUseCopy({
+    key: "conversations",
+    conversationIds: copyRows.map((row) => row._id),
+    copyValue: copyRows,
+    liveValue: results,
+    ready: isCaughtUp(connection) && browserOnline,
+  }));
+
   // Hydrated from sealed storage: bridges the gap until the live list is complete (never plaintext localStorage).
   const snapshot = useSyncExternalStore(subscribeSealedChatSnapshot, getSealedChatSnapshot, () => null);
   useEffect(() => {
     if (status !== "Exhausted") return;
     saveChatSnapshot(chats);
-    startCopySoon();
   }, [status, chats]);
   const bridged = useMemo(() => (snapshot && status !== "Exhausted" ? bridgeSnapshot(chats, snapshot) : chats), [snapshot, status, chats]);
+  if (useCopy && copyChats) return { chats: copyChats };
   return { chats: status === "LoadingFirstPage" ? snapshot : bridged };
 }
 

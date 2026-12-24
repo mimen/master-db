@@ -1,5 +1,5 @@
 import { beginUndoAction, commitUndoAction, runLatestUndo } from "@/lib/action-undo";
-import { conversationState } from "@/lib/conversation-state";
+const conversationState = () => import("@/lib/conversation-state").then((m) => m.conversationState());
 import { runCommand } from "@/lib/convex-commands";
 import { pendRename } from "@/lib/pending-renames";
 import { showToast } from "@/lib/toast";

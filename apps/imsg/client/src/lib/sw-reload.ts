@@ -4,8 +4,6 @@
  */
 import { webUpdateAvailable, type ReleaseIdentitySnapshot } from "@shared/release-identity";
 
-import { reloadWebClient } from "./deploy-reload";
-
 export const SW_ACTIVATE_MESSAGE = "COMMA_ACTIVATE_UPDATE";
 export const SW_NETWORK_NEXT_NAV_MESSAGE = "COMMA_NETWORK_NEXT_NAV";
 
@@ -106,7 +104,7 @@ export async function reloadWebClientWithServiceWorker(options?: {
   readonly controllerTimeoutMs?: number;
 }): Promise<void> {
   const sw = options && "sw" in options ? options.sw : defaultServiceWorker();
-  const reload = options?.reload ?? (() => reloadWebClient());
+  const reload = options?.reload ?? (() => globalThis.window.location.reload());
   const updateTimeoutMs = options?.updateTimeoutMs ?? UPDATE_TIMEOUT_MS;
   const controllerTimeoutMs = options?.controllerTimeoutMs ?? CONTROLLER_TIMEOUT_MS;
 
