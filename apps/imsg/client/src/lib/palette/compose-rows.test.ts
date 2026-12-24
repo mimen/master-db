@@ -30,4 +30,18 @@ describe("composeSections", () => {
     expect(looksLikeAddress("Alex")).toBe(false);
     expect(looksLikeAddress("555")).toBe(false);
   });
+
+  test("excludes Slack DMs, prefers known contacts over New number, and dedupes US 10-digit vs E.164", () => {
+    const slackDm: ChatSummary = {
+      ...dm("slack:U12345", "Slack Pat"),
+      conversationId: "conv-slack" as ConversationId,
+      route: { platform: "slack", accountId: "acct-1" as never, slack: { channel: "D1" } },
+    };
+    expect(titles(composeSections({ query: "", recipients: [], directory: [slackDm, ...directory], contacts: [], airtable: [] })))
+      .toEqual(["Recent: Alex Rivera, Nick Chase"]);
+    expect(titles(composeSections({ query: "555-000-2222", recipients: [], directory, contacts: [], airtable: [] })))
+      .toEqual(["People: Nick Chase"]);
+    expect(titles(composeSections({ query: "555-000-2222", recipients: [{ address: "+15550002222", name: "Nick Chase" }], directory, contacts: [], airtable: [] })))
+      .toEqual([]);
+  });
 });

@@ -1,3 +1,4 @@
+import { handleMatchKey } from "@shared/address";
 import type { ChatSummary, Contact } from "@shared/types";
 
 import type { AirtableHumanRow } from "@/lib/identity";
@@ -16,7 +17,7 @@ const RECENT_LIMIT = 8;
 const LOCAL_LIMIT = 6;
 
 function normalize(address: string): string {
-  return address.replace(/[^a-z0-9@+]/gi, "").toLowerCase();
+  return handleMatchKey(address) || address.replace(/[^a-z0-9@+]/gi, "").toLowerCase();
 }
 
 /** Text that can be sent to as typed: an email, or a phone number of at least 7 digits. */
@@ -30,7 +31,7 @@ export function looksLikeAddress(text: string): boolean {
 function directPeople(directory: readonly ChatSummary[]): Contact[] {
   return directory.flatMap((chat) => {
     const only = chat.participants[0];
-    if (chat.isGroup || chat.isSpam || chat.participants.length !== 1 || !only) return [];
+    if (chat.route.platform !== "imessage" || chat.isGroup || chat.isSpam || chat.participants.length !== 1 || !only) return [];
     return [{ address: only.address, name: only.name ?? chat.displayName }];
   });
 }
@@ -64,9 +65,6 @@ export function composeSections(input: {
 
   const sections: ComposeSection[] = [];
   const raw = input.query.trim();
-  if (looksLikeAddress(raw) && take({ address: raw, name: raw })) {
-    sections.push({ title: "New number", rows: [row("raw", { address: raw, name: raw })] });
-  }
   const digits = needle.replace(/\D/g, "");
   const local = directPeople(input.directory)
     .filter((c) => c.name.toLowerCase().includes(needle) || (digits.length >= 3 && c.address.replace(/\D/g, "").includes(digits)))
@@ -80,6 +78,9 @@ export function composeSections(input: {
       return !address || take({ address, name: h.display_name });
     })
     .map((h): ComposeRow => ({ kind: "airtable", key: `at-${h.record_id}`, human: h }));
+  if (looksLikeAddress(raw) && take({ address: raw, name: raw })) {
+    sections.push({ title: "New number", rows: [row("raw", { address: raw, name: raw })] });
+  }
   if (people.length > 0) sections.push({ title: "People", rows: people });
   if (airtable.length > 0) sections.push({ title: "From Airtable", rows: airtable });
   return sections;

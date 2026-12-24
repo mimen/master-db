@@ -12,6 +12,7 @@ export interface RouteState {
 export interface StackEntry {
   readonly key: string;
   readonly url: string;
+  readonly index: number;
   readonly pathname: string;
   readonly params: Record<string, string>;
 }
@@ -110,17 +111,18 @@ function readWindowRoute(fallbackIndex = 0): RouteState {
 }
 
 let entrySeq = 0;
-function makeEntry(url: string): StackEntry {
-  return { key: `route-${++entrySeq}`, url, ...parseUrl(url) };
+function makeEntry(url: string, index: number): StackEntry {
+  return { key: `route-${++entrySeq}`, url, index, ...parseUrl(url) };
 }
 
 let current: RouteState = readWindowRoute();
 let browserIndex = current.index;
 const entries: StackEntry[] = [];
 const initialUrl = readWindowUrl();
-entries[current.index] = makeEntry(initialUrl);
+entries[current.index] = makeEntry(initialUrl, current.index);
 let snapshot: StackSnapshot = { current, stack: buildStack(current.index) };
 let pendingBackSteps = 0;
+let pendingDismissAll = false;
 let backScheduled = false;
 let pendingReplaceAfterBack: string | null = null;
 const listeners = new Set<() => void>();
@@ -156,10 +158,11 @@ function onPopstate(): void {
   const sameLocation = sameRoute(current, { ...parsed, index: current.index });
   const next = readWindowRoute(sameLocation ? current.index : 0);
   browserIndex = next.index;
+  pendingDismissAll = false;
   if (pendingReplaceAfterBack !== null) {
     const replaceUrl = pendingReplaceAfterBack;
     pendingReplaceAfterBack = null;
-    entries[browserIndex] = makeEntry(replaceUrl);
+    entries[browserIndex] = makeEntry(replaceUrl, browserIndex);
     entries.length = browserIndex + 1;
     if (typeof window !== "undefined") {
       window.history.replaceState({ __commaIdx: browserIndex }, "", replaceUrl);
@@ -169,7 +172,7 @@ function onPopstate(): void {
   }
   const existing = entries[next.index];
   if (!existing || existing.url !== url) {
-    entries[next.index] = makeEntry(url);
+    entries[next.index] = makeEntry(url, next.index);
   }
   notify(next);
 }
@@ -195,6 +198,7 @@ function getSnapshot(): StackSnapshot {
 
 function flushPendingBack(): void {
   backScheduled = false;
+  pendingDismissAll = false;
   const steps = pendingBackSteps;
   if (steps <= 0) return;
   pendingBackSteps = 0;
@@ -206,13 +210,14 @@ function flushPendingBack(): void {
 
 function push(href: Href): void {
   const url = formatHref(href);
+  pendingDismissAll = false;
   if (pendingBackSteps > 0) {
     // Supersede an unsent back() in the same tick so its async popstate never clobbers this route.
     const extraBack = pendingBackSteps - 1;
     pendingBackSteps = 0;
     const targetIdx = current.index + 1;
     entries.length = targetIdx;
-    entries[targetIdx] = makeEntry(url);
+    entries[targetIdx] = makeEntry(url, targetIdx);
     if (extraBack > 0) {
       pendingReplaceAfterBack = url;
       browserIndex = Math.max(0, browserIndex - extraBack);
@@ -231,7 +236,7 @@ function push(href: Href): void {
   const nextIdx = browserIndex + 1;
   browserIndex = nextIdx;
   entries.length = nextIdx;
-  entries[nextIdx] = makeEntry(url);
+  entries[nextIdx] = makeEntry(url, nextIdx);
   if (typeof window !== "undefined") {
     window.history.pushState({ __commaIdx: nextIdx }, "", url);
   }
@@ -240,14 +245,17 @@ function push(href: Href): void {
 
 function replace(href: Href): void {
   const url = formatHref(href);
-  pendingBackSteps = 0;
-  pendingReplaceAfterBack = null;
-  entries[browserIndex] = makeEntry(url);
-  entries.length = browserIndex + 1;
-  if (typeof window !== "undefined") {
-    window.history.replaceState({ __commaIdx: browserIndex }, "", url);
+  const keepUnwind = pendingDismissAll && pendingBackSteps > 0;
+  pendingDismissAll = false;
+  const idx = keepUnwind ? 0 : browserIndex;
+  pendingReplaceAfterBack = keepUnwind ? url : null;
+  if (!keepUnwind) pendingBackSteps = 0;
+  entries[idx] = makeEntry(url, idx);
+  entries.length = idx + 1;
+  if (!keepUnwind && typeof window !== "undefined") {
+    window.history.replaceState({ __commaIdx: idx }, "", url);
   }
-  notify({ ...parseUrl(url), index: browserIndex });
+  notify({ ...parseUrl(url), index: idx });
 }
 
 function canGoBack(): boolean {
@@ -282,10 +290,11 @@ function dismissAll(): void {
   const rootEntry = entries[0];
   if (!rootEntry || rootEntry.pathname !== "/") {
     pendingReplaceAfterBack = "/";
-    entries[0] = makeEntry("/");
+    entries[0] = makeEntry("/", 0);
   }
   entries.length = 1;
   pendingBackSteps += steps;
+  pendingDismissAll = true;
   notify({ pathname: entries[0]!.pathname, params: entries[0]!.params, index: 0 });
   if (!backScheduled) {
     backScheduled = true;

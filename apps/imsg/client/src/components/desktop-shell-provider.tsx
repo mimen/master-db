@@ -317,7 +317,12 @@ export function DesktopShellProvider({ children }: { readonly children: ReactNod
       : null;
   const phoneAgentConversation = pathname === "/agent" && typeof params.conversation === "string" ? params.conversation as ConversationId : null;
   const utilityContent = utility?.kind === "agent" && agentConversation ? (
-    <AgentPane key={agentConversation} conversationId={agentConversation} onClose={closeUtility} />
+    <AgentPane
+      key={agentConversation}
+      conversationId={agentConversation}
+      requestedChatId={typeof params.chat === "string" ? params.chat : undefined}
+      onClose={closeUtility}
+    />
   ) : utility?.kind === "chat-info" ? (
     <ChatInfoContent
       key={utility.conversationId}

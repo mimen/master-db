@@ -18,6 +18,7 @@ import TabsLayout from "../../app/(tabs)/_layout";
 import ContactsTabScreen from "../../app/(tabs)/contacts";
 import IndexTabScreen from "../../app/(tabs)/index";
 import MailTabScreen from "../../app/(tabs)/mail";
+import { deferred } from "../../components/lazy-surfaces";
 import { FocusContext, HeaderHeightContext, useNavTheme } from "./react-navigation.web";
 import {
   LocalParamsContext,
@@ -30,35 +31,8 @@ import {
   type StackEntry,
 } from "./store.web";
 
-function lazyScreen(load: () => Promise<{ default: ComponentType }>): ComponentType {
-  let loaded: ComponentType | null = null;
-  let pending: Promise<ComponentType> | null = null;
-  const listeners = new Set<() => void>();
-  const subscribe = (listener: () => void): (() => void) => {
-    listeners.add(listener);
-    if (!loaded) {
-      void (pending ??= load().then(
-        (mod) => {
-          loaded = mod.default;
-          for (const current of listeners) current();
-          return loaded;
-        },
-        (err: unknown) => {
-          pending = null;
-          throw err;
-        },
-      )).catch(() => undefined);
-    }
-    return () => {
-      listeners.delete(listener);
-    };
-  };
-  const getSnapshot = (): ComponentType | null => loaded;
-  return function LazyScreen() {
-    const Screen = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-    return Screen ? <Screen /> : <View style={styles.fill} />;
-  };
-}
+const lazyScreen = (load: () => Promise<{ default: ComponentType }>): ComponentType =>
+  deferred(() => load().then((mod) => mod.default));
 
 export { router, useGlobalSearchParams, useLocalSearchParams, usePathname };
 export type { Href };
@@ -90,6 +64,13 @@ interface HeaderStore {
 
 const EMPTY_OPTIONS: StackScreenOptions = {};
 
+function sameOptions(a: StackScreenOptions | null, b: StackScreenOptions | null): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a) as (keyof StackScreenOptions)[];
+  return keys.length === Object.keys(b).length && keys.every((k) => Object.is(a[k], b[k]));
+}
+
 function createHeaderStore(): HeaderStore {
   let override: StackScreenOptions | null = null;
   const listeners = new Set<() => void>();
@@ -102,6 +83,7 @@ function createHeaderStore(): HeaderStore {
     },
     get: () => override ?? EMPTY_OPTIONS,
     set: (next) => {
+      if (sameOptions(override, next)) return;
       override = next;
       for (const listener of listeners) listener();
     },
@@ -191,9 +173,8 @@ function StackHeader({
 function StackScreen({ options }: { readonly name?: string; readonly options?: StackScreenOptions }): null {
   const store = useContext(ScreenHeaderContext);
   useLayoutEffect(() => {
-    if (!store) return;
-    store.set(options ?? {});
-  });
+    store?.set(options ?? EMPTY_OPTIONS);
+  }, [store, options]);
   useEffect(() => {
     if (!store) return;
     return () => store.set(null);
@@ -284,7 +265,7 @@ function StackRoot({
             routeName={routeName}
             baseOptions={baseOptions}
             isTop={idx === topIndex}
-            canGoBack={idx > 0}
+            canGoBack={entry.index > 0}
           />
         );
       })}

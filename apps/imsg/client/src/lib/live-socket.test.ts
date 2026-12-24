@@ -250,3 +250,43 @@ test("the Convex client reconnects at once on the browser's online signal, and c
     else Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("browserHost.reconnectNow does not consume the offline lost flag before real online fires (M1-9)", async () => {
+  const { browserHost } = await import("./live-socket");
+  const listeners = new Map<string, Array<() => void>>();
+  const realWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const realDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      addEventListener: (type: string, run: () => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(run);
+        listeners.set(type, list);
+      },
+      dispatchEvent: (event: Event) => {
+        for (const run of listeners.get(event.type) ?? []) run();
+        return true;
+      },
+    },
+  });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { visibilityState: "visible", addEventListener: () => {} },
+  });
+  try {
+    let networkBacks = 0;
+    const host = browserHost(() => {});
+    host.onNetworkBack(() => { networkBacks += 1; });
+    for (const run of listeners.get("offline") ?? []) run();
+    host.reconnectNow();
+    expect(networkBacks).toBe(0);
+    for (const run of listeners.get("online") ?? []) run();
+    expect(networkBacks).toBe(1);
+  } finally {
+    if (realWindow) Object.defineProperty(globalThis, "window", realWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+    if (realDocument) Object.defineProperty(globalThis, "document", realDocument);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+});

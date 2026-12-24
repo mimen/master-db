@@ -2,7 +2,7 @@ import type { CommaScheduledDoc } from "../../../../../convex/schema/comma/valid
 import { useQuery } from "convex/react";
 import { useCallback, useMemo } from "react";
 import { api } from "@/lib/api";
-import { scheduledToScheduled } from "@/lib/convex-adapters";
+import type { ConvexScheduled } from "@/lib/convex-adapters";
 import { commaApi } from "@/lib/convex-api";
 import { pendScheduled, usePendingScheduled } from "@/lib/pending-scheduled";
 import { pendScheduledEdit, usePendingScheduledEdits } from "@/lib/pending-scheduled-edits";
@@ -11,6 +11,30 @@ import { useChatDirectory } from "./use-chat-directory";
 import type { ChatSummary } from "@shared/types";
 
 export { formatScheduledWhen } from "@/lib/scheduled";
+
+/** `Sam Lee <sam@venue.test>` reads as Sam Lee; a bare address as itself. */
+export function recipientName(recipient: string): string {
+  return recipient.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || recipient.replace(/[<>]/g, "").trim();
+}
+
+export function scheduledToScheduled(row: ConvexScheduled, chats: readonly ChatSummary[]): ScheduledItem {
+  const email = row.payload?.email;
+  const recipient = email?.to[0] ?? email?.cc[0];
+  return {
+    id: row._id,
+    ...(row.bbId !== undefined ? { bbId: row.bbId } : {}),
+    platform: row.platform ?? "imessage",
+    ...(row.conversationId ? { conversationId: row.conversationId } : {}),
+    ...(row.chatGuid ? { chatGuid: row.chatGuid } : {}),
+    chatName: chats.find((c) => c.conversationId === row.conversationId)?.displayName ?? (recipient ? recipientName(recipient) : row.chatGuid ?? "Conversation"),
+    ...(email ? { subject: email.subject } : {}),
+    text: row.text,
+    sendAt: row.sendAt,
+    status: row.status,
+    error: row.error ?? null,
+    sentAt: row.sentAt ?? null,
+  };
+}
 
 export interface UseScheduledResult {
   items: ScheduledItem[];

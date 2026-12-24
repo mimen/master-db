@@ -107,6 +107,7 @@ export type DesktopRouteProjection =
 export interface DesktopRouteParams {
   readonly conversationId?: string | readonly string[];
   readonly conversation?: string | readonly string[];
+  readonly chat?: string | readonly string[];
   readonly name?: string | readonly string[];
   readonly isGroup?: string | readonly string[];
   readonly targetGuid?: string | readonly string[];

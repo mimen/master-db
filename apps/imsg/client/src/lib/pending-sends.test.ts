@@ -489,4 +489,54 @@ describe("a send kept on the device", () => {
     expect(pendingSends.read(ALEX)).toEqual([]);
     expect(disk.records.size).toBe(0);
   });
+
+  test("failed or offline retry of a server-known send preserves its original clientKey (M1-1)", async () => {
+    const box = outbox(true);
+    const first = pendingSends.send(alex, { text: "check me" }, box.client);
+    await flush();
+    const origKey = keyOf();
+    box.finish(origKey, { status: "failed", error: "network hiccup" });
+    await expect(first).rejects.toThrow("network hiccup");
+
+    // Server refuses retrySend (e.g. inside unknown-send check window): original clientKey must stay intact.
+    const origMutation = box.client.mutation.bind(box.client);
+    box.client.mutation = (async () => { throw new Error("Still checking whether this send went through"); }) as never;
+    const bubble = pendingSends.read(ALEX)[0]!;
+    await expect(pendingSends.retry(ALEX, bubble, box.client)).rejects.toThrow("Still checking");
+    expect(pendingSends.read(ALEX)[0]?.clientKey).toBe(origKey);
+    box.client.mutation = origMutation;
+
+    // Offline retry times out: must still keep original clientKey and call retrySend next time, not enqueue.
+    jest.useFakeTimers();
+    box.setOnline(false);
+    const offlineRetry = pendingSends.retry(ALEX, pendingSends.read(ALEX)[0]!, box.client);
+    await flush();
+    jest.advanceTimersByTime(NOT_SENT_AFTER_MS);
+    await expect(offlineRetry).rejects.toThrow(NOT_SENT_ERROR);
+    expect(pendingSends.read(ALEX)[0]?.clientKey).toBe(origKey);
+
+    box.setOnline(true);
+    const secondRetry = pendingSends.retry(ALEX, pendingSends.read(ALEX)[0]!, box.client);
+    await flush();
+    expect(box.calls.at(-1)).toBe(`comma/pendingSends:retrySend:${origKey}`);
+    const retryKey = [...box.rows.keys()].find((k) => k !== origKey)!;
+    box.finish(retryKey, sent("REAL-2"));
+    expect((await secondRetry).guid).toBe("REAL-2");
+  });
+
+  test("cancelling an offline Not sent bubble succeeds locally without calling Convex (M1-4)", async () => {
+    jest.useFakeTimers();
+    const box = outbox(false);
+    const sending = pendingSends.send(alex, { text: "never queued" }, box.client);
+    await flush();
+    jest.advanceTimersByTime(NOT_SENT_AFTER_MS);
+    await expect(sending).rejects.toThrow(NOT_SENT_ERROR);
+    const bubble = pendingSends.read(ALEX)[0]!;
+    expect(bubble.sendState).toBe("notSent");
+
+    const ok = await pendingSends.cancel(ALEX, bubble, box.client);
+    expect(ok).toBe(true);
+    expect(pendingSends.read(ALEX)).toEqual([]);
+    expect(box.calls).toEqual([]);
+  });
 });

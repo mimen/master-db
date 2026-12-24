@@ -20,6 +20,27 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+const INTERACTIVE_ROLE = /^(button|menuitem|link|tab|option|checkbox|switch)$/;
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  for (let el = typeof HTMLElement !== "undefined" && target instanceof HTMLElement ? target : null; el; el = el.parentElement) {
+    if (el.tagName === "BUTTON" || (el.tagName === "A" && el.hasAttribute("href")) || INTERACTIVE_ROLE.test(el.getAttribute("role") ?? "")) return true;
+  }
+  return false;
+}
+
+function hasOpenModal(): boolean {
+  const els = document.querySelectorAll('[role="dialog"],[role="menu"]');
+  for (let i = 0; i < els.length; i++) {
+    const el = els[i]!;
+    if (el.getClientRects().length === 0) continue;
+    const inner = el.querySelector("[tabindex],[role]");
+    if (inner && getComputedStyle(inner).pointerEvents === "none") continue;
+    return true;
+  }
+  return false;
+}
+
 export function installKeyboardDispatcher(): () => void {
   if (Platform.OS !== "web" || typeof document === "undefined") return () => undefined;
 
@@ -38,9 +59,12 @@ export function installKeyboardDispatcher(): () => void {
     // Fail closed: a binding not marked editable-safe never fires from a text field,
     // even if scope bookkeeping is stale.
     if (isEditableTarget(event.target) && !binding.allowInEditable) return;
+    const cmd = binding.commandId;
+    if (cmd !== "navigation.escape" && cmd !== "navigation.close" && cmd !== "palette.open" && hasOpenModal()) return;
+    if ((cmd === "composer.focus" || cmd === "conversation.activate") && isInteractiveTarget(event.target)) return;
 
     if (binding.preventDefault) event.preventDefault();
-    runCommand(binding.commandId, "keyboard");
+    runCommand(cmd, "keyboard");
   };
 
   document.addEventListener("keydown", onKeyDown, true);

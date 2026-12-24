@@ -3,9 +3,9 @@ import {
   formatScheduledWhen,
   parseScheduleInput,
   pendingScheduledCount,
-  scheduledStatusLabel,
   scheduleInputParts,
 } from "./scheduled";
+import { scheduledStatusLabel } from "./scheduled-edit";
 
 describe("formatScheduledWhen", () => {
   const now = new Date(2026, 6, 18, 9, 0, 0); // Sat Jul 18 2026, 9:00 AM
