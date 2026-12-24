@@ -11,6 +11,9 @@ import type { DropdownMenuProps } from "./dropdown";
 
 const LISTBOX = { role: "listbox" } as object;
 
+/** The phone's list ships with the app. */
+export const loadDropdownMenu = async (): Promise<unknown> => undefined;
+
 /** The phone's action-sheet list. */
 export function DropdownMenu<T extends string | number>({ label, anchor, options, value, onChoose, onClose }: DropdownMenuProps<T>): JSX.Element {
   const theme = useTheme();

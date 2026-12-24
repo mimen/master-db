@@ -123,9 +123,8 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const finishedRef = useRef(false);
   // What the composer opened with, so leaving without a change keeps nothing: an agent's draft still belongs to the agent,
   // who may correct it or see it sent before the thread is opened again.
-  const [opened] = useState({ mode, to, cc, typed, subjectText, text, files });
-  const changed = mode !== opened.mode || to !== opened.to || cc !== opened.cc || typed !== opened.typed ||
-    subjectText !== opened.subjectText || text !== opened.text || files !== opened.files;
+  const written = { mode, to, cc, typed, subjectText, text, files };
+  const [opened] = useState(written);
   const unsent: { draft: SavedEmailReply | null; save: boolean } = {
     draft:
       replying && source
@@ -150,10 +149,11 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
         subjectText.trim() !== replySubject(subject).trim() ||
         files.length > (start.mode === "reply" || start.mode === "replyAll" ? (start.files?.length ?? 0) : 0)),
   };
-  const attachBody = useUnmountRef(() => {
-    if (!conversationId) return;
+  const keepOnClose = useUnmountRef(() => {
+    // A forward opens over the thread's reply, which is not its to keep or clear.
+    if (!conversationId || !replying) return;
     if (finishedRef.current) clearSavedEmailReply(conversationId);
-    else if (!changed) return;
+    else if (JSON.stringify(written) === JSON.stringify(opened)) return;
     else if (unsent.save && unsent.draft) setSavedEmailReply(conversationId, unsent.draft);
     else clearSavedEmailReply(conversationId);
   });
@@ -177,8 +177,10 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
 
   const discard = () => {
     finishedRef.current = true;
-    if (conversationId) clearSavedEmailReply(conversationId);
-    if (hasDraft) void clearDraft().catch(() => showToast("Couldn't discard the draft."));
+    if (replying) {
+      if (conversationId) clearSavedEmailReply(conversationId);
+      if (hasDraft) void clearDraft().catch(() => showToast("Couldn't discard the draft."));
+    }
     onClose();
   };
 
@@ -338,18 +340,19 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
         />
       </SheetField>
       {start.mode !== "new" && start.mode !== "forward" && start.note ? <Text style={[styles.note, { color: theme.textSecondary }]}>{start.note}</Text> : null}
-      <TextInput
-        ref={attachBody}
-        accessibilityLabel="Message"
-        placeholder={mode === "forward" ? "Add a note" : mode === "new" ? "Write an email" : "Write a reply"}
-        placeholderTextColor={theme.textTertiary}
-        value={text}
-        onChangeText={setText}
-        onKeyPress={onKeyPress}
-        multiline
-        autoFocus={replying}
-        style={[styles.body, docked ? styles.dockedBody : styles.sheetBody, { color: theme.text }, WEB_INPUT]}
-      />
+      <View ref={keepOnClose} style={docked ? null : styles.sheetBody}>
+        <TextInput
+          accessibilityLabel="Message"
+          placeholder={mode === "forward" ? "Add a note" : mode === "new" ? "Write an email" : "Write a reply"}
+          placeholderTextColor={theme.textTertiary}
+          value={text}
+          onChangeText={setText}
+          onKeyPress={onKeyPress}
+          multiline
+          autoFocus={replying}
+          style={[styles.body, docked ? styles.dockedBody : styles.sheetBody, { color: theme.text }, WEB_INPUT]}
+        />
+      </View>
       {listed.length ? (
         <View accessibilityLabel="Attachments" style={styles.files}>
           {listed.map((file) => (

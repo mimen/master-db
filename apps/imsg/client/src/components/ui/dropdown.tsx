@@ -6,8 +6,9 @@ import { Radius } from "@/constants/tokens";
 import { useTheme } from "@/hooks/use-theme";
 import { useTypeRamp } from "@/hooks/use-type";
 import { toolbarTitle } from "@/lib/header-font";
+import { showToast } from "@/lib/toast";
 
-import { DropdownMenu } from "./dropdown-menu";
+import { DropdownMenu, loadDropdownMenu } from "./dropdown-menu";
 import { initialIndex, type Rect } from "./dropdown-model";
 import { focusRing, focusVisible, type InteractionState } from "./interaction";
 
@@ -83,8 +84,10 @@ export function Dropdown<T extends string | number>({ label, value, options, onC
   const bare = chip || title;
 
   const open = (): void => {
-    setActive(initialIndex(options.map((option) => option.value), value));
-    fieldRef.current?.measureInWindow((x, y, width, height) => setAnchor({ x, y, width, height }));
+    loadDropdownMenu().then(() => {
+      setActive(initialIndex(options.map((option) => option.value), value));
+      fieldRef.current?.measureInWindow((x, y, width, height) => setAnchor({ x, y, width, height }));
+    }, () => showToast("Couldn't open the menu. Try again."));
   };
   const close = (): void => {
     setAnchor(null);

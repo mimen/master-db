@@ -1,8 +1,8 @@
-import { createRequire } from "node:module";
-
 import { expect, mock, test } from "bun:test";
 import type { ConversationId } from "@shared/types";
 import type { ReactNode, Ref } from "react";
+
+import type { TestPlatform } from "@/lib/platform-refs.fixture";
 
 if (process.env.COMMA_UNMOUNT_REF_CHILD !== "1") {
   test("work a component leaves for its unmount runs then, and never on a re-render", async () => {
@@ -16,24 +16,25 @@ if (process.env.COMMA_UNMOUNT_REF_CHILD !== "1") {
   const { JSDOM } = await import("jsdom");
   const { act, createElement, useState } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  // Loaded with require: react-native-web ships no types for its own modules.
-  const useMergeRefs = createRequire(import.meta.url)("react-native-web/dist/cjs/modules/useMergeRefs") as (...refs: unknown[]) => Ref<HTMLElement>;
+  const { useTextInputRef, useViewRef } = await import("@/lib/platform-refs.fixture");
   const dom = new JSDOM("<div id='root'></div>");
   Object.assign(globalThis, { window: dom.window, document: dom.window.document });
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
-  /** The iPhone hands a ref straight to React. The web passes it through react-native-web's own merge, which drops a returned cleanup. */
-  let platform: "ios" | "web" = "ios";
+  let platform: TestPlatform = "ios";
   type Host = { ref?: Ref<HTMLElement>; children?: ReactNode; onPress?: () => void; onChangeText?: (text: string) => void; accessibilityLabel?: string };
   const host = (tag: string) => function Host({ ref, children, onPress, accessibilityLabel }: Host) {
-    const merged = useMergeRefs(ref);
-    return createElement(tag, { ref: platform === "web" ? merged : ref, onClick: onPress, "aria-label": accessibilityLabel }, typeof children === "function" ? null : children);
+    return createElement(tag, { ref: useViewRef(platform, ref), onClick: onPress, "aria-label": accessibilityLabel }, typeof children === "function" ? null : children);
   };
   let type: (text: string) => void = () => {};
-  const Input = host("textarea");
+  function TextInput({ ref, onChangeText }: Host) {
+    const [letters, setLetters] = useState(0);
+    type = (text) => { onChangeText?.(text); setLetters((count) => count + 1); };
+    return createElement("textarea", { ref: useTextInputRef(platform, ref, letters) });
+  }
   mock.module("react-native", () => ({
     View: host("div"), Text: host("span"), Pressable: host("button"), ScrollView: host("div"),
-    TextInput: (props: Host) => { type = props.onChangeText ?? type; return createElement(Input, props); },
+    TextInput,
     ActivityIndicator: () => null, Platform: { get OS() { return platform; }, select: (options: Record<string, unknown>) => options[platform] ?? options.default },
     StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1, absoluteFill: {}, flatten: (style: unknown) => style },
   }));
@@ -43,11 +44,18 @@ if (process.env.COMMA_UNMOUNT_REF_CHILD !== "1") {
   mock.module("@/hooks/use-layout-mode", () => ({ useLayoutMode: () => ({ wide: false }) }));
   mock.module("@/lib/toast", () => ({ showToast: () => {} }));
   const searches: string[] = [];
-  mock.module("@/lib/identity", () => ({ useSearchEvents: () => async ({ query }: { query: string }) => { searches.push(query); return []; } }));
+  const mutations: unknown[] = [];
+  mock.module("@/lib/identity", () => ({
+    useSearchEvents: () => async ({ query }: { query: string }) => { searches.push(query); return []; },
+    convexClient: { mutation: async (_: unknown, args: unknown) => { mutations.push(args); } },
+  }));
 
   const nothing = () => null;
-  mock.module("@/components/compose-sheet", () => ({ ChipField: nothing, FromChip: nothing, SheetField: nothing, SheetFooter: nothing, WEB_INPUT: {},
-    ComposeSheet: ({ children }: { children: ReactNode }) => children }));
+  const chips: Record<string, { onChangeText: (text: string) => void; onBlur: () => void }> = {};
+  let closeSheet = () => {};
+  mock.module("@/components/compose-sheet", () => ({ FromChip: nothing, SheetField: nothing, SheetFooter: nothing, WEB_INPUT: {},
+    ChipField: ({ label, input }: { label: string; input: (typeof chips)[string] }) => { chips[label] = input; return null; },
+    ComposeSheet: ({ children, onClose }: { children: ReactNode; onClose: () => void }) => { closeSheet = onClose; return children; } }));
   mock.module("@/components/schedule-editor", () => ({ ScheduleEditor: nothing }));
   mock.module("@/lib/action-sheet", () => ({ useActionSheet: () => () => {}, pressAnchor: () => ({}) }));
   mock.module("@/lib/convex-commands", () => ({ runCommand: async () => ({}) }));
@@ -65,6 +73,10 @@ if (process.env.COMMA_UNMOUNT_REF_CHILD !== "1") {
   const { EmailComposer } = await import("@/components/email-composer");
   const { getSavedEmailReply } = await import("@/lib/email-reply-drafts");
 
+  const source = { guid: "m1", name: "Sam Lee", date: 1, text: "Load in at 6?", from: { address: "sam@example.com", name: "Sam Lee" }, to: [], cc: [], isFromMe: false };
+  const email = (conversationId: string, start: object, hasDraft = false) => createElement(EmailComposer, { conversationId, accountId: "a", mailboxes: [], subject: "Load-in",
+    self: new Set<string>(), hasDraft, onClose: () => {}, start: { replyTo: source, ...start } } as never);
+
   for (const os of ["ios", "web"] as const) {
     test(`${os}: the last render's work runs once, when the component goes`, async () => {
       platform = os;
@@ -74,7 +86,7 @@ if (process.env.COMMA_UNMOUNT_REF_CHILD !== "1") {
       function Probe() {
         const [count, setCount] = useState(0);
         bump = () => setCount((value) => value + 1);
-        return createElement(View, { ref: useUnmountRef(() => ran.push(count)) });
+        return createElement(View, { ref: useUnmountRef(() => ran.push(count)) as unknown as Ref<HTMLElement> });
       }
       const view = await mount(createElement(Probe));
       await act(async () => bump());
@@ -100,9 +112,7 @@ if (process.env.COMMA_UNMOUNT_REF_CHILD !== "1") {
     test(`${os}: a half-written email reply is kept when its thread closes, and an erased one is not`, async () => {
       platform = os;
       const conversationId = `thread-${os}` as ConversationId;
-      const source = { guid: "m1", name: "Sam Lee", date: 1, text: "Load in at 6?", from: { address: "sam@example.com", name: "Sam Lee" }, to: [], cc: [], isFromMe: false };
-      const composer = (text?: string, note?: string) => createElement(EmailComposer, { conversationId, accountId: "a", mailboxes: [], subject: "Load-in", self: new Set<string>(),
-        hasDraft: false, onClose: () => {}, start: { mode: "replyAll", replyTo: source, ...(text ? { text } : {}), ...(note ? { note } : {}) } } as never);
+      const composer = (text?: string) => email(conversationId, { mode: "replyAll", ...(text ? { text } : {}) });
       const first = await mount(composer());
       await act(async () => type("Half of a long answer"));
       await first.unmount();
@@ -119,15 +129,47 @@ if (process.env.COMMA_UNMOUNT_REF_CHILD !== "1") {
     test(`${os}: an agent's draft left untouched is not kept, so its next version is what opens`, async () => {
       platform = os;
       const conversationId = `draft-${os}` as ConversationId;
-      const source = { guid: "m1", name: "Sam Lee", date: 1, text: "Load in at 6?", from: { address: "sam@example.com", name: "Sam Lee" }, to: [], cc: [], isFromMe: false };
-      const composer = createElement(EmailComposer, { conversationId, accountId: "a", mailboxes: [], subject: "Load-in", self: new Set<string>(),
-        hasDraft: true, onClose: () => {}, start: { mode: "reply", replyTo: source, text: "Six works.", note: "Check the time", files: [] } } as never);
+      const composer = email(conversationId, { mode: "reply", text: "Six works.", note: "Check the time", files: [] }, true);
       await (await mount(composer)).unmount();
       expect(getSavedEmailReply(conversationId)).toBeNull();
       const edited = await mount(composer);
       await act(async () => type("Six works, see you there."));
       await edited.unmount();
       expect(getSavedEmailReply(conversationId)).toMatchObject({ text: "Six works, see you there." });
+    });
+
+    test(`${os}: a reply typed and erased again is not kept`, async () => {
+      platform = os;
+      const view = await mount(email(`erased-${os}`, { mode: "reply" }));
+      for (const text of ["H", "He", "H", ""]) await act(async () => type(text));
+      await view.unmount();
+      expect(getSavedEmailReply(`erased-${os}` as ConversationId)).toBeNull();
+    });
+
+    test(`${os}: a forward leaves the thread's half-written reply and its agent draft alone`, async () => {
+      platform = os;
+      const thread = `forward-${os}`;
+      const reply = await mount(email(thread, { mode: "reply" }));
+      await act(async () => type("Half of a long answer"));
+      await reply.unmount();
+      const left = await mount(email(thread, { mode: "forward", files: [] }, true));
+      await act(async () => chips.To!.onChangeText("sam@example.com,"));
+      await left.unmount();
+      expect(getSavedEmailReply(thread as ConversationId)).toMatchObject({ text: "Half of a long answer" });
+      const closed = await mount(email(thread, { mode: "forward", files: [] }, true));
+      await act(async () => closeSheet());
+      await closed.unmount();
+      expect(getSavedEmailReply(thread as ConversationId)).toMatchObject({ text: "Half of a long answer" });
+      expect(mutations).toEqual([]);
+    });
+
+    test(`${os}: tabbing through To and Cc does not make an agent's draft the user's own`, async () => {
+      platform = os;
+      const view = await mount(email(`tabbed-${os}`, { mode: "reply", text: "Six works.", files: [] }, true));
+      await act(async () => chips.To!.onBlur());
+      await act(async () => chips.Cc!.onBlur());
+      await view.unmount();
+      expect(getSavedEmailReply(`tabbed-${os}` as ConversationId)).toBeNull();
     });
 
     test(`${os}: picking the only answer sends it, and leaving first does not`, async () => {
