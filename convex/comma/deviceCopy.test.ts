@@ -819,6 +819,41 @@ describe("the device copy ends where the server is", () => {
     cold.stop();
   }, 30_000);
 
+  test("a cancelled message does not come back after a restart, though one window heard of it late", async () => {
+    const w = world(rng(45));
+    const { does, chats } = life(w, rng(45));
+    await does.chat();
+    const stored = disk();
+    const [net, slowNet] = [w.connect(), w.connect()];
+    const quick = await start(w, stored.open().storage, net.server);
+    await net.push();
+    await quiet(quick);
+    const late = stored.open();
+    const slow = await start(w, late.storage, slowNet.server);
+    await quiet(slow);
+
+    // One window stores the message while it waits to be sent. The other, in the background, hears nothing yet.
+    await w.me.mutation(api.comma.outbox.enqueue, { clientKey: "key-1", conversationId: chats[0]!.id, payload: { kind: "send", text: "never mind" } });
+    await net.push();
+    await quiet(quick);
+    expect(((await quick.ask({ ask: "messages", conversationId: chats[0]!.id, count: 5 })).value as { rows: unknown[] }).rows).toHaveLength(2);
+    // It is cancelled, and the other window hears of both in one answer.
+    await w.me.mutation(api.comma.pendingSends.cancelSend, { clientKey: "key-1" });
+    await slowNet.push();
+    await quiet(slow);
+    quick.stop();
+
+    const offline = w.connect();
+    offline.up = false;
+    const cold = await start(w, stored.open().storage, offline.server);
+    await expectSame(w, cold);
+    cold.stop();
+    // Nor does the window that was late take it for damage and throw the whole copy away.
+    await expectSame(w, slow);
+    expect(late.cleared).toBe(0);
+    slow.stop();
+  }, 30_000);
+
   test("revocation still erases the device copy when another window wrote meta last", async () => {
     const w = world(rng(12));
     const { does } = life(w, rng(12));

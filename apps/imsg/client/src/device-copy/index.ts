@@ -612,37 +612,32 @@ class Copy implements DeviceCopy {
     const all = new Map(this.unsaved);
     for (const write of writes) all.set(`${write.store}\n${write.key}`, write);
     const bytes = await this.encode(meta);
-    for (;;) {
-      let done: boolean;
-      try {
-        done = await this.deps.storage.commit([...all.values(), { store: "meta", key: "meta", value: bytes }],
-          { store: "meta", key: "meta", value: this.metaBytes });
-      } catch (error) {
-        // A first fill can wait for room. A change can't: it is shown from memory, and the disk keeps the older,
-        // whole copy until a commit goes through with everything it missed.
-        if (!meta.filled) throw error;
-        for (const [key, write] of all) this.unsaved.set(key, write);
-        return;
-      }
-      if (done) {
-        this.metaBytes = bytes;
-        this.unsaved.clear();
-        this.deps.storage.tellOthers();
-        return;
-      }
-      const current = await this.deps.storage.get("meta", "meta");
-      const theirs = current && await this.decode(current).then((value) => value as Meta, () => null);
-      if (!theirs || theirs.format !== meta.format || theirs.version !== meta.version || !theirs.filled || !meta.filled) throw new Replaced();
-      // The other window follows the same log, so what it stored at a later place includes all of this. If it stored
-      // more, memory is behind the disk and has to be read again; `metaBytes` still says so.
-      const theirsHasMine = reaches(theirs.place, meta.place);
-      if (theirsHasMine && !reaches(meta.place, theirs.place)) throw new Replaced();
-      this.metaBytes = current;
-      if (theirsHasMine) {
-        this.unsaved.clear();
-        return;
-      }
+    let done: boolean;
+    try {
+      done = await this.deps.storage.commit([...all.values(), { store: "meta", key: "meta", value: bytes }],
+        { store: "meta", key: "meta", value: this.metaBytes });
+    } catch (error) {
+      // A first fill can wait for room. A change can't: it is shown from memory, and the disk keeps the older,
+      // whole copy until a commit goes through with everything it missed.
+      if (!meta.filled) throw error;
+      for (const [key, write] of all) this.unsaved.set(key, write);
+      return;
     }
+    if (done) {
+      this.metaBytes = bytes;
+      this.unsaved.clear();
+      this.deps.storage.tellOthers();
+      return;
+    }
+    const current = await this.deps.storage.get("meta", "meta");
+    const theirs = current && await this.decode(current).then((value) => value as Meta, () => null);
+    if (!theirs || theirs.format !== meta.format || theirs.version !== meta.version || !theirs.filled || !meta.filled) throw new Replaced();
+    // The other window follows the same log, so at the same place it stored the same. At any other place memory has to
+    // be read again. If the disk is ahead, `metaBytes` still says so. If it is behind, that window may have stored a
+    // message that is gone since and that this one never heard of, and writing over it would leave it there.
+    if (!reaches(theirs.place, meta.place) || !reaches(meta.place, theirs.place)) throw new Replaced();
+    this.metaBytes = current;
+    this.unsaved.clear();
   }
 
   /* ---------------------------------------------------------------- finding messages */
