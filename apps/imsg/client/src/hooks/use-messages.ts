@@ -101,12 +101,6 @@ function useConvexMessages(
     });
   }, [copyPage, conversationId, copyStatus.caughtUp, status, results, count, platform]);
 
-  // A quick scroll back pages the copy further than the server has answered, and only pages of one size are compared.
-  // The server follows, or this conversation would go unchecked for as long as it is open.
-  useEffect(() => {
-    if (copyPage && status === "CanLoadMore" && results.length < copyPage.rows.length) loadMore(PAGE_SIZE);
-  }, [copyPage, status, results.length, loadMore]);
-
   const readyToRender = copyPage !== null || status !== "LoadingFirstPage";
   useEffect(() => {
     if (conversationId && readyToRender) afterPaint(() => markOpenRendered(conversationId, true));
@@ -116,14 +110,17 @@ function useConvexMessages(
   const remote = useMemo(() => sortThread(activeRows.map(messageToMessage)), [activeRows]);
   const mirrored = useMemo(() => reconcileWindow(remote, [...newest]), [newest, remote]);
   const messages = useMemo(() => hideSelfEchoes(mergeConvexMessages(mirrored, local)), [mirrored, local]);
-  // Retire overlays once a real mirrored row owns the send. Otherwise an unsent
-  // message could reappear from its old local acknowledgement after retraction.
   useEffect(() => {
     if (!conversationId) return;
+    // A quick scroll back pages the copy further than the server has answered, and only pages of one size are compared.
+    // The server follows, or this conversation would go unchecked for as long as it is open.
+    if (copyPage && status === "CanLoadMore" && results.length < copyPage.rows.length) loadMore(PAGE_SIZE);
+    // Retire overlays once a real mirrored row owns the send. Otherwise an unsent
+    // message could reappear from its old local acknowledgement after retraction.
     const confirmed = mirrored.filter((message) => !isPendingGuid(message.guid));
     pendingSends.retain(conversationId, (message) => !confirmed.some((row) => row.guid === message.guid ||
       (message.clientKey && row.clientKey === message.clientKey)));
-  }, [conversationId, mirrored, local]);
+  }, [conversationId, mirrored, local, copyPage, status, results.length, loadMore]);
   const upsert = useCallback((message: Message) => {
     if (conversationId) pendingSends.upsert(conversationId, message);
   }, [conversationId]);
