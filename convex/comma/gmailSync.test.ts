@@ -372,6 +372,101 @@ describe("history sync", () => {
     expect(Number(cursor!.cursor)).toBe(google.historyId);
   });
 
+  /** The stored history cursor, and the threads noted as unreadable. */
+  const syncState = async (t: T) => {
+    const rows = await t.run((ctx) => ctx.db.query("comma_sync_state").collect());
+    const cursor = (key: string) => rows.find((row) => row.key === key)?.cursor;
+    return { history: Number(cursor("gmail:history")), unreadable: Object.keys(JSON.parse(cursor("gmail:unreadable") ?? "{}") as object) };
+  };
+  /** Answers thread reads through `gate`, which may refuse one or let time pass; everything else is the fake's. */
+  const gateThreads = (gate: (threadId: string) => Response | undefined) => {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const threadId = /\/threads\/([^/?]+)/.exec(String(input))?.[1];
+      return (threadId && gate(threadId)) || await google.fetch(input, init);
+    });
+  };
+
+  test("a sync works for less than Convex's ten minutes and keeps its place, so new mail behind a long backlog arrives", async () => {
+    const { t, as } = await setup();
+    await connect(t, as);
+    // A cleanup in Gmail relabels hundreds of old threads, then Sam writes.
+    for (let i = 0; i < 200; i++) google.deliver(inbound(`old-${i}`, `t-old-${i}`, "Pat <pat@nowhere.test>", { labelIds: [], internalDate: Date.now() - 400 * DAY }));
+    google.deliver(inbound("m-new", "t-new", `Sam Lee <${SAM}>`));
+    gateThreads(() => void vi.setSystemTime(Date.now() + 5_000));
+    for (let run = 0; run < 8 && !(await thread(t, "t-new")); run++) {
+      const started = Date.now();
+      await t.action(internal.comma.gmailSync.backstop, {});
+      expect(Date.now() - started).toBeLessThan(9 * 60_000);
+    }
+    expect((await thread(t, "t-new"))?.lastMessage?.guid).toBe("m-new");
+    expect((await syncState(t)).history).toBe(google.historyId);
+  });
+
+  test("a thread a cleanup changed several times is read once, and a change after that read is read again", async () => {
+    const { t, as } = await setup();
+    await connect(t, as);
+    for (let i = 0; i < 40; i++) google.deliver(inbound(`old-${i}`, `t-old-${i}`, "Pat <pat@nowhere.test>", { labelIds: [], internalDate: Date.now() - 400 * DAY }));
+    for (const label of ["Receipts", "Sorted", "Done"]) for (let i = 0; i < 40; i++) google.relabel(`t-old-${i}`, { add: [label] });
+    // Sam writes in a thread the sync has already read, while it is still working through the rest.
+    let replied = false;
+    google.deliver(inbound("m-early", "t-early", `Sam Lee <${SAM}>`, { internalDate: Date.now() - DAY }));
+    google.history.sort((a, b) => Number(b.threadId === "t-early") - Number(a.threadId === "t-early")).forEach((entry, i) => { entry.id = google.historyId - google.history.length + i + 1; });
+    gateThreads((threadId) => {
+      if (threadId === "t-old-39" && !replied) {
+        replied = true;
+        google.deliver(inbound("m-reply", "t-early", `Sam Lee <${SAM}>`));
+      }
+      return undefined;
+    });
+    await t.action(internal.comma.gmailSync.backstop, {});
+    expect((await thread(t, "t-early"))?.lastMessage?.guid).toBe("m-reply");
+    const reads = Array.from({ length: 40 }, (_, i) => google.gmailCalls("/threads/").filter((call) => call.url.pathname.endsWith(`/t-old-${i}`)).length);
+    expect(Math.max(...reads)).toBe(1);
+  });
+
+  test("a rate limit partway keeps what the sync has read, and the next sync goes on from there", async () => {
+    const { t, as } = await setup();
+    await connect(t, as);
+    for (let i = 0; i < 60; i++) google.deliver(inbound(`old-${i}`, `t-old-${i}`, "Pat <pat@nowhere.test>", { labelIds: [], internalDate: Date.now() - 400 * DAY }));
+    google.deliver(inbound("m-new", "t-new", `Sam Lee <${SAM}>`));
+    let left = 0;
+    gateThreads(() => left-- > 0 ? undefined : Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 }));
+    for (let run = 0; run < 4; run++) {
+      left = 40;
+      await t.action(internal.comma.gmailSync.backstop, {}).catch(() => undefined);
+    }
+    expect((await thread(t, "t-new"))?.lastMessage?.guid).toBe("m-new");
+    // A rate limit says nothing about the thread it hit.
+    expect(await syncState(t)).toEqual({ history: google.historyId, unreadable: [] });
+  });
+
+  test("a thread that cannot be read is noted and passed over, and read once Gmail serves it", async () => {
+    const { t, as } = await setup();
+    await connect(t, as);
+    google.deliver(inbound("m-bad", "t-bad", `Sam Lee <${SAM}>`));
+    google.deliver(inbound("m-behind", "t-behind", `Sam Lee <${SAM}>`));
+    let broken = true;
+    gateThreads((threadId) => broken && threadId === "t-bad" ? Response.json({ error: { status: "INTERNAL" } }, { status: 500 }) : undefined);
+    await t.action(internal.comma.gmailSync.backstop, {}).catch(() => undefined);
+    expect((await thread(t, "t-behind"))?.lastMessage?.guid).toBe("m-behind");
+    expect(await syncState(t)).toEqual({ history: google.historyId, unreadable: ["t-bad"] });
+
+    broken = false;
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    await t.action(internal.comma.gmailSync.backstop, {});
+    expect((await thread(t, "t-bad"))?.lastMessage?.guid).toBe("m-bad");
+    expect((await syncState(t)).unreadable).toEqual([]);
+  });
+
+  test("a backfill passes over a thread that never reads, notes it, and still finishes", async () => {
+    seedMailbox();
+    gateThreads((threadId) => threadId === "t-sam" ? Response.json({ error: { status: "INTERNAL" } }, { status: 500 }) : undefined);
+    const { t, as } = await setup();
+    await connect(t, as).catch(() => undefined);
+    expect((await threads(t)).map((row) => row.gmail!.threadId).sort()).toEqual(["t-news", "t-old-sam", "t-stranger"]);
+    expect((await syncState(t)).unreadable).toEqual(["t-sam"]);
+  });
+
   test("the 5-minute backstop reads what a push missed; the backstop and the watch renewal are registered crons", async () => {
     const { t, as } = await setup();
     await connect(t, as);
