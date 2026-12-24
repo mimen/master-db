@@ -1,8 +1,3 @@
----
-name: verify-imsg
-description: Drive the imsg (Comma) messaging client in a real browser against its local fixture world, and capture proof that a feature works. Use after changing anything in apps/imsg (client, bridge commands, Convex comma functions) to prove a user-visible behavior end to end, or when asked to "verify", "prove it works", or "drive the app". Covers the web client; the desktop shell and Expo Go have their own launchers (see Scope).
----
-
 # Verify imsg
 
 imsg is a messaging client: an Expo web app that reads and writes through Convex, with a Mac Mini "bridge" that executes queued commands against iMessage. Verification runs the **fixture**: the real web bundle served by an in-process copy of the Mini server, with a fake BlueBubbles, a seeded fixture world, and a fake Convex endpoint (`/__fixture/convex`) answering every query and command from that world. Nothing touches production, real iMessage, or the Convex deployment.

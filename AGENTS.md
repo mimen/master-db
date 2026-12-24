@@ -95,6 +95,7 @@ bunx convex dev
 1. **TypeScript**: `bun run typecheck` 
 2. **Linting**: `bun run lint`
 3. **Tests**: `bun run test` (Vitest suites, then the Bun suites in `apps/imsg` and the Comma contracts; bare `bun test` mixes the two runners and fails)
+4. **Proof**: Before saying any change works, run `~/Documents/milad-vault/ClaudeConfig/bin/proof run` (pages) or `proof job <name>` (backend); see `.claude/skills/verify/SKILL.md`.
 
 **Testing Requirements:**
 - **Every query needs a `.test.ts` file** with business logic tests
