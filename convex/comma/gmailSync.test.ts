@@ -644,6 +644,38 @@ describe("attachments", () => {
     expect(stored).toHaveLength(3);
     expect(stored.every((row) => row.originalStorageId !== undefined)).toBe(true);
   });
+
+  test("retries Gmail attachment download when OAuth token refresh fails transiently", async () => {
+    invoice();
+    const { t, as } = await setup();
+    await connect(t, as);
+    const account = (await t.run((ctx) => ctx.db.query("comma_accounts").collect()))[0]!;
+    const attachments = await rows(t);
+    // Clear stored files and force an expired access token so downloadFiles hits OAuth refresh.
+    await t.run(async (ctx) => {
+      for (const row of attachments) await ctx.db.patch(row._id, { originalStorageId: undefined });
+    });
+    vi.advanceTimersByTime(60 * 60_000);
+    let tokenFails = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (String(input).includes("oauth2.googleapis.com/token") && tokenFails < 1) {
+        tokenFails++;
+        return new Response(JSON.stringify({ error: "temporarily_unavailable" }), { status: 503 });
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    await t.action(internal.comma.gmailFileDownload.downloadFiles, {
+      accountId: account._id,
+      messageId: "m-inv",
+      parts: attachments.map((row) => ({ attachmentId: row._id, partId: row.gmail!.partId, mimeType: row.mimeType! })),
+    });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(tokenFails).toBe(1);
+    const restored = await rows(t);
+    expect(restored.every((row) => row.originalStorageId !== undefined)).toBe(true);
+  });
 });
 
 describe("the agent on an email thread", () => {
