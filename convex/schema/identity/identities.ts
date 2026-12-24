@@ -38,6 +38,9 @@ export const identities = defineTable({
   // Apple contact UUID or canonical Airtable Human ID. Airtable reconciliation
   // uses this ownership key to withdraw only the originating Human's identities.
   source_contact_id: v.optional(v.string()),
+  // When the handle left every card in the source's address book. The row stays, so the handle still resolves to its
+  // person, but a live card's name beats it. Cleared when a card carries the handle again. Apple-only today.
+  withdrawn_at: v.optional(v.string()),
 
   message_count: v.number(),
   chat_count: v.number(),

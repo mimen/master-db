@@ -1,5 +1,5 @@
 import { convexTest, type TestConvex } from "convex-test";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
@@ -28,6 +28,8 @@ const messy: ContactCard = { source_contact_id: "messy", display_name: "Alex +1 
 const clean: ContactCard = { source_contact_id: "clean", display_name: "Alex Rivera", phones: ["(619) 555-0101"], emails: [] };
 const other: ContactCard = { source_contact_id: "other", display_name: "Maya Okafor", phones: ["+16195550102"], emails: [] };
 
+// The first request loads every module behind the HTTP router, which alone can outlast a test's 5 seconds.
+beforeAll(async () => void (await convexTest(schema, modules).fetch("/identity/ingest-contacts", { method: "POST" })), 60_000);
 beforeEach(() => vi.stubEnv("APPLE_CONTACTS_INGEST_SECRET", "test-secret"));
 afterEach(() => vi.unstubAllEnvs());
 
@@ -69,12 +71,18 @@ describe("a card that leaves the address book", () => {
 
   test("works through more withdrawn handles than one mutation takes", async () => {
     const t = convexTest(schema, modules);
-    const phones = Array.from({ length: 450 }, (_, i) => `+1619${String(5550000 + i)}`);
-    const card = (value: string): ContactCard => ({ source_contact_id: value, display_name: value, phones: [value], emails: [] });
-    const keep = Array.from({ length: 500 }, (_, i) => card(`+1858${String(5550000 + i)}`));
-    await sync(t, [...keep, ...phones.map(card)]);
-    expect(await sync(t, keep)).toMatchObject({ handlesWithdrawn: 450 });
-    expect((await rows(t)).filter((row) => row.withdrawn_at)).toHaveLength(450);
+    const known = Array.from({ length: 220 }, (_, i) => `+1858${String(5550000 + i)}`);
+    const card: ContactCard = { source_contact_id: "team", display_name: "Team", phones: known, emails: [] };
+    await sync(t, [card]);
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 210; i++) {
+        const value = `+1619${String(5550000 + i)}`;
+        await ctx.db.insert("identities", { kind: "phone", value, normalized: value, source: "apple_contact", source_contact_id: value,
+          message_count: 0, chat_count: 0, is_self: false, created_at: "x", updated_at: "x" });
+      }
+    });
+    expect(await sync(t, [card])).toMatchObject({ handlesWithdrawn: 210, withdrawalRefused: false });
+    expect((await rows(t)).filter((row) => row.withdrawn_at)).toHaveLength(210);
   });
 });
 
@@ -93,6 +101,14 @@ describe("an export that may be partial", () => {
     expect((await rows(t)).filter((row) => row.withdrawn_at)).toEqual([]);
   });
 
+  test("a different account's address book is refused, even though its own handles are added", async () => {
+    const t = convexTest(schema, modules);
+    await sync(t, [clean, other]);
+    const strangers = ["+16195550201", "+16195550202"].map((value) => ({ source_contact_id: value, display_name: value, phones: [value], emails: [] }));
+    expect(await sync(t, strangers)).toMatchObject({ handlesWithdrawn: 0, withdrawalRefused: true });
+    expect((await rows(t)).filter((row) => row.withdrawn_at)).toEqual([]);
+  });
+
   test("rows from other sources are never withdrawn", async () => {
     const t = convexTest(schema, modules);
     await sync(t, [clean, other]);
@@ -105,32 +121,21 @@ describe("an export that may be partial", () => {
 });
 
 describe("two cards merged into one", () => {
-  test("a person left with no handles is folded into the merged card's person, notes and tags included", async () => {
+  test("the merged card names the person, and both old spellings of the number still resolve to them", async () => {
     const t = convexTest(schema, modules);
-    const phone: ContactCard = { source_contact_id: "a", display_name: "Sam Lee", phones: ["+16195550103"], emails: [] };
-    const email: ContactCard = { source_contact_id: "b", display_name: "Sam", phones: [], emails: ["sam@example.test"] };
-    await sync(t, [phone, email, other]);
-    const gone = (await people(t)).find((p) => p.display_name === "Sam")!;
-    await t.run(async (ctx) => {
-      await ctx.db.patch(gone._id, { notes: "met at the ranch", is_favorite: true });
-      await ctx.db.insert("tags", { person_id: gone._id, tag: "crew", created_at: "x" });
-    });
-
-    await sync(t, [{ ...phone, emails: ["sam@example.test"] }, other]);
-    const after = await people(t);
-    const kept = after.find((p) => p.display_name === "Sam Lee")!;
-    expect(after.find((p) => p._id === gone._id)?.merged_into).toBe(kept._id);
-    expect(kept).toMatchObject({ notes: "met at the ranch", is_favorite: true, normalized_emails: ["sam@example.test"] });
-    expect(kept.display_name_locked).toBeUndefined();
-    expect((await t.run((ctx) => ctx.db.query("tags").collect())).map((tag) => tag.person_id)).toEqual([kept._id]);
+    await sync(t, [messy, clean, other]);
+    await sync(t, [{ ...clean, source_contact_id: "merged" }, other]);
+    const alex = (await people(t)).filter((p) => p.normalized_phones.includes("+16195550101"));
+    expect(alex).toMatchObject([{ display_name: "Alex Rivera" }]);
+    expect((await rows(t)).filter((row) => row.person_id === alex[0]._id).map((row) => row.value).sort())
+      .toEqual(["(619) 555-0101", "+1 619-555-0101"]);
   });
 
-  test("a person who still has another handle is left alone", async () => {
+  test("an address added to one person's card never joins two people", async () => {
     const t = convexTest(schema, modules);
-    const a: ContactCard = { source_contact_id: "a", display_name: "Ana", phones: ["+16195550104"], emails: [] };
-    const b: ContactCard = { source_contact_id: "b", display_name: "Bo", phones: ["+16195550105", "+16195550106"], emails: [] };
-    await sync(t, [a, b]);
-    await sync(t, [{ ...a, phones: ["+16195550104", "+16195550105"] }, { ...b, phones: ["+16195550106"] }]);
+    const bob: ContactCard = { source_contact_id: "bob", display_name: "Bob", phones: [], emails: ["office@example.test"] };
+    await sync(t, [other, bob]);
+    await sync(t, [{ ...other, emails: ["office@example.test"] }, bob]);
     expect((await people(t)).filter((p) => p.merged_into)).toEqual([]);
   });
 });

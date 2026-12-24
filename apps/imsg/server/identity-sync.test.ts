@@ -102,6 +102,25 @@ describe("IdentitySync.syncOnce", () => {
     expect(posts()).toBe(1);
   });
 
+  test("says the export is complete, so handles that left the address book can be withdrawn", async () => {
+    const { sync } = setup([[ana, bo]]);
+    let sent: unknown;
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      sent = JSON.parse(String(init.body));
+      return Response.json({ peopleCreated: 0, peopleReused: 2 });
+    }) as unknown as typeof fetch;
+    await sync.syncOnce();
+    expect(sent).toMatchObject({ source: "apple_contact", complete: true });
+  });
+
+  test("a tick during a push joins it instead of starting another", async () => {
+    const { sync, posts } = setup([[ana], [ana, bo]]);
+    await Promise.all([sync.syncOnce(), sync.syncOnce()]);
+    expect(posts()).toBe(1);
+    await sync.syncOnce();
+    expect(posts()).toBe(2);
+  });
+
   test("an edited card is pushed on the next tick", async () => {
     const { sync, posts } = setup([[ana, bo], [ana, { ...bo, displayName: "Bo Renamed" }]]);
     await sync.syncOnce();
