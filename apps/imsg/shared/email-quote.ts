@@ -19,11 +19,7 @@ export function splitQuote(text: string): { fresh: string; quote: string } | nul
   const fresh = normal.slice(0, at).trimEnd();
   if (!fresh.trim()) return null;
   const quote = normal.slice(at);
-  // If the quote uses `>` markers and non-empty non-`>` reply lines appear after a `>` line, keep inline replies visible.
-  const lines = quote.split("\n");
-  const firstQuoted = lines.findIndex((line) => line.startsWith(">"));
-  if (firstQuoted >= 0 && lines.slice(firstQuoted + 1).some((line) => line.trim() !== "" && !line.startsWith(">"))) {
-    return null;
-  }
+  // Keep inline replies between `>` quoted lines visible to readers and models.
+  if (/^>.*\n(?:[^\S\n]*\n)*(?!>)[^\S\n]*\S/m.test(quote)) return null;
   return { fresh, quote };
 }
