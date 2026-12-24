@@ -370,6 +370,32 @@ describe("identify", () => {
     expect(prompts[0]).toContain("Sam Ortiz");
     expect(await makeService({ participants: [] }).service.identify(CHAT_1)).toEqual({ ok: false, error: "no participant address" });
   });
+
+  test("rejects malformed identify JSON instead of accepting invalid confidence values", async () => {
+    const { service } = makeService({
+      messages: [makeMessage({ text: "hey" })],
+      reply: '{"name": "Alex", "confidence": "maybe", "reasoning": "guessed"}',
+    });
+    const result = await service.identify(CHAT_1);
+    expect(result.ok).toBe(false);
+  });
+
+  test("a model refusal does not trip global model cooldown", async () => {
+    const { service } = makeService({ messages: [makeMessage({ guid: "m1", text: "hey" })] });
+    const gateway = (service as unknown as { deps: { gateway: Gateway } }).deps.gateway;
+    let calls = 0;
+    (gateway as unknown as { completeStructured: unknown }).completeStructured = async () => {
+      calls++;
+      return calls === 1
+        ? { ok: false, error: { kind: "refusal", message: "refused", status: null, retryAfterMs: null } }
+        : { ok: true, value: suggestionSet("on it") };
+    };
+    const first = await service.replySuggestions(CHAT_1, true, "opus");
+    const second = await service.replySuggestions(CHAT_2, true, "opus");
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (second.ok) expect(second.value.servedModel).toBe("opus");
+  });
 });
 
 describe("Convex suggestion commands", () => {

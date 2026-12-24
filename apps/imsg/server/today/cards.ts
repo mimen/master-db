@@ -126,8 +126,10 @@ export async function cardThread(deps: CardDeps, thread: TodayThread, stats: Car
     const started = performance.now();
     try {
       const { system, prompt } = renderCardPrompt(read, deps.now(), window.chars);
+      const remaining = budgetLeft();
+      if (remaining <= 0) return null;
       const answer = await deps.gateway.completeStructured<unknown>(prompt, CARD_SCHEMA, {
-        model: CARD_MODEL, system, maxTokens: 1_024, timeoutMs: Math.min(CARD_TIMEOUT_MS, budgetLeft()), effort: "low",
+        model: CARD_MODEL, system, maxTokens: 1_024, timeoutMs: Math.max(1, Math.min(CARD_TIMEOUT_MS, remaining)), effort: "low",
         ...(deps.signal ? { signal: deps.signal } : {}),
       });
       card = answer.ok ? parseCard(answer.value) : null;

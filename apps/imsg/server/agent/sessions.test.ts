@@ -394,6 +394,25 @@ describe("Sessions", () => {
     expect(await Bun.file(join(dir, "notes.txt")).text()).toBe("guest list");
   });
 
+  test("first-message send failure does not persist sessionId or seenThroughMessageAt and closes the live session", async () => {
+    const h = harness();
+    h.hooks.before = (route) => { if (route === "agentContext") throw new Error("context down"); };
+    await h.ask("a", "hi");
+    expect(h.calls.some((c) => c.route === "agentChat" && "sessionId" in (c.body as object))).toBe(false);
+    expect(h.calls.some((c) => c.route === "agentChat" && "seenThroughMessageAt" in (c.body as object))).toBe(false);
+    expect(h.sessions.liveChatIds).toEqual([]);
+  });
+
+  test("Stop on an idle live session still clears a stuck running state", async () => {
+    const h = harness();
+    await h.ask("a", "first");
+    h.queries[0].emit(sdkResult("r1", "ok"));
+    await settle();
+    expect<string[]>(h.sessions.liveChatIds).toEqual(["a"]);
+    await h.send("a", { kind: "stop" }, { state: "running" });
+    expect(h.calls).toContainEqual({ route: "agentChat", body: { chatId: "a", state: "interrupted" } });
+  });
+
   test("closeAll waits for an in-flight dispatch before closing", async () => {
     const h = harness();
     h.hooks.before = async (route) => { if (route === "agentContext") await Bun.sleep(20); };

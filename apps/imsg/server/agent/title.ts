@@ -41,9 +41,12 @@ export type TitleDeps = {
  * The title, trimmed and clipped to 40 characters, or null when the reply carries none. A failed
  * request or an unreadable reply rejects with why, in words that name neither the key nor the ask.
  */
+const TITLE_TIMEOUT_MS = 15_000;
+
 export async function chatTitle(firstAsk: string, deps: TitleDeps): Promise<string | null> {
   const response = await deps.fetch(`${deps.baseUrl}/v1/messages`, {
     method: "POST",
+    signal: AbortSignal.timeout(TITLE_TIMEOUT_MS),
     headers: { "content-type": "application/json", "x-api-key": deps.apiKey, "anthropic-version": "2023-06-01" },
     // Haiku 5.5 thinks by default and spends the whole budget there, leaving no text. The ask rides
     // in the prompt as data, as T3 frames it; sent as the user turn, "reply with ok" got "ok" back.

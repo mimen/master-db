@@ -89,7 +89,7 @@ export abstract class SessionsCore<Live extends { session: AgentSession }> {
         await live?.session.answer(command.requestId, command.answers);
         return;
       case "stop":
-        if (live) await live.session.interrupt();
+        if (live && "turn" in live.session.state) await live.session.interrupt();
         else if (!this.failed.has(chatId) && ["pending", "running", "waiting_input"].includes(chat.state)) await this.writeState(chatId, "interrupted");
         return;
       default:

@@ -16,11 +16,13 @@ export interface CompleteOptions {
   maxTokens?: number;
   /** Overrides the configured fast model. */
   model?: string;
+  timeoutMs?: number;
   signal?: AbortSignal;
 }
 
 export type GatewayFailureKind =
   | "provider"
+  | "refusal"
   | "shared"
   | "timeout"
   | "invalid-output"
@@ -74,38 +76,48 @@ export function parseJsonBlock<T>(text: string): Result<T> {
 
   for (const candidate of candidates) {
     const source = candidate.trim();
-    const starts = [source.indexOf("["), source.indexOf("{")].filter((index) => index >= 0);
-    if (starts.length === 0) continue;
-    const start = Math.min(...starts);
-    const opener = source[start];
-    const closer = opener === "[" ? "]" : "}";
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
+    for (let cursor = 0; cursor < source.length; ) {
+      const nextBracket = source.indexOf("[", cursor);
+      const nextBrace = source.indexOf("{", cursor);
+      const starts = [nextBracket, nextBrace].filter((index) => index >= 0);
+      if (starts.length === 0) break;
+      const start = Math.min(...starts);
+      const opener = source[start];
+      const closer = opener === "[" ? "]" : "}";
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      let closedAt = -1;
 
-    for (let index = start; index < source.length; index++) {
-      const char = source[index];
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === '"') inString = !inString;
-      if (inString) continue;
-      if (char === opener) depth++;
-      else if (char === closer) {
-        depth--;
-        if (depth === 0) {
-          try {
-            return { ok: true, value: JSON.parse(source.slice(start, index + 1)) as T };
-          } catch {
+      for (let index = start; index < source.length; index++) {
+        const char = source[index];
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (char === "\\") {
+          escaped = true;
+          continue;
+        }
+        if (char === '"') inString = !inString;
+        if (inString) continue;
+        if (char === opener) depth++;
+        else if (char === closer) {
+          depth--;
+          if (depth === 0) {
+            closedAt = index;
             break;
           }
         }
       }
+      if (closedAt >= 0) {
+        try {
+          return { ok: true, value: JSON.parse(source.slice(start, closedAt + 1)) as T };
+        } catch {
+          // Prose like "[Note: ...]" before JSON is not valid JSON; keep scanning past this token.
+        }
+      }
+      cursor = start + 1;
     }
   }
   return { ok: false, error: "no parsable JSON in model output" };
@@ -131,6 +143,9 @@ export class Gateway {
 
   async complete(prompt: string, options: CompleteOptions = {}): Promise<Result<string>> {
     if (!this.client) return { ok: false, error: "AI gateway key not configured" };
+    const timeoutMs = options.timeoutMs ?? 30_000;
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
     try {
       const response = await this.client.messages.create(
         {
@@ -139,11 +154,12 @@ export class Gateway {
           ...(options.system ? { system: options.system } : {}),
           messages: [{ role: "user", content: prompt }],
         },
-        options.signal ? { signal: options.signal } : undefined,
+        { signal, timeout: timeoutMs },
       );
       const text = extractText(response);
       return text ? { ok: true, value: text } : { ok: false, error: "empty completion" };
     } catch (error) {
+      if (timeout.aborted) return { ok: false, error: `model timed out after ${timeoutMs / 1000}s` };
       return { ok: false, error: failureFrom(error).message };
     }
   }
@@ -209,7 +225,7 @@ export class Gateway {
         { signal, timeout: options.timeoutMs },
       );
       if (response.stop_reason === "refusal") {
-        return failure("provider", "model refused the suggestion request", null, null);
+        return failure("refusal", "model refused the suggestion request", null, null);
       }
       const text = extractText(response);
       if (!text) return failure("invalid-output", "empty completion", null, null);
