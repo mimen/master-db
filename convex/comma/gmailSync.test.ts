@@ -417,7 +417,7 @@ describe("history sync", () => {
     });
   };
 
-  test("a sync works for less than Convex's ten minutes and keeps its place, so new mail behind a long backlog arrives", async () => {
+  test("a sync stops itself after a few minutes and keeps its place, so new mail behind a long backlog arrives", async () => {
     const { t, as } = await setup();
     await connect(t, as);
     // A cleanup in Gmail relabels hundreds of old threads, then Sam writes.

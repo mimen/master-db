@@ -279,7 +279,7 @@ const UNREADABLE_KEY = "gmail:unreadable";
 const HEARTBEAT_MS = 60_000;
 /** Changes read before a sync saves its place. */
 const HISTORY_PAGE = 25;
-/** A sync starts no new page after this long and leaves the rest to the next one: Convex stops an action at ten minutes. */
+/** A sync starts no new page after this long and leaves the rest to the next one, so it ends before the next backstop and well inside Convex's action limit. */
 const SYNC_BUDGET_MS = 4 * 60_000;
 
 // ---- Threads that could not be read: noted here so none holds back the mail behind it, and read again later. ----

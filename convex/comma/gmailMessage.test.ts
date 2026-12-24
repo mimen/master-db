@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { gmailModelText, isBulk, newContent, parseAddresses, parseGmailMessage, type RawGmailMessage } from "./gmailMessage";
 
-const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text))).replace(/\+/g, "-").replace(/\//g, "_");
+const b64 = (text: string) => btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join("")).replace(/\+/g, "-").replace(/\//g, "_");
 
 describe("parseAddresses", () => {
   test("reads names, quoted names with commas, bare addresses, and lowercases", () => {
@@ -80,7 +80,7 @@ describe("parseGmailMessage", () => {
 describe("an odd email still arrives", () => {
   const raw = (parts: { mimeType: string; data: string }[], snippet = "Hello"): RawGmailMessage => ({
     id: "m", threadId: "t", internalDate: "1", labelIds: ["INBOX"], snippet,
-    payload: { mimeType: "multipart/alternative", headers: [{ name: "From", value: "sam@x.co" }], parts: parts.map(({ mimeType, data }) => ({ mimeType, body: { data: Buffer.from(data).toString("base64url") } })) },
+    payload: { mimeType: "multipart/alternative", headers: [{ name: "From", value: "sam@x.co" }], parts: parts.map(({ mimeType, data }) => ({ mimeType, body: { data: b64(data) } })) },
   });
 
   test("HTML nested too deep to parse shows the plain text, or the snippet without one", () => {
@@ -95,6 +95,6 @@ describe("an odd email still arrives", () => {
     const message = parseGmailMessage(raw([{ mimeType: "text/html", data: `<p>${"a".repeat(19_999)}\u{1F389}${"b".repeat(400_000)}</p>` }]));
     expect(message.text).toBe("a".repeat(19_999));
     expect((message.model.modelText ?? "").length).toBeLessThanOrEqual(20_000);
-    expect(Buffer.byteLength(JSON.stringify(message))).toBeLessThan(1024 * 1024);
+    expect(new TextEncoder().encode(JSON.stringify(message)).length).toBeLessThan(1024 * 1024);
   });
 });
