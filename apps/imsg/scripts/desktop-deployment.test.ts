@@ -785,7 +785,7 @@ comma_release_lock "$2" comma:test
   });
 });
 
-describe("real macOS temporary Applications activation and rollback", () => {
+describeMac("real macOS temporary Applications activation and rollback", () => {
   function makeRealSignedApp(root: string, appPath: string, sha: string, bundleId: string): void {
     mkdirSync(join(appPath, "Contents/MacOS"), { recursive: true });
     const src = join(root, `main-${sha.slice(0, 8)}.c`);
