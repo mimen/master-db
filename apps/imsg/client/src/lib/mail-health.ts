@@ -1,8 +1,10 @@
-import { grantEnded } from "./gmail-grant";
 import type { ExecutorStatus } from "./presence-api";
 
 /** Gmail backstop runs every 5 minutes; 30 minutes without a sync heartbeat means sync stalled. */
 export const STALE_MAIL_SYNC_MS = 30 * 60_000;
+
+const grantEnded = (reconnectBy: number | undefined, now: number): boolean =>
+  reconnectBy !== undefined && reconnectBy <= now;
 
 export interface MailHealthAccount {
   readonly _id: string;

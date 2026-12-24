@@ -1,16 +1,17 @@
 import type { api as convexApi } from "@convex-api";
 import { platformBadge } from "@shared/platform-profile";
 import type { AccountId } from "@shared/types";
-import { useAction } from "convex/react";
 import { anyApi } from "convex/server";
 import type { JSX } from "react";
-import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { SourceIcon } from "@/components/service-label";
 import { Radius, Space, Weight } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
 import { useMinuteClock } from "@/lib/clock";
+import { openExternalUrl } from "@/lib/external-link";
+import { convexClient } from "@/lib/identity";
 import { mailAccountIssue, type MailHealthAccount, type MailHealthIssue } from "@/lib/mail-health";
 import { useRouteStatus } from "@/lib/presence-api";
 import { showToast } from "@/lib/toast";
@@ -32,7 +33,6 @@ export function MailHealthBanner({
   const theme = useTheme();
   const dark = useColorScheme() === "dark";
   const now = useMinuteClock();
-  const startGmailConnect = useAction(googleAuthApi.startGmailConnect);
 
   const workspace = accounts?.find((account) => account.platform === "gmail" && account.gmailApp !== "personal");
   const personal = accounts?.find((account) => account.platform === "gmail" && account.gmailApp === "personal");
@@ -54,10 +54,10 @@ export function MailHealthBanner({
 
   const reconnect = (issue: MailHealthIssue): void => {
     const start = issue.gmailApp === "personal"
-      ? startGmailConnect({ app: "personal" })
-      : startGmailConnect({});
+      ? convexClient.action(googleAuthApi.startGmailConnect, { app: "personal" })
+      : convexClient.action(googleAuthApi.startGmailConnect, {});
     void start.then(
-      (url) => Linking.openURL(url),
+      (url) => openExternalUrl(url),
       () => showToast(`Couldn't start reconnecting ${issue.name}. Try again.`),
     );
   };
