@@ -166,8 +166,9 @@ function ChatRowInner({
   const [moreHovered, setMoreHovered] = useState(false);
   const actionsVisible = compact && (hovered || focusedWithin || keyboardFocused);
   const last = chat.lastMessage;
-  // A send of this session's that did not go out marks the row until it is retried or discarded.
-  const sendFailed = usePendingSends(chat.conversationId).some((m) => m.sendState === "failed" || m.sendState === "notSent");
+  // A send that did not go out (from this session or persisted on the row) marks it until retried or discarded.
+  const localFailed = usePendingSends(chat.conversationId).some((m) => m.sendState === "failed" || m.sendState === "notSent");
+  const sendFailed = localFailed || last?.sendState === "failed" || last?.sendState === "notSent";
   // One rule for the chip and the swipe alike: the row offers Settle exactly
   // when the toggle has something to do, whatever lens the list is showing.
   const settleAction = settleActionFor(chat);

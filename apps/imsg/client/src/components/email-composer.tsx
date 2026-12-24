@@ -1,7 +1,7 @@
 import { forwardSubject, forwardText, mailboxText, parseTyped, replyRecipients, replySubject, type MailAddress, type ReplyMode, type ReplySource } from "@shared/email-reply";
 import type { ConversationId } from "@shared/types";
 import type { GenericId } from "convex/values";
-import { useState, type JSX } from "react";
+import { useRef, useState, type JSX } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View, type GestureResponderEvent, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
 
 import { ChipField, ComposeSheet, FromChip, SheetField, SheetFooter, WEB_INPUT, type Mailbox } from "@/components/compose-sheet";
@@ -17,7 +17,8 @@ import { runCommand } from "@/lib/convex-commands";
 import { formatReceiptTime } from "@/lib/format";
 import type { MailFile } from "@/lib/mail";
 import { messagingCommandError } from "@/lib/messaging-api";
-import { scheduleOptions } from "@/lib/scheduled";
+import { clearSavedEmailReply, setSavedEmailReply, type SavedEmailReply } from "@/lib/email-reply-drafts";
+import { scheduleOptions } from "@/lib/schedule-options";
 import { showToast } from "@/lib/toast";
 
 /**
@@ -36,7 +37,17 @@ export type ComposerSource = ReplySource & { guid: string; name: string; date: n
 export type ComposerFile = MailFile & { on: boolean; offered?: boolean };
 
 export type ComposerStart =
-  | { mode: ReplyMode; replyTo: ComposerSource; files?: readonly ComposerFile[]; text?: string; note?: string }
+  | {
+      mode: ReplyMode;
+      replyTo: ComposerSource;
+      files?: readonly ComposerFile[];
+      text?: string;
+      note?: string;
+      to?: readonly MailAddress[];
+      cc?: readonly MailAddress[];
+      typed?: { readonly to: string; readonly cc: string };
+      subject?: string;
+    }
   | { mode: "forward"; replyTo: ComposerSource; files: readonly MailFile[] }
   | { mode: "new"; to?: readonly MailAddress[] };
 
@@ -61,10 +72,22 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const initial = start.mode === "reply" || start.mode === "replyAll"
     ? replyRecipients(start.replyTo, start.mode, self)
     : { to: start.mode === "new" && start.to ? [...start.to] : [], cc: [] };
-  const [to, setTo] = useState<MailAddress[]>(initial.to);
-  const [cc, setCc] = useState<MailAddress[]>(initial.cc);
-  const [typed, setTyped] = useState({ to: "", cc: "" });
-  const [subjectText, setSubject] = useState(start.mode === "new" ? "" : start.mode === "forward" ? forwardSubject(subject) : replySubject(subject));
+  const [to, setTo] = useState<MailAddress[]>(
+    start.mode === "reply" || start.mode === "replyAll" ? (start.to ? [...start.to] : initial.to) : initial.to,
+  );
+  const [cc, setCc] = useState<MailAddress[]>(
+    start.mode === "reply" || start.mode === "replyAll" ? (start.cc ? [...start.cc] : initial.cc) : initial.cc,
+  );
+  const [typed, setTyped] = useState<{ to: string; cc: string }>(
+    (start.mode === "reply" || start.mode === "replyAll") && start.typed ? { ...start.typed } : { to: "", cc: "" },
+  );
+  const [subjectText, setSubject] = useState(
+    start.mode === "new"
+      ? ""
+      : start.mode === "forward"
+        ? forwardSubject(subject)
+        : (start.subject ?? replySubject(subject)),
+  );
   const [text, setText] = useState(start.mode === "reply" || start.mode === "replyAll" ? start.text ?? "" : "");
   const [files, setFiles] = useState<ComposerFile[]>(start.mode === "new" ? []
     : start.mode === "forward" ? start.files.map((file) => ({ ...file, on: true })) : [...start.files ?? []]);
@@ -86,6 +109,49 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const attachments = listed.filter((file) => file.on).map(({ storageId, filename, mimeType }) => ({ storageId, filename, mimeType }));
   const email = { to: allTo.map(mailboxText), cc: allCc.map(mailboxText), subject: subjectText.trim(), ...(attachments.length ? { attachments } : {}) };
   const reply = (body: string) => ({ kind: "send" as const, text: body, replyToGuid: source!.guid, email });
+  const finishedRef = useRef(false);
+  const draftStateRef = useRef<{ conversationId: ConversationId | null; draft: SavedEmailReply | null; save: boolean }>({
+    conversationId,
+    draft: null,
+    save: false,
+  });
+  draftStateRef.current = {
+    conversationId,
+    draft:
+      replying && source
+        ? {
+            mode,
+            replyTo: source,
+            to,
+            cc,
+            typed,
+            subjectText,
+            text,
+            files,
+            ...(start.mode !== "new" && start.mode !== "forward" && start.note ? { note: start.note } : {}),
+          }
+        : null,
+    save:
+      replying &&
+      (text.trim() !== "" ||
+        typed.to.trim() !== "" ||
+        typed.cc.trim() !== "" ||
+        mode !== start.mode ||
+        subjectText.trim() !== replySubject(subject).trim() ||
+        files.length > (start.mode === "reply" || start.mode === "replyAll" ? (start.files?.length ?? 0) : 0)),
+  };
+  const attachBody = (node: TextInput | null) =>
+    node
+      ? () => {
+          const current = draftStateRef.current;
+          if (!current.conversationId) return;
+          if (finishedRef.current || !current.save || !current.draft) {
+            if (finishedRef.current) clearSavedEmailReply(current.conversationId);
+            return;
+          }
+          setSavedEmailReply(current.conversationId, current.draft);
+        }
+      : undefined;
   const clearDraft = () => conversationId
     ? import("@/lib/identity").then(({ convexClient }) =>
       convexClient.mutation(commaDraftsApi.clearDraft, { conversationId }, { optimisticUpdate: optimisticMailSend.clearDraft }))
@@ -105,6 +171,8 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   };
 
   const discard = () => {
+    finishedRef.current = true;
+    if (conversationId) clearSavedEmailReply(conversationId);
     if (hasDraft) void clearDraft().catch(() => showToast("Couldn't discard the draft."));
     onClose();
   };
@@ -124,6 +192,8 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
       // Refused at enqueue, the composer is still open and says why. After it closes, the card shows the outcome.
       runCommand(conversationId, reply(text), {
         onQueued: () => {
+          finishedRef.current = true;
+          clearSavedEmailReply(conversationId);
           if (hasDraft) void clearDraft().catch(() => undefined);
           onClose();
         },
@@ -142,6 +212,8 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
     if (!conversationId) return;
     const { convexClient } = await import("@/lib/identity");
     await convexClient.mutation(scheduledSendsApi.schedule, { conversationId, payload: reply(body), sendAt });
+    finishedRef.current = true;
+    clearSavedEmailReply(conversationId);
     if (hasDraft) void clearDraft().catch(() => undefined);
     showToast("Email scheduled");
     onClose();
@@ -262,6 +334,7 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
       </SheetField>
       {start.mode !== "new" && start.mode !== "forward" && start.note ? <Text style={[styles.note, { color: theme.textSecondary }]}>{start.note}</Text> : null}
       <TextInput
+        ref={attachBody}
         accessibilityLabel="Message"
         placeholder={mode === "forward" ? "Add a note" : mode === "new" ? "Write an email" : "Write a reply"}
         placeholderTextColor={theme.textTertiary}

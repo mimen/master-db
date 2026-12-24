@@ -26,6 +26,7 @@ import { Image } from "expo-image";
 import { ChatRow } from "@/components/chat-row";
 import { useDesktopShellContext, useDesktopShellState } from "@/components/desktop-shell-context";
 import { DesktopSplit } from "@/components/desktop-split";
+import { getSavedEmailReply } from "@/lib/email-reply-drafts";
 import { EmailComposer, type ComposerSource, type ComposerStart } from "@/components/email-composer";
 import { SelectionEmpty } from "@/components/empty-state";
 import { FileCard } from "@/components/media";
@@ -439,7 +440,22 @@ export function EmailReader({ conversationId, subject, regularSenders: listed, p
   const conversation = useQuery(commaApi.getConversation, { conversationId });
   const draft = useQuery(commaApi.getDraft, { conversationId });
   const accounts = useQuery(accountsApi.listAccounts, {});
-  const [composing, setComposing] = useState<ComposerStart | null>(null);
+  const [composing, setComposing] = useState<ComposerStart | null>(() => {
+    const saved = getSavedEmailReply(conversationId);
+    return saved
+      ? {
+          mode: saved.mode,
+          replyTo: saved.replyTo,
+          to: saved.to,
+          cc: saved.cc,
+          typed: saved.typed,
+          subject: saved.subjectText,
+          text: saved.text,
+          files: saved.files,
+          ...(saved.note ? { note: saved.note } : {}),
+        }
+      : null;
+  });
   const [openedDraft, setOpenedDraft] = useState<number | null>(null);
   const threadSubject = subject ?? messages[0]?.subject ?? "";
   const mailbox = (accounts ?? []).find((account) => account._id === conversation?.accountId);
@@ -774,8 +790,8 @@ function useInlineImages(attachments: readonly Attachment[]): Readonly<Record<st
  */
 function SendState({ clientKey, state, onEdit }: { clientKey: string; state: NonNullable<Email["sendState"]>; onEdit?: () => void }): JSX.Element {
   const theme = useTheme();
-  const [row] = useQuery(commaApi.outboxStatusFor, state === "failed" ? { clientKeys: [clientKey] } : "skip") ?? [];
   const stranded = state === "failed" || state === "notSent";
+  const [row] = useQuery(commaApi.outboxStatusFor, stranded ? { clientKeys: [clientKey] } : "skip") ?? [];
   const copy = state === "queued" || state === "sending" ? "Sending…"
     : state === "notSent" ? "Not sent. Nothing took it in time."
       : row?.status === "unknown" ? "Not sure this went through. Check Sent in Gmail before sending again."
