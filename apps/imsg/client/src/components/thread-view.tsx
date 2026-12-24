@@ -18,13 +18,11 @@ import { api } from "@/lib/api";
 import { formatDayDivider, formatThreadTime, sameDay } from "@/lib/format";
 import { hapticSelect } from "@/lib/haptics";
 import { usePeerTyping } from "@/lib/presence-api";
-import { createInboundReadObserver } from "@/lib/message-observers";
 import { useActionSheet } from "@/lib/action-sheet";
 import { copyHandleAction } from "@/lib/copy-handle";
 import { setForwardText } from "@/lib/forward";
 import { pendingSends } from "@/lib/pending-sends";
 import { onOpenThreadSearch } from "@/lib/thread-search";
-import { readChat } from "@/lib/chat-actions";
 import { useAgentEnabled } from "@/hooks/use-agent";
 import { useConversation } from "@/hooks/use-chat-directory";
 import { useKeyboardHeight } from "@/hooks/use-keyboard-height";
@@ -36,6 +34,7 @@ import { conversationRoute, hasSendError } from "@shared/imessage";
 import { keyEmoji, platformBadge, PROFILES } from "@shared/platform-profile";
 import type { Message, Participant } from "@shared/types";
 import { useMessages, type JumpTarget } from "@/hooks/use-messages";
+import { useThreadReads } from "@/hooks/use-thread-reads";
 import { useTheme } from "@/hooks/use-theme";
 import { ActionSheetModal, TapbackTray } from "./lazy-surfaces";
 import { useType } from "@/hooks/use-type";
@@ -185,7 +184,6 @@ export function ThreadView({
   const [editing, setEditing] = useState<Message | null>(null);
   const [highlightGuid, setHighlightGuid] = useState<string | null>(null);
   const peerTyping = usePeerTyping(conversationId);
-  const readObserver = useRef(createInboundReadObserver());
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [matchIndex, setMatchIndex] = useState(0);
@@ -236,8 +234,6 @@ export function ThreadView({
   if (conversation !== undefined && opened?.conversationId !== conversationId) {
     setOpened({ conversationId, firstUnreadAt: conversation?.firstUnreadAt ?? null, unreadCount: conversation?.unreadCount ?? 0 });
   }
-  // Only a conversation that exists is read; a deep link to one that does not reads nothing.
-  const exists = conversation !== undefined && conversation !== null;
   const [prevConversationId, setPrevConversationId] = useState(conversationId);
   if (prevConversationId !== conversationId) {
     setPrevConversationId(conversationId);
@@ -248,22 +244,7 @@ export function ThreadView({
     setMatchIndex(0);
     setHighlightGuid(null);
   }
-  // A read covers every message dated up to it, which is how Convex judges it too.
-  const readUntil = useRef(-Infinity);
-  const openedReadId = useRef<ConversationId | null>(null);
-  useEffect(() => {
-    // Preview (glide-mode j/k) must not mark read; activation ("reply") does.
-    if (!exists || previewOnly) return;
-    if (openedReadId.current !== conversationId) {
-      openedReadId.current = conversationId;
-      readUntil.current = Date.now();
-      readChat(conversationId).catch(() => undefined);
-    }
-    if (readObserver.current.observe(conversationId, [...messages, ...newestMessages], true, readUntil.current)) {
-      readUntil.current = Date.now();
-      readChat(conversationId).catch(() => undefined);
-    }
-  }, [conversationId, exists, messages, newestMessages, previewOnly]);
+  useThreadReads({ conversationId, exists: conversation !== undefined && conversation !== null, messages, newestMessages, previewOnly });
 
   useEffect(() => {
     if (headerChat) return;

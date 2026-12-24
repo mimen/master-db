@@ -13,6 +13,8 @@ const ALLOWED_SUFFIXES = [
   "/client/src/lib/convex-api.ts",
   "/client/src/lib/history-api.ts",
   "/client/src/lib/conversation-state.ts",
+  // Asks the server whether anything arrived that the copy has not shown, before a read is sent:
+  "/client/src/lib/held-reads.ts",
   "/client/src/lib/identity-optimistic.ts",
   "/client/src/lib/mail-send-optimistic.ts",
   // Rung 7 will migrate Mail to the device copy:

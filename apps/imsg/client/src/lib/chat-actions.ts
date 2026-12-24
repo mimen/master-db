@@ -1,6 +1,7 @@
 import { beginUndoAction, commitUndoAction, runLatestUndo } from "@/lib/action-undo";
 const conversationState = () => import("@/lib/conversation-state").then((m) => m.conversationState());
 import { runCommand } from "@/lib/convex-commands";
+import { newestShownAt } from "@/lib/message-observers";
 import { pendRename } from "@/lib/pending-renames";
 import { showToast } from "@/lib/toast";
 import type { ChatSummary, ConversationId } from "@shared/types";
@@ -26,13 +27,14 @@ export function pinChat(chat: ChatSummary, pinned: boolean): void {
     .catch(() => showToast("Couldn't pin the conversation. Try again."));
 }
 
-/** Reads the conversation; rejects only if iMessage's read receipt could not be sent. */
-export async function readChat(conversationId: ConversationId): Promise<void> {
-  await (await conversationState()).read(conversationId);
+/** Reads the conversation, whose newest message shown is dated `shownUntil`; rejects only if iMessage's read receipt could not be sent. */
+export async function readChat(conversationId: ConversationId, shownUntil: number): Promise<void> {
+  await (await conversationState()).read(conversationId, shownUntil);
 }
 
 export function markChatRead(chat: ChatSummary): void {
-  conversationState().then((state) => state.read(chat.conversationId)).catch(() => showToast("Couldn't mark as read. Try again."));
+  const shownUntil = newestShownAt(chat.lastMessage ? [chat.lastMessage] : []);
+  conversationState().then((state) => state.read(chat.conversationId, shownUntil)).catch(() => showToast("Couldn't mark as read. Try again."));
 }
 
 export function markChatUnread(chat: ChatSummary, onSuccess?: () => void): void {

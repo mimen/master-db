@@ -66,6 +66,7 @@ import { setMailSelection } from "@/lib/mail-selection";
 import { conversationRoute } from "@/lib/selection";
 import { SIDEBAR_TITLE_HEIGHT } from "@/lib/sidebar-metrics";
 import { messagingCommandError } from "@/lib/messaging-api";
+import { newestShownAt } from "@/lib/message-observers";
 import { showToast } from "@/lib/toast";
 
 /**
@@ -495,8 +496,9 @@ export function EmailReader({ conversationId, subject, regularSenders: listed, p
   }
   // Read once the unread messages it opens on are fixed, so the read can't fold them away.
   const opened = initial !== null && conversation !== null;
+  const readShown = useEffectEvent(() => { readChat(conversationId, newestShownAt(messages)).catch(() => undefined); });
   useEffect(() => {
-    if (opened) readChat(conversationId).catch(() => undefined);
+    if (opened) readShown();
   }, [conversationId, opened]);
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const newest = messages[messages.length - 1]?._id;

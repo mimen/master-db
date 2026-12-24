@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ChatSummary, ConversationId, Message } from "@shared/types";
-import { createInboundReadObserver, createReceiveSoundObserver } from "./message-observers";
+import { createInboundReadObserver, createReceiveSoundObserver, newestShownAt } from "./message-observers";
 
 const cid = (id: string) => id as ConversationId;
 const chat = (guid: string, dateCreated: number, isFromMe = false, conversationId = "chat") => ({
@@ -86,4 +86,9 @@ test("first reply in an outbound-only open thread marks read", () => {
   const reads = createInboundReadObserver();
   expect(reads.observe(cid("new-chat"), [message("my-first", true, 100)], true)).toBe(false);
   expect(reads.observe(cid("new-chat"), [message("my-first", true, 100), message("their-reply", false, 200)], true)).toBe(true);
+});
+
+test("the newest message shown is dated by the server, never by a send still waiting on this device", () => {
+  expect(newestShownAt([])).toBe(0);
+  expect(newestShownAt([message("b", false, 200), message("a", true, 100), message("temp-key", true, 9_000)])).toBe(200);
 });

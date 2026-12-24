@@ -4,8 +4,10 @@ import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex
 import type { ConversationId } from "@shared/types";
 import { agentApi } from "./agent-api";
 import { commaApi, laterApi, todayApi, triageApi } from "./convex-api";
-import { watchCommandVia, type ResultCommandClient } from "./convex-commands";
+import { watchCommandVia } from "./convex-commands";
 import { withCopyOverlay } from "./copy-overlays";
+import { copyIsBehind } from "./copy-start";
+import { dropHeldRead, holdRead, type HeldReadClient } from "./held-reads";
 import { rowAfter } from "./row-after";
 
 /**
@@ -17,7 +19,7 @@ import { rowAfter } from "./row-after";
 type Row = FunctionReturnType<typeof commaApi.listConversations>["page"][number];
 type Mutation = FunctionReference<"mutation">;
 
-export interface ConversationStateClient extends Pick<ResultCommandClient, "watchQuery"> {
+export interface ConversationStateClient extends HeldReadClient {
   mutation<Ref extends Mutation>(ref: Ref, args: FunctionArgs<Ref>, options?: { optimisticUpdate?: OptimisticUpdate<FunctionArgs<Ref>> }): Promise<FunctionReturnType<Ref>>;
 }
 
@@ -110,6 +112,7 @@ export function conversationStateVia(client: ConversationStateClient) {
       );
     },
     async markUnread(conversationId: ConversationId): Promise<void> {
+      dropHeldRead(conversationId);
       await withCopyOverlay(
         conversationId,
         rowAfter.markUnread,
@@ -146,15 +149,23 @@ export function conversationStateVia(client: ConversationStateClient) {
         () => client.mutation(laterApi.clearFollowUp, { conversationId }, { optimisticUpdate: optimistic.clearFollowUp }),
       );
     },
-    /** Reads in Convex at once; resolves when the Mini has sent iMessage's read receipt, and rejects if it could not. */
-    async read(conversationId: ConversationId): Promise<void> {
-      const at = Date.now();
-      const receipt = await withCopyOverlay(
-        conversationId,
-        (row) => rowAfter.read(row, at),
-        () => client.mutation(triageApi.markRead, { conversationId, at }, { optimisticUpdate: optimistic.read }),
-      );
-      await watchCommandVia(client, receipt, "markRead");
+    /**
+     * Reads in Convex at once; resolves when the Mini has sent iMessage's read receipt, and rejects if it could not.
+     * While the screen shows a copy that is behind, the read waits, and `shownUntil`, the date of the newest message
+     * shown, decides whether it may be sent (`holdRead`).
+     */
+    async read(conversationId: ConversationId, shownUntil: number): Promise<void> {
+      const send = async (at: number) => {
+        const receipt = await withCopyOverlay(
+          conversationId,
+          (row) => rowAfter.read(row, at),
+          () => client.mutation(triageApi.markRead, { conversationId, at }, { optimisticUpdate: optimistic.read }),
+        );
+        await watchCommandVia(client, receipt, "markRead");
+      };
+      if (copyIsBehind(client)) return await holdRead(client, conversationId, shownUntil, send);
+      dropHeldRead(conversationId);
+      await send(Date.now());
     },
   };
 }

@@ -124,7 +124,7 @@ describe("copy-overlays + conversationStateVia", () => {
     await verifyInFlight("pin", () => state.pin(initialA._id, true), (rows) => {
       expect(rows[0]!.flags?.pinned).toBe(true);
     });
-    await verifyInFlight("read", () => state.read(initialA._id), (rows) => {
+    await verifyInFlight("read", () => state.read(initialA._id, 100), (rows) => {
       expect(rows[0]!.flags?.unread).toBeUndefined();
       expect(rows[0]!.unreadCount).toBeUndefined();
     });
