@@ -19,7 +19,10 @@ export function parseMetroChunk(source: string): ParsedMetroChunk {
   const defined = new Set<number>();
   const staticDeps = new Set<number>();
   for (const part of source.split(/(?:^|\n)__d\(/).slice(1)) {
-    const cleaned = part.replace(/\n__r\([\s\S]*$/, "").trimEnd();
+    const cleaned = part
+      .replace(/\n__r\([\s\S]*$/, "")
+      .replace(/\r?\n\/\/[#@]\s*source(?:Mapping)?URL=[^\r\n]*\s*$/, "")
+      .trimEnd();
     const match = cleaned.match(/\}\s*,\s*(\d+)\s*,\s*(\[[^\]]*\]|\{(?:[^{}]|\{[^{}]*\})*\})\s*\)\s*;?$/);
     if (!match) throw new Error(`Unparsed Metro module tail: ${cleaned.slice(-140)}`);
     defined.add(Number(match[1]));
@@ -187,11 +190,12 @@ if (webSha && !html.includes('name="comma-web-sha"')) {
   html = html.replace("</head>", `<meta name="comma-web-sha" content="${webSha}"/></head>`);
 }
 // Ahead of the bundle's deferred script, so the socket and token overlap its download.
-if (convexUrl && !html.includes("__commaBoot")) {
-  html = html.replace("<head>", `<head><script>${bootScript(convexSocketUrl(convexUrl, convexVersion))}</script>`);
+const trimmedConvexUrl = convexUrl?.trim();
+if (trimmedConvexUrl && !html.includes("__commaBoot")) {
+  html = html.replace("<head>", `<head><script>${bootScript(convexSocketUrl(trimmedConvexUrl, convexVersion))}</script>`);
 }
 // Named in the page, so a page and its worker are always from one build. The fixture has no Convex to copy.
-if (convexUrl && !html.includes("comma-copy-worker")) {
+if (trimmedConvexUrl && !html.includes("comma-copy-worker")) {
   html = html.replace("</head>", `<meta name="comma-copy-worker" content="${await buildCopyWorker(outputDirectory)}"/></head>`);
 }
 if (!html.includes("manifest.webmanifest")) {
