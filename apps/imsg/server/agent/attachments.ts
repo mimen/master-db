@@ -37,14 +37,33 @@ async function sips(...args: string[]): Promise<string | null> {
   return execFileAsync("sips", args).then(({ stdout }) => stdout, () => null);
 }
 
-async function head(path: string): Promise<Uint8Array> {
+async function head(path: string, bytes = 24): Promise<Uint8Array> {
   const file = await open(path);
   try {
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(12), 0, 12, 0);
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(bytes), 0, bytes, 0);
     return buffer.subarray(0, bytesRead);
   } finally {
     await file.close();
   }
+}
+
+function pngDimensions(header: Uint8Array): [number, number] | null {
+  if (header.byteLength < 24 || !at(header, 12, "IHDR")) return null;
+  const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
+  const width = view.getUint32(16);
+  const height = view.getUint32(20);
+  return width > 0 && height > 0 ? [width, height] : null;
+}
+
+async function imageDimensions(path: string, type: ImageType, header: Uint8Array): Promise<[number, number] | null> {
+  if (type === "image/png") {
+    const parsed = pngDimensions(header);
+    if (parsed) return parsed;
+  }
+  const size = await sips("-g", "pixelWidth", "-g", "pixelHeight", path);
+  const width = Number(/pixelWidth: (\d+)/.exec(size ?? "")?.[1]);
+  const height = Number(/pixelHeight: (\d+)/.exec(size ?? "")?.[1]);
+  return width > 0 && height > 0 ? [width, height] : null;
 }
 
 async function download(response: Response, path: string): Promise<void> {
@@ -58,11 +77,12 @@ async function download(response: Response, path: string): Promise<void> {
  * Null when the bytes are not an image `sips` can read, or cannot be brought under the limits.
  */
 async function modelImage(path: string): Promise<{ type: ImageType; data: Uint8Array } | null> {
-  const type = sniff(await head(path));
-  const size = await sips("-g", "pixelWidth", "-g", "pixelHeight", path);
-  const width = Number(/pixelWidth: (\d+)/.exec(size ?? "")?.[1]);
-  const height = Number(/pixelHeight: (\d+)/.exec(size ?? "")?.[1]);
-  if (!type || !width || !height) return null;
+  const header = await head(path);
+  const type = sniff(header);
+  if (!type) return null;
+  const dims = await imageDimensions(path, type, header);
+  if (!dims) return null;
+  const [width, height] = dims;
   if (Math.max(width, height) <= IMAGE_EDGE && (await stat(path)).size <= IMAGE_BYTES) return { type, data: await readFile(path) };
   const fitted = `${path}.fitted`;
   if (await sips("-Z", String(Math.min(IMAGE_EDGE, Math.max(width, height))), path, "--out", fitted) === null) return null;

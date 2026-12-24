@@ -66,7 +66,9 @@ describe("thumbnail eligibility", () => {
   });
 });
 
-describe("thumbnailAttachment", () => {
+const describeMac = describe.skipIf(process.platform !== "darwin");
+
+describeMac("thumbnailAttachment", () => {
   test("downscales a large image to a cached JPEG and reuses the cache", async () => {
     const dir = cacheDir();
     let downloads = 0;

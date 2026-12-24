@@ -10,7 +10,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-describe("atomic web release activation", () => {
+const describeMac = describe.skipIf(process.platform !== "darwin");
+
+describeMac("atomic web release activation", () => {
   test("swaps only a completed dist, carries one prior asset set, and bounds archives", async () => {
     const root = mkdtempSync(join(tmpdir(), "comma-web-activation-"));
     roots.push(root);
