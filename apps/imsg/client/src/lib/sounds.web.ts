@@ -10,23 +10,30 @@ const QUIET_MS = 10 * 60_000;
 let sendAudio: HTMLAudioElement | null = null;
 let receiveAudio: HTMLAudioElement | null = null;
 let quietUntil = 0;
+let sounding = false;
 
+/**
+ * With macOS audio stuck, WebKit's first play() returns but makes no sound, and the next one blocks the page until audio
+ * answers: 88 s on one Mac. So nothing plays until the last sound has ended. The play() promise can settle before any
+ * sound comes out, so only `ended` counts.
+ */
 function start(audio: HTMLAudioElement): void {
-  if (Date.now() < quietUntil) return;
+  if (sounding || Date.now() < quietUntil) return;
   const from = performance.now();
+  const done = () => { sounding = false; };
+  sounding = true;
   try {
+    audio.onended = done;
     audio.currentTime = 0;
-    void audio.play().catch(() => undefined);
+    void audio.play().catch(done);
   } catch {
     // Audio unavailable (autoplay policy etc.) — never break the app for a blip.
+    done();
   }
   if (performance.now() - from > BLOCKED_MS) quietUntil = Date.now() + QUIET_MS;
 }
 
-/**
- * WebKit's play() blocks the page until macOS turns audio on, which took 88 s on a Mac whose audio service was stuck.
- * So the message draws first. A hidden window paints nothing, so there the sound starts right away.
- */
+/** The message draws before its sound starts. A hidden window paints nothing, so there the sound starts right away. */
 function play(audio: HTMLAudioElement): void {
   if (document.visibilityState === "hidden") start(audio);
   else afterPaint(() => start(audio));
