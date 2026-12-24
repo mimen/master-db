@@ -2,6 +2,7 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Hono } from "hono";
 import { precompressedStatic } from "../../server/compression";
+import { isAllowedTokenRequest } from "../../server/convex-token";
 
 export interface PreviewServerOptions {
   readonly staticRoot: string;
@@ -30,6 +31,16 @@ export function createPreviewFetch(options: PreviewServerOptions): (request: Req
     const retained = ["/api/health", "/api/convex-token", "/api/desktop-release", "/api/desktop-version"].includes(pathname)
       || /^\/api\/desktop-release\/artifact\/[^/]+$/.test(pathname);
     if ((request.method === "GET" || request.method === "HEAD") && retained) {
+      if (
+        pathname === "/api/convex-token"
+        && !isAllowedTokenRequest(
+          request.headers.get("host") ?? undefined,
+          request.url,
+          request.headers.get("sec-fetch-site") ?? undefined,
+        )
+      ) {
+        return Response.json({ error: "Forbidden" }, { status: 403, headers: { "cache-control": "no-store" } });
+      }
       const upstream = new URL(`${url.pathname}${url.search}`, options.upstreamUrl);
       const headers = new Headers(request.headers);
       headers.delete("host");

@@ -36,8 +36,8 @@ function harness(options: {
   return {
     calls,
     advance: (ms: number) => { clock += ms; },
-    get: async (path = "/api/convex-token") => {
-      const response = await app.request(path);
+    get: async (path = "/api/convex-token", headers?: Record<string, string>) => {
+      const response = await app.request(path, headers ? { headers } : undefined);
       return { status: response.status, body: await response.json() as { token?: string; error?: string } };
     },
   };
@@ -108,6 +108,16 @@ describe("GET /api/convex-token", () => {
     expect(own).toEqual({ status: 200, body: { token: jwt(1_001 * HOUR, "t2"), refreshToken: "r2" } as { token: string } });
     expect((await h.get()).body.token).toBe(shared.body.token);
     expect(h.calls).toEqual([{ provider: "tailnet", secret: "s3cret" }, { provider: "tailnet", secret: "s3cret" }]);
+  });
+
+  test("rejects DNS-rebinding Host headers and cross-site Sec-Fetch-Site requests while allowing tailnet and loopback", async () => {
+    const h = harness({ respond: async (_call, now) => ({ tokens: { token: jwt(now + HOUR, "a"), refreshToken: "r1" } }) });
+    expect((await h.get("/api/convex-token?session=1", { Host: "evil.example:8377" })).status).toBe(403);
+    expect((await h.get("/api/convex-token?session=1", { Host: "" })).status).toBe(403);
+    expect((await h.get("/api/convex-token?session=1", { Host: "127.0.0.1:8377", "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+    expect(h.calls).toEqual([]);
+    expect((await h.get("/api/convex-token", { Host: "milads-mac-mini.taild31e9a.ts.net:8447", "Sec-Fetch-Site": "same-origin" })).status).toBe(200);
+    expect((await h.get("/api/convex-token", { Host: "[::1]:8377" })).status).toBe(200);
   });
 
   test("returns 503 when unconfigured or when Convex refuses", async () => {

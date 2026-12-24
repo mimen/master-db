@@ -58,9 +58,11 @@ describe("UI-only preview server", () => {
     const files = await fixture();
     const fetchPreview = createPreviewFetch({ staticRoot: files.root, upstreamUrl: `http://127.0.0.1:${upstream.port}`, manifestPath: files.manifestPath });
     for (const path of ["/api/health", "/api/convex-token", "/api/desktop-release", "/api/desktop-version"]) {
-      expect(await (await fetchPreview(new Request(`http://preview${path}?test=1`))).json())
+      expect(await (await fetchPreview(new Request(`http://127.0.0.1${path}?test=1`))).json())
         .toEqual({ path, query: "?test=1", preview: "production-proxy" });
     }
+    expect((await fetchPreview(new Request("http://evil.example/api/convex-token"))).status).toBe(403);
+    expect((await fetchPreview(new Request("http://127.0.0.1/api/convex-token", { headers: { "Sec-Fetch-Site": "cross-site" } }))).status).toBe(403);
     const deployStatus = await fetchPreview(new Request("http://preview/api/deploy/status"));
     expect(await deployStatus.json()).toEqual({ environment: "preview", branch: "feat/test", webSha: "a".repeat(40) });
     const artifact = await fetchPreview(new Request("http://preview/api/desktop-release/artifact/shell.tar.gz"));

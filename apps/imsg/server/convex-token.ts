@@ -20,6 +20,41 @@ export type ConvexAuthClient = {
 
 const signIn: SignInAction = makeFunctionReference("auth:signIn");
 const REFRESH_MARGIN_MS = 10 * 60 * 1000;
+const TAILNET_HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/;
+
+function extractHostname(hostValue: string): string | null {
+  const trimmed = hostValue.trim().toLowerCase();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  if (trimmed.startsWith("[")) {
+    const close = trimmed.indexOf("]");
+    if (close < 0) return null;
+    const rest = trimmed.slice(close + 1);
+    if (rest && !/^:\d+$/.test(rest)) return null;
+    return trimmed.slice(1, close);
+  }
+  const colon = trimmed.indexOf(":");
+  if (colon >= 0) {
+    if (!/^:\d+$/.test(trimmed.slice(colon))) return null;
+    return trimmed.slice(0, colon);
+  }
+  return trimmed;
+}
+
+/**
+ * Rejects DNS-rebinding hosts and cross-site browser subresource requests while permitting
+ * loopback, Tailscale Serve (*.ts.net), Tauri, native iOS, and CLI callers (which omit Sec-Fetch-Site).
+ */
+export function isAllowedTokenRequest(
+  hostHeader: string | undefined,
+  requestUrl: string,
+  secFetchSite: string | undefined,
+): boolean {
+  if (secFetchSite?.trim().toLowerCase() === "cross-site") return false;
+  const rawHost = hostHeader !== undefined ? hostHeader : new URL(requestUrl).host;
+  const hostname = extractHostname(rawHost);
+  if (!hostname) return false;
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || TAILNET_HOST.test(hostname);
+}
 
 function tokenExpiry(token: string): number {
   const payload = token.split(".")[1];
@@ -52,6 +87,9 @@ export function registerConvexTokenRoute(
 
   app.get("/api/convex-token", async (c) => {
     c.header("Cache-Control", "no-store");
+    if (!isAllowedTokenRequest(c.req.header("host"), c.req.url, c.req.header("sec-fetch-site"))) {
+      return c.json({ error: "Forbidden" }, 403);
+    }
     const secret = config.commaBridgeSecret;
     if (!config.convexCloudUrl || !secret || !client) {
       return c.json({ error: "Convex session unavailable" }, 503);
