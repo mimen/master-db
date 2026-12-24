@@ -5,7 +5,10 @@ import { choosePrimary } from "./conversationIdentity";
 import { findAlias, findMessage } from "./conversationLookup";
 import { isPreviewable, messageImessage, scopeOf } from "./messageShape";
 
-const phases = ["messages", "reactions", "attachments", "scheduled", "suggestions", "events", "state", "drafts", "presence", "finalize"] as const;
+const phases = [
+  "messages", "reactions", "attachments", "scheduled", "suggestions", "events", "state", "drafts", "presence",
+  "agentChats", "talkItems", "chatCrm", "tags", "eventLinks", "finalize",
+] as const;
 const phase = v.union(...phases.map((name) => v.literal(name)));
 
 export const deleteChat = internalMutation({
@@ -76,6 +79,50 @@ export const deleteChat = internalMutation({
           ...(row.dismissedUnrespondedGuid && !await messageExists(row.dismissedUnrespondedGuid) ? { dismissedUnrespondedGuid: undefined } : {}),
           ...(row.dismissedWaitingGuid && !await messageExists(row.dismissedWaitingGuid) ? { dismissedWaitingGuid: undefined } : {}),
         });
+      }
+      return next(page);
+    }
+
+    if (current === "agentChats") {
+      if (siblings.length) return next({ isDone: true, continueCursor: "" });
+      const chat = await ctx.db.query("comma_agent_chats")
+        .withIndex("by_conversationId", (q) => q.eq("conversationId", conversationId)).first();
+      if (!chat) return next({ isDone: true, continueCursor: "" });
+      // Delete pending/taken commands BEFORE deleting the chat so pendingAgentCommands never sees an orphaned command.
+      const commands = await ctx.db.query("comma_agent_commands")
+        .withIndex("by_chatId", (q) => q.eq("chatId", chat._id)).take(100);
+      for (const row of commands) await ctx.db.delete(row._id);
+      if (commands.length === 100) return { done: false, phase: "agentChats" as const };
+      const items = await ctx.db.query("comma_agent_items")
+        .withIndex("by_chat_ordinal", (q) => q.eq("chatId", chat._id)).take(100);
+      for (const row of items) await ctx.db.delete(row._id);
+      if (items.length === 100) return { done: false, phase: "agentChats" as const };
+      await ctx.db.delete(chat._id);
+      return { done: false, phase: "agentChats" as const };
+    }
+    if (current === "talkItems") {
+      if (siblings.length) return next({ isDone: true, continueCursor: "" });
+      const page = await ctx.db.query("comma_talk_items")
+        .withIndex("by_conversationId", (q) => q.eq("conversationId", conversationId)).paginate(pagination);
+      for (const row of page.page) await ctx.db.delete(row._id);
+      return next(page);
+    }
+    if (current === "chatCrm" || current === "tags" || current === "eventLinks") {
+      if (siblings.length) return next({ isDone: true, continueCursor: "" });
+      const table = current === "chatCrm" ? "chat_crm" : current === "tags" ? "tags" : "event_links";
+      const page = await ctx.db.query(table)
+        .withIndex("by_conversation", (q) => q.eq("conversation_id", conversationId)).paginate(pagination);
+      for (const row of page.page) await ctx.db.delete(row._id);
+      if (page.isDone) {
+        if (table === "chat_crm") {
+          for (const row of await ctx.db.query("chat_crm").withIndex("by_chat_guid", (q) => q.eq("chat_guid", args.chatGuid)).collect()) {
+            if (!row.conversation_id) await ctx.db.delete(row._id);
+          }
+        } else {
+          for (const row of await ctx.db.query(table).withIndex("by_chat", (q) => q.eq("chat_guid", args.chatGuid)).collect()) {
+            if (!row.conversation_id) await ctx.db.delete(row._id);
+          }
+        }
       }
       return next(page);
     }

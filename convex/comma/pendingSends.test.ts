@@ -12,6 +12,7 @@ const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url
 type T = TestConvex<typeof schema>;
 
 afterEach(() => {
+  vi.clearAllTimers();
   vi.useRealTimers();
 });
 
@@ -362,8 +363,51 @@ describe("outbox and send integrity regressions", () => {
     await expect(as.mutation(api.comma.pendingSends.retrySend, { clientKey: "sk-unk", retryKey: "sk-retry" }))
       .rejects.toThrow("Still checking whether this send went through");
 
-    vi.advanceTimersByTime(2 * 60_000 + 20_000);
+    vi.setSystemTime(Date.now() + 2 * 60_000 + 20_000);
     const id = await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "sk-unk", retryKey: "sk-retry" });
     expect(id).toBeDefined();
+  });
+
+  test("cancelling the only pending send clears the conversation preview while un-backfilled snapshots stay intact", async () => {
+    const { t, as } = await setup();
+    const emptyConv = await t.run((ctx) => ctx.db.insert("comma_conversations", {
+      conversationKey: "dm:+15550002222", primaryChatGuid: "iMessage;-;+15550002222", chatGuids: ["iMessage;-;+15550002222"],
+      displayName: "Empty", isGroup: false, participants: [], lastMessageAt: 0, isSpam: false, hasGroupPhoto: false, updatedAt: 1,
+    }));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "only-pending", conversationId: emptyConv, payload: { kind: "send", text: "draft send" } });
+    expect((await t.run((ctx) => ctx.db.get(emptyConv)))?.lastMessage?.guid).toBe("temp-only-pending");
+    expect(await as.mutation(api.comma.pendingSends.cancelSend, { clientKey: "only-pending" })).toBe(true);
+    expect((await t.run((ctx) => ctx.db.get(emptyConv)))?.lastMessage).toBeUndefined();
+
+    const snapConv = await t.run((ctx) => ctx.db.insert("comma_conversations", {
+      conversationKey: "dm:+15550003333", primaryChatGuid: "iMessage;-;+15550003333", chatGuids: ["iMessage;-;+15550003333"],
+      displayName: "Snap", isGroup: false, participants: [], lastMessageAt: 500, isSpam: false, hasGroupPhoto: false, updatedAt: 1,
+      lastMessage: { guid: "unbackfilled-real", text: "old preview", dateCreated: 500, isFromMe: false, senderName: null, hasAttachments: false },
+    }));
+    await t.run(async (ctx) => {
+      const { refreshLastMessage } = await import("./pendingSends");
+      await refreshLastMessage(ctx, snapConv);
+    });
+    expect((await t.run((ctx) => ctx.db.get(snapConv)))?.lastMessage?.guid).toBe("unbackfilled-real");
+  });
+
+  test("a cross-conversation echo retires the old conversation's pending bubble and refreshes its preview", async () => {
+    const { t, as, c } = await setup();
+    const other = await t.run((ctx) => ctx.db.insert("comma_conversations", {
+      conversationKey: "dm:+15550004444", primaryChatGuid: "iMessage;-;+15550004444", chatGuids: ["iMessage;-;+15550004444"],
+      displayName: "Other", isGroup: false, participants: [], lastMessageAt: 1, isSpam: false, hasGroupPhoto: false, updatedAt: 1,
+    }));
+    await send(as, c, false);
+    await t.mutation(internal.comma.internal.upsertMessages, {
+      messages: [{
+        guid: "real-elsewhere", conversationId: other, chatGuid: "iMessage;-;+15550004444", dateCreated: 5000,
+        isFromMe: true, text: "hello", service: "iMessage", error: 0, edited: false, retracted: false,
+        isTapback: false, reactions: [], isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 1,
+        clientKey: "k",
+      }],
+    });
+    expect((await t.run((ctx) => ctx.db.get(c)))?.lastMessage?.guid).toBe("earlier");
+    const leftover = await t.run((ctx) => ctx.db.query("comma_messages").withIndex("by_guid", (q) => q.eq("guid", "temp-k")).unique());
+    expect(leftover).toBeNull();
   });
 });

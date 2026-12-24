@@ -881,4 +881,21 @@ describe("a Slack conversation on the per-conversation reads", () => {
     expect(await t.mutation(internal.comma.agentContext.aiThread, { conversationId: conversation!._id }))
       .toMatchObject({ route: { platform: "slack", channel: "D1" }, messages: [{ text: "hi", chatGuid: "" }] });
   });
+
+  test("a DM thread with only Milad's reply inherits the parent DM's participants", async () => {
+    const { t, accountId } = await connected();
+    slack.channel({ id: "D1", type: "im", user: SAM });
+    const rootTs = ago(2);
+    const replyTs = ago(1);
+    await t.mutation(internal.comma.slackSync.ingestBatch, {
+      accountId,
+      users: [],
+      conversations: [
+        { ref: { type: "im", channel: "D1" }, members: [SAM], messages: [{ ts: rootTs, user: SAM, text: "hello" }] },
+        { ref: { type: "thread", channel: "D1", threadTs: rootTs }, messages: [{ ts: replyTs, threadTs: rootTs, user: MILAD, text: "just me replying" }] },
+      ],
+    });
+    const thread = (await conversations(t)).find((row) => row.conversationKey === `th:D1:${rootTs}`);
+    expect(thread?.participants).toEqual([{ address: `slack:${SAM}`, name: null }]);
+  });
 });

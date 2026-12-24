@@ -548,6 +548,21 @@ test("an expired side-effect claim cannot overwrite unknown with a late receipt"
   await expect(t.withIdentity({ subject: `${outsiderId}|session` }).query(api.comma.outbox.getCommand, { commandId })).rejects.toThrow();
 });
 
+test("claimOutbox skips expired rows ahead of a fresh command even when limit is 1", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1000);
+  const { NOT_SENT_AFTER_MS } = await import("../../apps/imsg/shared/pending-send");
+  const { t, as, c } = await setup();
+  await as.mutation(api.comma.outbox.enqueue, { clientKey: "stale-send", conversationId: c, payload: send });
+  const later = 1000 + NOT_SENT_AFTER_MS + 1000;
+  vi.setSystemTime(later);
+  await as.mutation(api.comma.outbox.enqueue, { clientKey: "fresh-send", conversationId: c, payload: send });
+  const claimed = await t.mutation(internal.comma.outbox.claimOutbox, { now: later, leaseMs: 1000, limit: 1, lane: "imessage" });
+  expect(claimed.map((row) => row.clientKey)).toEqual(["fresh-send"]);
+  const stale = await t.run((ctx) => ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", "stale-send")).unique());
+  expect(stale?.status).toBe("failed");
+});
+
 test("the full cutover schema keeps legacy rows valid and registers new state tables and indexes", async () => {
   const { t, as, c } = await setup();
   const storageId = await t.run((ctx) => ctx.storage.store(new Blob(["photo"])));

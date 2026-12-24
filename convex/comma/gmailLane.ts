@@ -365,11 +365,16 @@ const readFull = async <T>(token: string, path: string) => await googleApi<T>(`$
 /** Sent messages that could be the send: its own Message-ID first, then for a reply one in its thread with the same subject and text. */
 async function candidates(ctx: ActionCtx, row: OutboxRow, accountId: Id<"comma_accounts">): Promise<GmailMessageValue[]> {
   const token = await gmailToken(ctx, accountId);
-  const [address] = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
-  if (!token || !address) return [];
-  const q = `rfc822msgid:${messageIdOf(row.clientKey, address).slice(1, -1)}`;
-  const listed = await googleApi<{ messages?: { id: string }[] }>(`${GMAIL_API}/messages?${new URLSearchParams({ q })}`, { token });
-  const byId = await Promise.all((listed.messages ?? []).map(async ({ id }) => parseGmailMessage(await readFull<RawGmailMessage>(token, `messages/${encodeURIComponent(id)}`))));
+  const handles = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
+  if (!token || !handles.length) return [];
+  const messageIds = [...new Set(handles.map((handle) => messageIdOf(row.clientKey, handle)))];
+  const matchedIds = new Set<string>();
+  for (const msgId of messageIds) {
+    const q = `rfc822msgid:${msgId.slice(1, -1)}`;
+    const listed = await googleApi<{ messages?: { id: string }[] }>(`${GMAIL_API}/messages?${new URLSearchParams({ q })}`, { token });
+    for (const { id } of listed.messages ?? []) matchedIds.add(id);
+  }
+  const byId = await Promise.all([...matchedIds].map(async (id) => parseGmailMessage(await readFull<RawGmailMessage>(token, `messages/${encodeURIComponent(id)}`))));
   if (byId.length) return byId.map((message) => ({ ...message, bulk: false }));
   // A new email has no thread to look in, so only its Message-ID finds it.
   if (row.payload.kind !== "send" || row.route?.platform !== "gmail") return [];
@@ -416,8 +421,9 @@ export const landFoundSend = internalMutation({
         return true;
       }
       if (row.route?.platform !== "gmail" || !row.conversationId) return false;
-      await ctx.db.patch(row._id, { status: "sent", error: undefined, resultGuid: message.id, result: { kind: "send", guid: message.id, gmail: message }, updatedAt: Date.now() });
-      await landGmailSend(ctx, row.route.accountId, row.conversationId, message, clientKey);
+      const sent = { status: "sent" as const, error: undefined, resultGuid: message.id, result: { kind: "send" as const, guid: message.id, gmail: message }, updatedAt: Date.now() };
+      await ctx.db.patch(row._id, sent);
+      await applyGmailResult(ctx, { ...row, ...sent });
       await completePendingSend(ctx, clientKey, "sent", message.id);
       return true;
     }

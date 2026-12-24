@@ -20,15 +20,14 @@ export const ephemeralInput = v.union(
 
 async function latestTyping(ctx: Pick<QueryCtx, "db">, row: Doc<"comma_outbox">): Promise<Doc<"comma_outbox">> {
   let latest = row;
-  for (const status of ["pending", "claimed", "sent", "failed", "unknown"] as const) {
-    const newer = await ctx.db.query("comma_outbox")
-      .withIndex("by_status_createdAt", (q) => q.eq("status", status).gte("createdAt", row.createdAt))
-      .filter((q) => q.and(q.eq(q.field("conversationId"), row.conversationId), q.eq(q.field("payload.kind"), "typing")))
-      .collect();
-    for (const next of newer) {
-      if (next._creationTime > latest._creationTime ||
-        (next._creationTime === latest._creationTime && next._id > latest._id)) latest = next;
-    }
+  const newer = await ctx.db.query("comma_outbox")
+    .withIndex("by_conversation_createdAt", (q) => q.eq("conversationId", row.conversationId).gte("createdAt", row.createdAt))
+    .order("desc")
+    .filter((q) => q.eq(q.field("payload.kind"), "typing"))
+    .take(50);
+  for (const next of newer) {
+    if (next._creationTime > latest._creationTime ||
+      (next._creationTime === latest._creationTime && next._id > latest._id)) latest = next;
   }
   return latest;
 }

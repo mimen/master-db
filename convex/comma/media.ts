@@ -6,8 +6,8 @@ import { transcriptState as transcriptValidator, type CommaAttachmentDoc } from 
 
 import { aiExecutorStatus } from "./bridgeState";
 import { internalMutation } from "./changeLog";
-import { findAttachment } from "./conversationLookup";
-import { attachmentName, attachmentOnDisk, isAssociated, type AccountScope } from "./messageShape";
+import { findAttachment, findMessage } from "./conversationLookup";
+import { attachmentName, attachmentOnDisk, isAssociated, scopeOf, type AccountScope } from "./messageShape";
 
 /**
  * Clients and the bridge name an attachment by its guid alone. A Slack guid holds its message's channel and ts, and a
@@ -75,23 +75,50 @@ export const gallery = query({
     const cap = Math.max(0, Math.min(120, Math.floor(limit ?? 120)));
     if (!Number.isFinite(cap)) throw new Error("Invalid gallery limit");
     if (!cap) return [];
-    const items = [];
+    const attachments = await ctx.db
+      .query("comma_attachments")
+      .withIndex("by_conversationId", (q) => q.eq("conversationId", conversationId))
+      .order("desc")
+      .take(2000);
+    const byMessage = new Map<string, CommaAttachmentDoc[]>();
+    for (const attachment of attachments) {
+      const list = byMessage.get(attachment.messageGuid);
+      if (list) list.push(attachment);
+      else byMessage.set(attachment.messageGuid, [attachment]);
+    }
+    const candidates: { attachment: CommaAttachmentDoc; isImage: boolean; isVideo: boolean; dateCreated: number }[] = [];
     const seen = new Set<string>();
-    for await (const message of ctx.db.query("comma_messages").withIndex("by_conversation_date", (q) => q.eq("conversationId", conversationId)).order("desc")) {
-      if (isAssociated(message) || message.retracted || !message.attachmentGuids.length) continue;
-      const attachments = await ctx.db.query("comma_attachments").withIndex("by_messageGuid", (q) => q.eq("messageGuid", message.guid)).collect();
-      const visible = visibleGuids(attachments);
-      for (const attachment of attachments) {
-        if (attachment.conversationId !== conversationId || !visible.has(attachment.guid) || seen.has(attachment.guid)) continue;
+    for (const [messageGuid, group] of byMessage) {
+      const visible = visibleGuids(group);
+      const media = group.filter((attachment) => {
+        if (!visible.has(attachment.guid) || seen.has(attachment.guid)) return false;
         const isImage = attachment.mimeType?.startsWith("image/") ?? false;
         const isVideo = attachment.mimeType?.startsWith("video/") ?? false;
-        if (!isImage && !isVideo) continue;
+        return isImage || isVideo;
+      });
+      if (!media.length) continue;
+      const message = await findMessage(ctx, scopeOf(media[0]!), messageGuid);
+      if (!message || message.conversationId !== conversationId || isAssociated(message) || message.retracted) continue;
+      for (const attachment of media) {
+        if (seen.has(attachment.guid)) continue;
         seen.add(attachment.guid);
-        items.push({ ...await urls(ctx, attachment), mimeType: attachment.mimeType ?? null, filename: attachmentName(attachment) ?? null, isImage, isVideo, dateCreated: message.dateCreated });
-        if (items.length === cap) return items;
+        candidates.push({
+          attachment,
+          isImage: attachment.mimeType?.startsWith("image/") ?? false,
+          isVideo: attachment.mimeType?.startsWith("video/") ?? false,
+          dateCreated: message.dateCreated,
+        });
       }
     }
-    return items;
+    candidates.sort((a, b) => b.dateCreated - a.dateCreated || b.attachment._creationTime - a.attachment._creationTime);
+    return await Promise.all(candidates.slice(0, cap).map(async ({ attachment, isImage, isVideo, dateCreated }) => ({
+      ...await urls(ctx, attachment),
+      mimeType: attachment.mimeType ?? null,
+      filename: attachmentName(attachment) ?? null,
+      isImage,
+      isVideo,
+      dateCreated,
+    })));
   },
 });
 

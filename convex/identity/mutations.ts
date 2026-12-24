@@ -1,13 +1,17 @@
+import { makeFunctionReference } from "convex/server";
 import { v } from "convex/values";
 
-import { normalizeEmail, normalizePhone, parseHandle } from "../../apps/imsg/shared/address";
+import { normalizeEmail, normalizeHandle, normalizePhone, parseHandle } from "../../apps/imsg/shared/address";
+import type { Id } from "../_generated/dataModel";
 import { mutation } from "../comma/changeLog";
 import { normalizedAddress } from "../comma/personLookup";
 
 import { RECORD_ID } from "./canonicalContacts";
 import { ingestOneCard } from "./ingestContacts";
-import { recomputePersonAggregates } from "./internal";
+import { pickPrimaryNameIdentity, recomputePersonAggregates } from "./internal";
 import { requireIdentityAccess } from "./key";
+
+const personSummaryDueRef = makeFunctionReference<"mutation", { personId: Id<"people"> }, null>("comma/personSummaries:due");
 
 /** Trims a string arg; an all-whitespace or empty result becomes `undefined`
  * so it reads (and patches) the same as "not provided". */
@@ -66,10 +70,11 @@ export const createPerson = mutation({
     await requireIdentityAccess(ctx, key);
     const trimmed = handle.trim();
     const parsed = parseHandle(trimmed);
-    const normalized = normalizedAddress(trimmed);
-    if (!normalized) throw new Error("Enter a phone number or email");
-    const kind =
-      parsed?.kind === "slack" ? "slack" : parsed?.kind === "phone" && normalizePhone(parsed.address) ? "phone" : "email";
+    const normalized = normalizeHandle(trimmed);
+    if (!parsed || !normalized || (parsed.kind === "slack" && !parsed.address.slice("slack:".length).trim())) {
+      throw new Error("Enter a phone number or email");
+    }
+    const kind = parsed.kind;
 
     const trimmedFirst = trimOrUndefined(first_name);
     const trimmedLast = trimOrUndefined(last_name);
@@ -398,6 +403,17 @@ export const mergePeople = mutation({
     const priorities = [keep.priority, gone.priority].filter((p): p is number => typeof p === "number");
     const notes = [keep.notes?.trim(), gone.notes?.trim()].filter(Boolean).join("\n\n");
     const keepHasName = Boolean(keep.display_name || keep.first_name || keep.last_name || keep.nickname);
+    const goneHasName = Boolean(gone.display_name || gone.first_name || gone.last_name || gone.nickname);
+    let inheritLockedName = false;
+    if (!keepHasName && gone.display_name_locked && goneHasName) {
+      const mergedIdentities = await ctx.db.query("identities").withIndex("by_person", (q) => q.eq("person_id", keepId)).collect();
+      const derived = pickPrimaryNameIdentity(mergedIdentities);
+      inheritLockedName =
+        gone.display_name !== derived?.display_name ||
+        gone.first_name !== derived?.first_name ||
+        gone.last_name !== derived?.last_name ||
+        gone.nickname !== derived?.nickname;
+    }
     const combinedNotDup = [...new Set([...(keep.not_duplicate_of ?? []), ...(gone.not_duplicate_of ?? [])])]
       .filter((id) => id !== keepId && id !== mergeId);
     for (const peerId of gone.not_duplicate_of ?? []) {
@@ -410,9 +426,46 @@ export const mergePeople = mutation({
     for (const prior of await ctx.db.query("people").withIndex("by_merged_into", (q) => q.eq("merged_into", mergeId)).collect()) {
       await ctx.db.patch(prior._id, { merged_into: keepId, updated_at: now });
     }
+    const [keepSummary, goneSummary] = await Promise.all([
+      ctx.db.query("comma_person_summaries").withIndex("by_personId", (q) => q.eq("personId", keepId)).unique(),
+      ctx.db.query("comma_person_summaries").withIndex("by_personId", (q) => q.eq("personId", mergeId)).unique(),
+    ]);
+    if (goneSummary) {
+      if (!keepSummary) {
+        await ctx.db.patch(goneSummary._id, { personId: keepId });
+        if (goneSummary.dueAt !== undefined) {
+          await ctx.scheduler.runAt(goneSummary.dueAt, personSummaryDueRef, { personId: keepId });
+        }
+      } else {
+        const useGoneSummary = goneSummary.summary && (!keepSummary.summary || goneSummary.summary.basedOnAt > keepSummary.summary.basedOnAt);
+        const nextDueAt =
+          keepSummary.dueAt !== undefined && goneSummary.dueAt !== undefined
+            ? Math.max(keepSummary.dueAt, goneSummary.dueAt)
+            : keepSummary.dueAt ?? goneSummary.dueAt;
+        const scheduleKeep = keepSummary.dueAt === undefined && goneSummary.dueAt !== undefined;
+        await ctx.db.patch(keepSummary._id, {
+          ...(useGoneSummary ? { summary: goneSummary.summary } : {}),
+          ...(nextDueAt !== undefined ? { dueAt: nextDueAt, conversationId: keepSummary.conversationId ?? goneSummary.conversationId } : {}),
+        });
+        await ctx.db.delete(goneSummary._id);
+        if (scheduleKeep && nextDueAt !== undefined) {
+          await ctx.scheduler.runAt(nextDueAt, personSummaryDueRef, { personId: keepId });
+        }
+      }
+    }
     await ctx.db.patch(keepId, {
-      // Lock the kept name so the next sync can't swap in the merged person's — only if keep actually has a name.
+      // Lock the kept name so the next sync can't swap in the merged person's — only if keep actually has a name,
+      // or if an unnamed keep inherits a manually locked name from gone that overrides its identities.
       ...(keepHasName ? { display_name_locked: true } : {}),
+      ...(inheritLockedName
+        ? {
+            display_name: gone.display_name,
+            first_name: gone.first_name,
+            last_name: gone.last_name,
+            nickname: gone.nickname,
+            display_name_locked: true,
+          }
+        : {}),
       organization: keep.organization ?? gone.organization,
       vault_entity: keep.vault_entity ?? gone.vault_entity,
       is_favorite: keep.is_favorite || gone.is_favorite || undefined,

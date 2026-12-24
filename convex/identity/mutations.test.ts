@@ -623,5 +623,7 @@ describe("renamePerson", () => {
     await expect(
       t.mutation(api.identity.mutations.addHandle, { key: TEST_KEY, personId: vtext.personId, handle: "slack:U0123456789" }),
     ).rejects.toThrow("Enter a phone number or email");
+    await expect(t.mutation(createPersonRef, { key: TEST_KEY, handle: "not-a-handle" })).rejects.toThrow("Enter a phone number or email");
+    await expect(t.mutation(createPersonRef, { key: TEST_KEY, handle: "slack:" })).rejects.toThrow("Enter a phone number or email");
   });
 });

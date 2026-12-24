@@ -499,6 +499,24 @@ describe("history sync", () => {
     expect((await syncState(t)).unreadable).toEqual(["t-sam"]);
   });
 
+  test("chunks more than 25 departed inbox threads across left-inbox steps and skips unreadable ones without looping", async () => {
+    const { t, as } = await setup();
+    for (let i = 0; i < 30; i++) {
+      google.deliver(inbound(`m-dep-${i}`, `t-dep-${i}`, `Sam Lee <${SAM}>`, { internalDate: Date.now() - i * 1000 }));
+    }
+    await connect(t, as);
+    for (let i = 0; i < 30; i++) google.relabel(`t-dep-${i}`, { remove: ["INBOX"] });
+    google.forgetBefore = google.historyId + 1;
+    google.historyId += 5;
+    gateThreads((threadId) => threadId === "t-dep-0" ? Response.json({ error: { status: "INTERNAL" } }, { status: 500 }) : undefined);
+    const accountId = (await t.run((ctx) => ctx.db.query("comma_accounts").first()))!._id;
+    await t.action(internal.comma.gmailSync.startBackfill, { accountId, resync: true });
+    await settle(t);
+    const leftInInbox = (await threads(t)).filter((row) => row.gmail?.inInbox);
+    expect(leftInInbox.map((row) => row.gmail!.threadId)).toEqual(["t-dep-0"]);
+    expect((await syncState(t)).unreadable).toEqual(["t-dep-0"]);
+  });
+
   test("the 5-minute backstop reads what a push missed; the backstop and the watch renewal are registered crons", async () => {
     const { t, as } = await setup();
     await connect(t, as);

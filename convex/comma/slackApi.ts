@@ -1,3 +1,5 @@
+import { parseRetryAfterSeconds } from "./retryAfter";
+
 /** One Slack Web API call. Errors carry the method and Slack's error code, never the token or the request. */
 export class SlackApiError extends Error {
   constructor(readonly method: string, readonly code: string, readonly retryAfterSeconds?: number) {
@@ -16,7 +18,7 @@ export async function slackApi<T>(method: string, params: SlackParams, token?: s
     body,
     signal: AbortSignal.timeout(30_000),
   });
-  if (response.status === 429) throw new SlackApiError(method, "ratelimited", Number(response.headers.get("Retry-After") ?? "30"));
+  if (response.status === 429) throw new SlackApiError(method, "ratelimited", parseRetryAfterSeconds(response.headers.get("Retry-After")));
   if (!response.ok) throw new SlackApiError(method, `http_${response.status}`);
   const json = (await response.json()) as { ok: boolean; error?: string };
   if (!json.ok) throw new SlackApiError(method, json.error ?? "unknown_error");

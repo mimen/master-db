@@ -573,4 +573,27 @@ describe("two mailboxes", () => {
     expect((await personalMessages()).map((row) => row.guid)).toEqual(["m0", "m1", "m2"]);
     expect((await messages()).map((row) => row.guid)).toEqual(["m0", "m1"]);
   });
+
+  test("unknown reply sent from a secondary alias domain is found by its alias Message-ID and filed into its new thread", async () => {
+    const { t, accountId, conversationId, outbox } = await connected();
+    await t.run((ctx) => ctx.db.patch(accountId, { selfHandles: [MAILBOX, "bookings@alias.test"] }));
+    const now = Date.now();
+    google.deliver({
+      id: "sent-alias", threadId: "thread-moved", labelIds: ["SENT"], internalDate: now, text: "Moved thread reply",
+      headers: { From: "bookings@alias.test", To: SAM, Subject: "New Subject", "Message-ID": "<comma.alias-u1@alias.test>" },
+    });
+    await t.run((ctx) => ctx.db.insert("comma_outbox", {
+      clientKey: "alias-u1", lane: "gmail", conversationId,
+      route: { platform: "gmail", accountId, threadId: "t-doors" },
+      status: "unknown", attempts: 1,
+      payload: reply("Moved thread reply", { subject: "New Subject" }),
+      createdAt: now, updatedAt: now,
+    }));
+    await t.action(internal.comma.gmailLane.findSend, { clientKey: "alias-u1", last: false });
+    expect(await outbox("alias-u1")).toMatchObject({ status: "sent", resultGuid: "sent-alias" });
+    const moved = await t.run((ctx) => ctx.db.query("comma_conversations")
+      .withIndex("by_platform_account_key", (q) => q.eq("platform", "gmail").eq("accountId", accountId).eq("conversationKey", "t:thread-moved"))
+      .unique());
+    expect(moved?.lastMessage?.guid).toBe("sent-alias");
+  });
 });
