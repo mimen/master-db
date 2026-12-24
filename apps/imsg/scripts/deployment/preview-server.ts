@@ -1,7 +1,9 @@
-import { readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Hono } from "hono";
+import { branchDeployStatus, createActivityRecorder } from "../../server/branch-manifest";
 import { precompressedStatic } from "../../server/compression";
+
+export { branchDeployStatus, createActivityRecorder };
 
 export interface PreviewServerOptions {
   readonly staticRoot: string;
@@ -47,47 +49,6 @@ export function createPreviewFetch(options: PreviewServerOptions): (request: Req
 
     if (pathname === "/api" || pathname.startsWith("/api/")) return Response.json({ error: "Not found" }, { status: 404 });
     return statics.fetch(request);
-  };
-}
-
-export async function branchDeployStatus(manifestPath: string): Promise<Response> {
-  try {
-    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
-      branch?: string;
-      sourceSha?: string;
-    };
-    if (!manifest.branch?.trim() || !/^[a-f0-9]{40}$/i.test(manifest.sourceSha ?? "")) {
-      return Response.json({ error: "branch release unavailable" }, { status: 503 });
-    }
-    return Response.json({
-      environment: "preview",
-      branch: manifest.branch,
-      webSha: manifest.sourceSha?.toLowerCase(),
-    }, { headers: { "cache-control": "no-store" } });
-  } catch {
-    return Response.json({ error: "branch release unavailable" }, { status: 503 });
-  }
-}
-
-export function createActivityRecorder(
-  manifestPath: string,
-  now: () => number = Date.now,
-  intervalMs = 60_000,
-): () => Promise<void> {
-  let lastRecordedAt = 0;
-  return async (): Promise<void> => {
-    const timestamp = now();
-    if (timestamp - lastRecordedAt < intervalMs) return;
-    try {
-      const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { lastActivityAt?: string };
-      manifest.lastActivityAt = new Date(timestamp).toISOString();
-      const temporary = `${manifestPath}.${process.pid}.tmp`;
-      await writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`);
-      await rename(temporary, manifestPath);
-      lastRecordedAt = timestamp;
-    } catch (error) {
-      console.error(`Could not record branch preview activity: ${String(error)}`);
-    }
   };
 }
 

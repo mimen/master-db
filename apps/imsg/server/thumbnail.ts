@@ -15,10 +15,22 @@ export function canThumbnail(mimeType: string | null, filename: string | null): 
   return /\.(jpe?g|png|heic|heif|tiff?|webp|bmp)$/i.test(filename ?? "");
 }
 
-async function sips(args: string[]): Promise<string | null> {
+const SIPS_TIMEOUT_MS = 30_000;
+
+async function sips(args: string[], timeoutMs = SIPS_TIMEOUT_MS): Promise<{ ok: true; out: string } | { ok: false; timedOut: boolean }> {
   const proc = Bun.spawn(["sips", ...args], { stdout: "pipe", stderr: "ignore" });
-  const out = await new Response(proc.stdout).text();
-  return (await proc.exited) === 0 ? out : null;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try { proc.kill(9); } catch { /* Process already exited. */ }
+  }, timeoutMs);
+  timer.unref();
+  try {
+    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    return !timedOut && code === 0 ? { ok: true, out } : { ok: false, timedOut };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const inFlight = new Map<string, Promise<ThumbnailResult>>();
@@ -59,12 +71,13 @@ async function render(
   try {
     await Bun.write(inPath, await res.arrayBuffer());
     // sips exits 0 on unreadable input and prints "<nil>", so a missing number is the failure signal.
-    const dims = [...((await sips(["-g", "pixelWidth", "-g", "pixelHeight", inPath])) ?? "")
-      .matchAll(/pixel(?:Width|Height): (\d+)/g)].map((m) => Number(m[1]));
+    const probed = await sips(["-g", "pixelWidth", "-g", "pixelHeight", inPath]);
+    if (!probed.ok) return { ok: false, reason: probed.timedOut ? "thumbnail timed out" : "not a readable image" };
+    const dims = [...probed.out.matchAll(/pixel(?:Width|Height): (\d+)/g)].map((m) => Number(m[1]));
     if (dims.length === 0) return { ok: false, reason: "not a readable image" };
     const resize = Math.max(...dims) > width ? ["-Z", String(width)] : [];
     const converted = await sips(["-s", "format", "jpeg", "-s", "formatOptions", "70", ...resize, inPath, "--out", tmpOut]);
-    if (converted === null) return { ok: false, reason: "thumbnail conversion failed" };
+    if (!converted.ok) return { ok: false, reason: converted.timedOut ? "thumbnail timed out" : "thumbnail conversion failed" };
     renameSync(tmpOut, outPath);
     return { ok: true, path: outPath };
   } finally {

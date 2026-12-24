@@ -37,22 +37,37 @@ const NS_URL_ERROR_CANCELLED: isize = -999;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const WEB_KIT_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE: isize = 102;
 
+/// True when `url` belongs strictly to `target_origin` (`scheme://host[:port]`) without matching
+/// a sibling port (`:84470`), suffix host (`.evil.com`), or userinfo (`@evil.com`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn matches_origin(url: &str, target_origin: &str) -> bool {
+    url.strip_prefix(target_origin)
+        .is_some_and(|rest| rest.is_empty() || matches!(rest.as_bytes()[0], b'/' | b'?' | b'#'))
+}
+
 /// True when a main-frame provisional navigation failure should show the outage page.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn should_fallback_nav_error(error_code: isize, failing_url: Option<&str>) -> bool {
+pub fn should_fallback_nav_error(
+    error_code: isize,
+    failing_url: Option<&str>,
+    target_origin: &str,
+) -> bool {
     if error_code == NS_URL_ERROR_CANCELLED
         || error_code == WEB_KIT_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE
     {
         return false;
     }
-    !failing_url.is_some_and(|url| url.starts_with(&format!("{SCHEME}:")))
+    match failing_url {
+        Some(url) => !url.starts_with(&format!("{SCHEME}:")) && matches_origin(url, target_origin),
+        None => true,
+    }
 }
 
 /// True when a main-frame HTTP response from the Mini's origin indicates the server is down
 /// (e.g. Tailscale Serve 502) and no service worker served a cached shell.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn should_fallback_http_status(status: isize, response_url: Option<&str>, target_origin: &str) -> bool {
-    status >= 500 && response_url.is_some_and(|url| url.starts_with(target_origin))
+    status >= 500 && response_url.is_some_and(|url| matches_origin(url, target_origin))
 }
 
 /// Origin prefix (`scheme://host[:port]`) used to scope 5xx fallback strictly to the Mini's host.
@@ -151,7 +166,8 @@ mod macos_fallback {
     use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
     use objc2::{define_class, msg_send, DeclaredClass, MainThreadOnly};
     use objc2_foundation::{
-        MainThreadMarker, NSError, NSHTTPURLResponse, NSString, NSURLRequest, NSURL,
+        MainThreadMarker, NSError, NSHTTPURLResponse, NSString, NSURLErrorFailingURLErrorKey,
+        NSURLRequest, NSURL,
     };
     use objc2_web_kit::{
         WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
@@ -242,10 +258,21 @@ mod macos_fallback {
                 error: &NSError,
             ) {
                 let code = error.code();
-                let current_url = unsafe { web_view.URL() }
-                    .and_then(|u| u.absoluteString())
-                    .map(|s| s.to_string());
-                if should_fallback_nav_error(code, current_url.as_deref()) {
+                let user_info = error.userInfo();
+                let failing_url = unsafe { user_info.objectForKey(NSURLErrorFailingURLErrorKey) }
+                    .and_then(|obj| obj.downcast_ref::<NSURL>().and_then(|u| u.absoluteString()))
+                    .map(|s| s.to_string())
+                    .or_else(|| {
+                        let key = NSString::from_str("NSErrorFailingURLStringKey");
+                        user_info
+                            .objectForKey(&key)
+                            .and_then(|obj| obj.downcast_ref::<NSString>().map(|s| s.to_string()))
+                    });
+                if should_fallback_nav_error(
+                    code,
+                    failing_url.as_deref(),
+                    &self.ivars().target_origin,
+                ) {
                     load_fallback(web_view, &self.ivars().fallback_url);
                 }
             }
@@ -373,13 +400,16 @@ mod tests {
     }
 
     #[test]
-    fn navigation_error_fallback_skips_cancellations_and_offline_scheme() {
-        assert!(!should_fallback_nav_error(-999, Some("https://mini.example:8447/")));
-        assert!(!should_fallback_nav_error(102, Some("https://mini.example:8447/")));
-        assert!(!should_fallback_nav_error(102, None));
-        assert!(!should_fallback_nav_error(-1004, Some("comma-offline://localhost/")));
-        assert!(should_fallback_nav_error(-1004, Some("https://mini.example:8447/")));
-        assert!(should_fallback_nav_error(-1009, None));
+    fn navigation_error_fallback_skips_cancellations_offline_and_external_origins() {
+        let origin = "https://mini.example:8447";
+        assert!(!should_fallback_nav_error(-999, Some("https://mini.example:8447/"), origin));
+        assert!(!should_fallback_nav_error(102, Some("https://mini.example:8447/"), origin));
+        assert!(!should_fallback_nav_error(102, None, origin));
+        assert!(!should_fallback_nav_error(-1004, Some("comma-offline://localhost/"), origin));
+        assert!(!should_fallback_nav_error(-1004, Some("https://other.example/"), origin));
+        assert!(!should_fallback_nav_error(-1004, Some("https://mini.example:84470/"), origin));
+        assert!(should_fallback_nav_error(-1004, Some("https://mini.example:8447/"), origin));
+        assert!(should_fallback_nav_error(-1009, None, origin));
     }
 
     #[test]
@@ -388,8 +418,12 @@ mod tests {
         let origin = origin_prefix(&target);
         assert_eq!(origin, "https://mini.example:8447");
         assert!(should_fallback_http_status(502, Some("https://mini.example:8447/"), &origin));
+        assert!(should_fallback_http_status(502, Some("https://mini.example:8447"), &origin));
         assert!(!should_fallback_http_status(200, Some("https://mini.example:8447/"), &origin));
         assert!(!should_fallback_http_status(404, Some("https://mini.example:8447/"), &origin));
         assert!(!should_fallback_http_status(502, Some("https://other.example/"), &origin));
+        assert!(!should_fallback_http_status(502, Some("https://mini.example:84470/"), &origin));
+        assert!(!should_fallback_http_status(502, Some("https://mini.example.evil.com/"), "https://mini.example"));
+        assert!(!should_fallback_http_status(502, Some("https://mini.example@evil.com/"), "https://mini.example"));
     }
 }

@@ -72,8 +72,7 @@ fn desktop_shell_identity(app: AppHandle) -> DesktopShellIdentity {
     }
 }
 
-#[tauri::command]
-fn staged_desktop_shell() -> Result<Option<DesktopShellIdentity>, String> {
+fn read_staged_desktop_shell() -> Result<Option<DesktopShellIdentity>, String> {
     let staged = PathBuf::from(format!("{}.staged", app_bundle_path()?.display()));
     if !staged.is_dir() {
         return Ok(None);
@@ -82,11 +81,22 @@ fn staged_desktop_shell() -> Result<Option<DesktopShellIdentity>, String> {
 }
 
 #[tauri::command]
-fn get_shell_release_state() -> Result<ShellReleaseState, String> {
-    Ok(ShellReleaseState {
-        running_sha: SOURCE_SHA.to_owned(),
-        staged_sha: staged_desktop_shell()?.map(|identity| identity.source_sha),
+async fn staged_desktop_shell() -> Result<Option<DesktopShellIdentity>, String> {
+    tauri::async_runtime::spawn_blocking(read_staged_desktop_shell)
+        .await
+        .map_err(|_| "staged shell task failed".to_owned())?
+}
+
+#[tauri::command]
+async fn get_shell_release_state() -> Result<ShellReleaseState, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        Ok(ShellReleaseState {
+            running_sha: SOURCE_SHA.to_owned(),
+            staged_sha: read_staged_desktop_shell()?.map(|identity| identity.source_sha),
+        })
     })
+    .await
+    .map_err(|_| "shell release state task failed".to_owned())?
 }
 
 fn start_staged_desktop_activation(
@@ -143,11 +153,17 @@ fn start_staged_desktop_activation(
             let _ = fs::remove_file(&ready_file);
             break;
         }
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+        if let Some(status) = child.try_wait().map_err(|error| {
+            let _ = fs::remove_file(&ready_file);
+            error.to_string()
+        })? {
+            let _ = fs::remove_file(&ready_file);
             return Err(format!("Comma activator exited before readiness: {status}"));
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
+            let _ = child.wait();
+            let _ = fs::remove_file(&ready_file);
             return Err("Comma activator did not become ready".to_owned());
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -161,7 +177,7 @@ fn start_staged_desktop_activation(
 }
 
 #[tauri::command]
-fn activate_staged_desktop_shell(
+async fn activate_staged_desktop_shell(
     app: AppHandle,
     expected_source_sha: String,
 ) -> Result<(), String> {
@@ -175,7 +191,12 @@ fn activate_staged_desktop_shell(
     if ACTIVATION_STARTED.swap(true, Ordering::AcqRel) {
         return Err("Comma activation is already starting".to_owned());
     }
-    let result = start_staged_desktop_activation(app, &expected_source_sha);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        start_staged_desktop_activation(app, &expected_source_sha)
+    })
+    .await
+    .map_err(|_| "Comma activation task failed".to_owned())
+    .and_then(|inner| inner);
     if result.is_err() {
         ACTIVATION_STARTED.store(false, Ordering::Release);
     }
@@ -183,9 +204,11 @@ fn activate_staged_desktop_shell(
 }
 
 #[tauri::command]
-fn restart_to_staged_shell(app: AppHandle) -> Result<(), String> {
-    let staged = staged_desktop_shell()?.ok_or_else(|| "no staged Comma update".to_owned())?;
-    activate_staged_desktop_shell(app, staged.source_sha)
+async fn restart_to_staged_shell(app: AppHandle) -> Result<(), String> {
+    let staged = staged_desktop_shell()
+        .await?
+        .ok_or_else(|| "no staged Comma update".to_owned())?;
+    activate_staged_desktop_shell(app, staged.source_sha).await
 }
 
 #[tauri::command]

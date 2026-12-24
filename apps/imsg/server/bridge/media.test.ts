@@ -115,6 +115,28 @@ test("an original yielded to live traffic wakes on a timer and uploads once idle
   worker.stop();
 });
 
+test("exhausted thumbnail retries do not block uploading the original attachment", async () => {
+  const db = new OverlayDb(":memory:");
+  const ingest = new FakeIngest();
+  const worker = new MediaWorker({
+    bb: bb({ photo: { bytes: 16, type: "image/jpeg" } }),
+    db,
+    ingest,
+    pauseMs: 0,
+    maxAttempts: 2,
+    backoffMs: [0],
+  });
+  db.enqueueMedia([{ guid: "photo", mimeType: "image/jpeg", filename: "photo.jpg", createdAt: 10 }]);
+  db.markMedia("photo", "thumb", "thumbnail conversion failed", 0);
+  db.markMedia("photo", "thumb", "thumbnail conversion failed", 0);
+  expect(db.mediaCounts(Date.now(), 2)).toEqual({ thumbsPending: 0, originalsPending: 1 });
+  worker.start();
+  await worker.flush();
+  const storage: Record<string, string | undefined>[] = ingest.calls.filter((call) => call.kind === "storage").map((call) => call.body);
+  expect(storage).toEqual([{ guid: "photo", originalStorageId: "storage-1" }]);
+  worker.stop();
+});
+
 test("seeding from Convex queues the backlog, and transcripts copy once", async () => {
   const db = new OverlayDb(":memory:");
   const ingest = new FakeIngest();
