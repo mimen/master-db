@@ -21,10 +21,24 @@ export class PresenceBridge {
     this.work = new RetryWork("presence", () => writer.exclusive(async () => {
       const chats = [...this.pendingChats];
       const canonical = new Map<MessageRow["conversationId"], PeerState>();
+      const resolved: string[] = [];
       for (const chatGuid of chats) {
-        await writer.ensureChat(chatGuid);
+        try {
+          await writer.ensureChat(chatGuid);
+        } catch (error) {
+          // Typing expires after 12 seconds anyway; one unknown chat must not block other chats' typing dots.
+          console.warn(`comma bridge presence: dropping typing for unreadable chat ${chatGuid}: ${String(error)}`);
+          this.pendingChats.delete(chatGuid);
+          this.states.delete(chatGuid);
+          continue;
+        }
         const id = writer.conversationIds.get(chatGuid);
-        if (!id) throw new Error(`Unresolved typing conversation ${chatGuid}`);
+        if (!id) {
+          this.pendingChats.delete(chatGuid);
+          this.states.delete(chatGuid);
+          continue;
+        }
+        resolved.push(chatGuid);
         const state = this.states.get(chatGuid)!;
         if ((canonical.get(id)?.sequence ?? -1) < state.sequence) canonical.set(id, state);
       }
@@ -34,7 +48,7 @@ export class PresenceBridge {
           peerTyping: state.peerTyping && state.expiresAt > this.now(), updatedAt: state.updatedAt, expiresAt: state.expiresAt,
         } });
       }
-      for (const chatGuid of chats) {
+      for (const chatGuid of resolved) {
         const id = writer.conversationIds.get(chatGuid)!;
         if (this.states.get(chatGuid)!.sequence <= canonical.get(id)!.sequence) this.pendingChats.delete(chatGuid);
       }

@@ -1,4 +1,5 @@
 import type { BBScheduledMessage } from "../../bb-types";
+import { UnknownSendError } from "../../commands";
 import { mapScheduledMessage } from "../../scheduled";
 import { scheduledAlreadySent, ScheduledSendNow } from "../../scheduled-send-now";
 import { publishScheduled } from "../scheduled-mirror";
@@ -17,7 +18,11 @@ async function scheduledTarget(ctx: IMessageContext, id: number): Promise<BBSche
 }
 
 async function scheduledResult(ctx: IMessageContext, raw: BBScheduledMessage) {
-  await publishScheduled(ctx.commands.bb, ctx.writer.deps.ingest);
+  try {
+    await publishScheduled(ctx.commands.bb, ctx.writer.deps.ingest);
+  } catch (error) {
+    throw new UnknownSendError(`Scheduled message saved, but mirror failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
   return mapScheduledMessage(raw, ctx.writer.conversation(raw.payload.chatGuid, ctx.commands.names)?.displayName ?? raw.payload.chatGuid);
 }
 
@@ -35,7 +40,8 @@ export const scheduledHandlers = {
     return { kind: "editScheduled", scheduled: await scheduledResult(ctx, result.value) };
   } },
   cancelScheduled: { execute: async (ctx, payload) => {
-    await scheduledTarget(ctx, payload.bbId);
+    const target = await scheduledTarget(ctx, payload.bbId);
+    if (scheduledAlreadySent(target)) throw new Error("scheduled message was already sent");
     accept(await ctx.commands.cancelScheduled(payload.bbId));
     await publishScheduled(ctx.commands.bb, ctx.writer.deps.ingest);
     return { kind: "cancelScheduled", ok: true };

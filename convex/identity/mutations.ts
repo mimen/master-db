@@ -390,6 +390,10 @@ export const mergePeople = mutation({
       ...(priorities.length > 0 ? { priority: Math.min(...priorities) } : {}),
       ...(notes && notes !== keep.notes ? { notes, notes_updated_at: now } : {}),
       airtable_human_id: keep.airtable_human_id ?? gone.airtable_human_id,
+      ...(!keep.photoStorageId && gone.photoStorageId
+        ? { photoStorageId: gone.photoStorageId, ...(gone.photoHash ? { photoHash: gone.photoHash } : {}) }
+        : {}),
+      ...(!keep.avatar_url && gone.avatar_url ? { avatar_url: gone.avatar_url } : {}),
       not_duplicate_of: keep.not_duplicate_of?.filter((id) => id !== mergeId),
       updated_at: now,
     });

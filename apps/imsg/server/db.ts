@@ -406,45 +406,71 @@ export class OverlayDb {
     this.db.exec(`CREATE TABLE IF NOT EXISTS comma_media_queue (
       guid TEXT PRIMARY KEY, mime_type TEXT, filename TEXT, created_at INTEGER NOT NULL,
       thumb_done INTEGER NOT NULL DEFAULT 0, original_done INTEGER NOT NULL DEFAULT 0,
-      attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT
+      attempts INTEGER NOT NULL DEFAULT 0, retry_after INTEGER NOT NULL DEFAULT 0, last_error TEXT
     );`);
-  }
-
-  /** Queues on-disk attachments for Convex upload; an already-queued guid is left alone. */
-  enqueueMedia(items: { guid: string; mimeType: string | null; filename: string | null; createdAt: number }[]): void {
-    this.mediaTable();
-    const insert = this.db.query(`INSERT INTO comma_media_queue (guid, mime_type, filename, created_at)
-      VALUES (?, ?, ?, ?) ON CONFLICT(guid) DO NOTHING`);
-    for (const item of items) insert.run(item.guid, item.mimeType, item.filename, item.createdAt);
-  }
-
-  /** Newest first. Thumbnails drain before any original. Gives up on an item after 3 failures. */
-  nextMedia(stage: "thumb" | "original", limit: number): { guid: string; mimeType: string | null; filename: string | null }[] {
-    this.mediaTable();
-    const column = stage === "thumb" ? "thumb_done" : "original_done";
-    return this.db.query<{ guid: string; mimeType: string | null; filename: string | null }, [number]>(
-      `SELECT guid, mime_type AS mimeType, filename FROM comma_media_queue
-       WHERE ${column} = 0 AND attempts < 3 ORDER BY created_at DESC LIMIT ?`,
-    ).all(limit);
-  }
-
-  markMedia(guid: string, stage: "thumb" | "original", error?: string): void {
-    this.mediaTable();
-    const column = stage === "thumb" ? "thumb_done" : "original_done";
-    if (error) {
-      this.db.query("UPDATE comma_media_queue SET attempts = attempts + 1, last_error = ? WHERE guid = ?").run(error, guid);
-    } else {
-      this.db.query(`UPDATE comma_media_queue SET ${column} = 1, attempts = 0, last_error = NULL WHERE guid = ?`).run(guid);
+    const cols = this.db.query<{ name: string }, []>("PRAGMA table_info(comma_media_queue)").all();
+    if (!cols.some((c) => c.name === "retry_after")) {
+      this.db.exec("ALTER TABLE comma_media_queue ADD COLUMN retry_after INTEGER NOT NULL DEFAULT 0");
     }
   }
 
-  mediaCounts(): { thumbsPending: number; originalsPending: number } {
+  /**
+   * Queues attachments for Convex upload. An already-queued guid is left alone unless the bridge now
+   * observes it on disk (`isOnDisk: true`), which resets exhausted retries so an iCloud download that
+   * arrived late still uploads.
+   */
+  enqueueMedia(items: { guid: string; mimeType: string | null; filename: string | null; createdAt: number; isOnDisk?: boolean }[]): void {
     this.mediaTable();
-    const row = this.db.query<{ thumbs: number; originals: number }, []>(
-      `SELECT SUM(thumb_done = 0 AND attempts < 3) AS thumbs, SUM(original_done = 0 AND attempts < 3) AS originals
+    const insert = this.db.query(`INSERT INTO comma_media_queue (guid, mime_type, filename, created_at)
+      VALUES (?, ?, ?, ?) ON CONFLICT(guid) DO NOTHING`);
+    const reset = this.db.query(`UPDATE comma_media_queue
+      SET attempts = 0, retry_after = 0, last_error = NULL
+      WHERE guid = ? AND (thumb_done = 0 OR original_done = 0) AND (attempts > 0 OR retry_after > 0)`);
+    for (const item of items) {
+      insert.run(item.guid, item.mimeType, item.filename, item.createdAt);
+      if (item.isOnDisk === true) reset.run(item.guid);
+    }
+  }
+
+  /** Newest first. Thumbnails drain before any original. Skips items backing off or past maxAttempts. */
+  nextMedia(stage: "thumb" | "original", limit: number, now = Date.now(), maxAttempts = 8): { guid: string; mimeType: string | null; filename: string | null; attempts: number }[] {
+    this.mediaTable();
+    const column = stage === "thumb" ? "thumb_done" : "original_done";
+    return this.db.query<{ guid: string; mimeType: string | null; filename: string | null; attempts: number }, [number, number, number]>(
+      `SELECT guid, mime_type AS mimeType, filename, attempts FROM comma_media_queue
+       WHERE ${column} = 0 AND attempts < ? AND retry_after <= ? ORDER BY created_at DESC LIMIT ?`,
+    ).all(maxAttempts, now, limit);
+  }
+
+  markMedia(guid: string, stage: "thumb" | "original", error?: string, retryAfter = 0): void {
+    this.mediaTable();
+    const column = stage === "thumb" ? "thumb_done" : "original_done";
+    if (error) {
+      this.db.query("UPDATE comma_media_queue SET attempts = attempts + 1, retry_after = ?, last_error = ? WHERE guid = ?").run(retryAfter, error, guid);
+    } else {
+      this.db.query(`UPDATE comma_media_queue SET ${column} = 1, attempts = 0, retry_after = 0, last_error = NULL WHERE guid = ?`).run(guid);
+    }
+  }
+
+  /** Counts items currently due so one backed-off thumbnail never blocks ready originals. */
+  mediaCounts(now = Date.now(), maxAttempts = 8): { thumbsPending: number; originalsPending: number } {
+    this.mediaTable();
+    const row = this.db.query<{ thumbs: number; originals: number }, [number, number, number, number]>(
+      `SELECT SUM(thumb_done = 0 AND attempts < ? AND retry_after <= ?) AS thumbs,
+              SUM(original_done = 0 AND attempts < ? AND retry_after <= ?) AS originals
        FROM comma_media_queue`,
-    ).get();
+    ).get(maxAttempts, now, maxAttempts, now);
     return { thumbsPending: row?.thumbs ?? 0, originalsPending: row?.originals ?? 0 };
+  }
+
+  /** Earliest future retry timestamp among incomplete items still under maxAttempts, or null. */
+  nextMediaRetryAt(now = Date.now(), maxAttempts = 8): number | null {
+    this.mediaTable();
+    const row = this.db.query<{ next: number | null }, [number, number]>(
+      `SELECT MIN(retry_after) AS next FROM comma_media_queue
+       WHERE (thumb_done = 0 OR original_done = 0) AND attempts < ? AND retry_after > ?`,
+    ).get(maxAttempts, now);
+    return row?.next ?? null;
   }
 
   allTranscripts(): { attachmentGuid: string; text: string }[] {

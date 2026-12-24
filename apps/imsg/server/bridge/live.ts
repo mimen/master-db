@@ -27,6 +27,7 @@ export class MessageWriter {
   readonly conversationIds = new Map<string, MessageRow["conversationId"]>();
   private chats = new Map<string, BBChat>();
   private outboxClientKeys = new Set<string>();
+  private unreadableChats = new Map<string, number>();
 
   rememberOutboxSend(clientKey: string): void {
     this.outboxClientKeys.add(clientKey);
@@ -138,11 +139,27 @@ export class MessageWriter {
         console.warn(`comma bridge: skipping orphan ${message.guid}`);
         continue;
       }
-      await this.ensureChat(chatGuid);
+      try {
+        await this.ensureChat(chatGuid);
+        this.unreadableChats.delete(chatGuid);
+      } catch (error) {
+        const tries = (this.unreadableChats.get(chatGuid) ?? 0) + 1;
+        this.unreadableChats.set(chatGuid, tries);
+        const text = String(error);
+        // A chat BlueBubbles refuses with 404 (e.g. a chat with no participants) must not halt all ingest.
+        if (text.includes("404") || tries >= 3) {
+          console.warn(`comma bridge: skipping ${message.guid} for unreadable chat ${chatGuid} (${tries} tries): ${text}`);
+          continue;
+        }
+        throw error;
+      }
       const id = this.conversationIds.get(chatGuid);
       if (!id) throw new Error(`Unresolved conversation ${chatGuid}`);
       const row = toMessageRow(message, id, 0);
-      if (message.tempGuid && this.outboxClientKeys.has(message.tempGuid)) row.clientKey = message.tempGuid;
+      // Pass Comma's own clientKey through even after a Mini restart when outboxClientKeys is empty; ignore BB's internal `temp-` ids.
+      if (message.tempGuid && (this.outboxClientKeys.has(message.tempGuid) || !message.tempGuid.startsWith("temp-"))) {
+        row.clientKey = message.tempGuid;
+      }
       const files = toAttachmentRows(message, id, 0);
       const fingerprint = createHash("sha256").update(JSON.stringify({ row, files })).digest("hex");
       const version = this.deps.db.bridgeVersion(message.guid, fingerprint, base);

@@ -8,9 +8,9 @@ import { createAndSendFaceTimeLink } from "./facetime";
 import type { NameSource } from "./name-resolver";
 import { keyEmoji } from "../shared/platform-profile";
 
-type CommandResult<T> = { ok: true; value: T } | { ok: false; error: string; status: 400 | 501 | 502 };
-function failure(error: string, status: 400 | 501 | 502 = 502): CommandResult<never> {
-  return { ok: false, error, status };
+type CommandResult<T> = { ok: true; value: T } | { ok: false; error: string; status: 400 | 501 | 502; unknown?: true };
+function failure(error: string, status: 400 | 501 | 502 = 502, unknown?: true): CommandResult<never> {
+  return unknown ? { ok: false, error, status, unknown } : { ok: false, error, status };
 }
 function checked<T>(result: Result<T>): CommandResult<T> {
   return result.ok ? result : failure(result.error);
@@ -85,12 +85,13 @@ export class ChatCommands {
     if (!result.ok) return failure(result.error);
     const chat = result.value;
     const sent = chat.lastMessage;
-    if (!sent) return failure("created chat has no sent message");
+    // BlueBubbles already returned 200 here, so the message may have gone out; flag unknown so the outbox never retries it blindly.
+    if (!sent) return failure("created chat has no sent message", 502, true);
     const chatError = createdChatError(chat, body.addresses, sent, service);
-    if (chatError) return failure(chatError);
+    if (chatError) return failure(chatError, 502, true);
     const message = mapMessage(sent, chat.guid, this.names, chat.participants ?? []);
     if (!message.isFromMe || message.text !== body.text || message.service !== service || message.error !== 0) {
-      return failure("created chat returned an invalid sent message");
+      return failure("created chat returned an invalid sent message", 502, true);
     }
     return { ok: true as const, value: { chat, message } };
   }
@@ -160,9 +161,9 @@ export class ChatCommands {
     if (!body.chatGuid || !body.text?.trim() || !Number.isFinite(body.sendAt) || body.sendAt <= Date.now()) {
       return failure("chatGuid, text, and a future sendAt are required", 400);
     }
-    const result = checked(await (id === undefined
+    const result = checked(await this.sideEffect(() => (id === undefined
       ? this.bb.createScheduledMessage(body.chatGuid, body.text.trim(), body.sendAt)
-      : this.bb.updateScheduledMessage(id, body.chatGuid, body.text.trim(), body.sendAt)));
+      : this.bb.updateScheduledMessage(id, body.chatGuid, body.text.trim(), body.sendAt))));
     if (result.ok) this.scheduledChanged();
     return result;
   }
