@@ -22,7 +22,8 @@ const TEMP_MATCH_SKEW_MS = 60_000;
 
 /** The pending temp a real outgoing message is the delivery of, matched by text since BlueBubbles echoes no temp guid. */
 function pendingTempFor(current: Message[], message: Message): Message | undefined {
-  if (!message.isFromMe) return undefined;
+  // Only a landed outgoing message claims a pending bubble; two in-flight sends with identical text stay separate.
+  if (!message.isFromMe || inFlight(message)) return undefined;
   return current.find(
     (m) =>
       inFlight(m) &&
@@ -86,8 +87,9 @@ export function reconcileWindow(current: Message[], batch: Message[]): Message[]
   const fetched = new Set(batch.map((m) => m.guid));
   const oldest = batch.reduce((min, m) => Math.min(min, m.dateCreated), Infinity);
   const newest = batch.reduce((max, m) => Math.max(max, m.dateCreated), -Infinity);
+  // Keep messages at the exact oldest/newest millisecond edges so same-ms twins across a page boundary are not dropped.
   const kept = current.filter(
-    (m) => fetched.has(m.guid) || isOwnUnsettledSend(m) || m.dateCreated < oldest || m.dateCreated > newest,
+    (m) => fetched.has(m.guid) || isOwnUnsettledSend(m) || m.dateCreated <= oldest || m.dateCreated >= newest,
   );
   const next = batch.reduce(upsertMessage, kept);
   return JSON.stringify(next) === JSON.stringify(current) ? current : next;

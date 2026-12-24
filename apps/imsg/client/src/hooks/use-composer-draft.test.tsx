@@ -25,6 +25,7 @@ if (process.env.COMMA_DRAFT_HOOK_CHILD !== "1") {
   let authenticated = false;
   let remote: { text: string; updatedAt: number } | null = { text: "cloud", updatedAt: 10 };
   const local = new Map<string, string>();
+  const confirmed = new Map<string, string>();
   const listeners = new Set<(guid: string, text: string) => void>();
   const writes: Array<{ conversationId: string; text: string }> = [];
   const queries: Array<{ name: string; args: { conversationId: string } | "skip" }> = [];
@@ -39,10 +40,19 @@ if (process.env.COMMA_DRAFT_HOOK_CHILD !== "1") {
   mock.module("@/lib/toast", () => ({ showToast: () => {} }));
   const save = (guid: string, text: string, source = "local") => {
     local.set(guid, text);
+    if (source === "remote") {
+      if (text.trim()) confirmed.set(guid, text);
+      else confirmed.delete(guid);
+    }
     if (source === "local") for (const listener of listeners) listener(guid, text);
   };
   mock.module("@/lib/drafts", () => ({
     getDraft: (guid: string) => local.get(guid) ?? "",
+    getConfirmedDraft: (guid: string) => confirmed.get(guid),
+    confirmDraft: (guid: string, text: string) => {
+      if (text.trim()) confirmed.set(guid, text);
+      else confirmed.delete(guid);
+    },
     setDraft: save,
     subscribeDrafts: (listener: (guid: string, text: string) => void) => {
       listeners.add(listener);

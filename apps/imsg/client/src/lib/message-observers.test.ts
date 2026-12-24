@@ -81,3 +81,9 @@ test("a message stamped ahead of this device's clock still sounds", () => {
   sound.observe([chat("initial", 90_000)], 100_000);
   expect(sound.observe([chat("mac-clock-ahead", 105_000)], 101_000)).toEqual(["mac-clock-ahead"]);
 });
+
+test("first reply in an outbound-only open thread marks read", () => {
+  const reads = createInboundReadObserver();
+  expect(reads.observe(cid("new-chat"), [message("my-first", true, 100)], true)).toBe(false);
+  expect(reads.observe(cid("new-chat"), [message("my-first", true, 100), message("their-reply", false, 200)], true)).toBe(true);
+});
