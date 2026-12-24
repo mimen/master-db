@@ -1,7 +1,7 @@
 import js from '@eslint/js';
 import typescript from '@typescript-eslint/eslint-plugin';
 import typescriptParser from '@typescript-eslint/parser';
-import importPlugin from 'eslint-plugin-import';
+import { importX } from 'eslint-plugin-import-x';
 import globals from 'globals';
 
 export default [
@@ -34,7 +34,7 @@ export default [
     },
     plugins: {
       '@typescript-eslint': typescript,
-      'import': importPlugin,
+      'import': importX,
     },
     rules: {
       ...typescript.configs.recommended.rules,
@@ -63,7 +63,7 @@ export default [
       'no-trailing-spaces': ['error', { skipBlankLines: false, ignoreComments: false }],
     },
     settings: {
-      'import/resolver': {
+      'import-x/resolver': {
         typescript: {},
       },
     },

@@ -14,6 +14,7 @@
 
     /* These compiler options are required by Convex */
     "target": "ESNext",
+    "types": ["node"],
     "lib": ["ES2021", "dom"],
     "forceConsistentCasingInFileNames": true,
     "module": "ESNext",
