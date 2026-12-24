@@ -1,4 +1,5 @@
 import type { ChatSummary } from "@shared/types";
+import { isDesktopShell, messageCopyKey } from "./desktop-shell";
 
 /**
  * The last conversation list this device saw, so a cold start paints real rows and
@@ -13,7 +14,18 @@ const SAVE_EVERY_MS = 60_000;
 const VERSION = 3;
 export const SNAPSHOT_MAX = 300;
 
-type Store = Pick<Storage, "getItem" | "setItem">;
+type Store = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
+
+/** Removes any plaintext list or thread cache left in localStorage by an older build. */
+export function clearPlaintextSnapshots(store: Store | undefined = webStore()): void {
+  if (!store?.removeItem) return;
+  try {
+    store.removeItem(KEY);
+    for (const key of RETIRED_KEYS) store.removeItem(key);
+  } catch {
+    // Ignore restricted storage.
+  }
+}
 
 export function webStore(): Storage | undefined {
   try {
@@ -49,12 +61,31 @@ export function writeChatSnapshot(store: Store | undefined, chats: readonly Chat
 let latest: readonly ChatSummary[] | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let savedOnce = false;
+/** Under a shell that supports `message_copy_key`, plaintext snapshots in localStorage are forbidden. */
+let plainAllowed: boolean | null = null;
+let checkingPlain: Promise<boolean> | null = null;
+
+function allowPlainSnapshot(): Promise<boolean> {
+  if (plainAllowed !== null) return Promise.resolve(plainAllowed);
+  if (!isDesktopShell()) return Promise.resolve(plainAllowed = true);
+  return checkingPlain ??= messageCopyKey().then((key) => {
+    plainAllowed = key === "none";
+    if (!plainAllowed) clearPlaintextSnapshots();
+    return plainAllowed;
+  });
+}
 
 function saveLatest(): void {
   if (timer !== null) clearTimeout(timer);
   timer = null;
-  if (latest) writeChatSnapshot(webStore(), latest);
+  const chats = latest;
   latest = null;
+  if (!chats) return;
+  if (plainAllowed === true) return writeChatSnapshot(webStore(), chats);
+  if (plainAllowed === false) return clearPlaintextSnapshots();
+  void allowPlainSnapshot().then((allowed) => {
+    if (allowed) writeChatSnapshot(webStore(), chats);
+  });
 }
 
 /** Saves the first complete list at once, then at most once a minute and when the page is hidden. */

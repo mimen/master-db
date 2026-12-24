@@ -9,6 +9,7 @@ const memory = (initial: Record<string, string> = {}) => {
     getItem: async (name: string) => data.get(name) ?? null,
     setItem: async (name: string, value: string) => { data.set(name, value); },
     removeItem: async (name: string) => { data.delete(name); },
+    getAllKeys: async () => [...data.keys()],
   };
 };
 
@@ -54,4 +55,16 @@ test("while the keychain won't answer, the stored login is left alone and nothin
   await items.setItem("session", "minted");
   expect(await items.getItem("session")).toBe("minted");
   expect([...plain.data]).toEqual([["session", "login"]]);
+});
+
+test("getAllKeys lists both legacy plaintext and sealed keys so waiting sends migrate cleanly", async () => {
+  const [plain, sealed] = [
+    memory({ "imsg.pendingSend.v1:old": "legacy" }),
+    memory({ "imsg.pendingSend.v1:new": "encrypted" }),
+  ];
+  const items = withKey(plain, sealed);
+  expect((await items.getAllKeys()).sort()).toEqual(["imsg.pendingSend.v1:new", "imsg.pendingSend.v1:old"]);
+  expect(await items.getItem("imsg.pendingSend.v1:old")).toBe("legacy");
+  expect(plain.data.has("imsg.pendingSend.v1:old")).toBe(false);
+  expect(sealed.data.get("imsg.pendingSend.v1:old")).toBe("legacy");
 });

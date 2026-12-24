@@ -85,6 +85,8 @@ export function webSecrets(db: IDBDatabase, cipher: DeviceCipher) {
       await write((store) => { store.put(sealed, name); });
     },
     removeItem: (name: string): Promise<void> => write((store) => { store.delete(name); }),
+    getAllKeys: async (): Promise<string[]> =>
+      (await result(db.transaction(SECRETS).objectStore(SECRETS).getAllKeys())).map(String),
   };
 }
 

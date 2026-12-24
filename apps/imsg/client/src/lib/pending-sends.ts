@@ -108,18 +108,22 @@ function parseKept(raw: string | null): KeptSend | null {
 
 const KEPT_PREFIX = "imsg.pendingSend.v1:";
 
-/** AsyncStorage is localStorage on web. Native has one instance of the app, so it needs no lock. */
+/** AsyncStorage is localStorage on web (sealed under the Mac shell's key). Native has one instance, so no lock. */
 async function deviceStore(): Promise<SendStore> {
   const { default: storage } = await import("@react-native-async-storage/async-storage");
+  const items = typeof document === "undefined"
+    ? storage
+    : (await import("./sealed-items")).sealedItems(storage);
   const locks = globalThis.navigator?.locks;
   return {
     all: async () => {
-      const keys = (await storage.getAllKeys()).filter((key) => key.startsWith(KEPT_PREFIX));
-      return (await storage.multiGet(keys)).flatMap(([, raw]) => parseKept(raw) ?? []);
+      const keys = (await items.getAllKeys()).filter((key) => key.startsWith(KEPT_PREFIX));
+      const rows = await Promise.all(keys.map((key) => items.getItem(key)));
+      return rows.flatMap((raw) => parseKept(raw) ?? []);
     },
-    get: async (clientKey) => parseKept(await storage.getItem(KEPT_PREFIX + clientKey)),
-    put: (send) => storage.setItem(KEPT_PREFIX + send.bubble.clientKey, JSON.stringify(send)),
-    drop: (clientKey) => storage.removeItem(KEPT_PREFIX + clientKey),
+    get: async (clientKey) => parseKept(await items.getItem(KEPT_PREFIX + clientKey)),
+    put: (send) => items.setItem(KEPT_PREFIX + send.bubble.clientKey, JSON.stringify(send)),
+    drop: (clientKey) => items.removeItem(KEPT_PREFIX + clientKey),
     lock: async (name, hold) => {
       if (locks) await locks.request(name, hold);
       else await hold();

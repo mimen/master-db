@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatSummary, ConversationId } from "@shared/types";
-import { bridgeSnapshot, readChatSnapshot, writeChatSnapshot, SNAPSHOT_MAX } from "./chat-snapshot";
+import { bridgeSnapshot, clearPlaintextSnapshots, readChatSnapshot, writeChatSnapshot, SNAPSHOT_MAX } from "./chat-snapshot";
 
-function memory(): Pick<Storage, "getItem" | "setItem"> {
+function memory(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
   const data = new Map<string, string>();
-  return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+  return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
 }
 
 const chat = (i: number): ChatSummary => ({
@@ -48,6 +48,15 @@ describe("chat snapshot", () => {
     const store = memory();
     store.setItem("imsg.chatSnapshot.v1", JSON.stringify({ version: 2, chats: [chat(1)] }));
     expect(readChatSnapshot(store)).toBeNull();
+  });
+
+  test("clearPlaintextSnapshots removes both the list snapshot and retired threadCache", () => {
+    const store = memory();
+    writeChatSnapshot(store, [chat(1)]);
+    store.setItem("imsg.threadCache.v1", "{\"secret\":\"text\"}");
+    clearPlaintextSnapshots(store);
+    expect(store.getItem("imsg.chatSnapshot.v1")).toBeNull();
+    expect(store.getItem("imsg.threadCache.v1")).toBeNull();
   });
 });
 

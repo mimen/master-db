@@ -12,10 +12,19 @@ const listeners = new Set<(conversationId: ConversationId, text: string) => void
 // v1 was keyed by chat GUID and has been imported into Convex drafts.
 const KEY = "imsg.drafts.v2";
 
+type DraftStore = Pick<typeof AsyncStorage, "getItem" | "setItem">;
+let sealed: Promise<DraftStore> | null = null;
+
+/** On web drafts are sealed under the Mac shell's key (lazy chunk so first-visit JS stays flat). */
+function draftStore(): Promise<DraftStore> {
+  if (typeof document === "undefined") return Promise.resolve(AsyncStorage);
+  return sealed ??= import("./sealed-items").then(({ sealedItems }) => sealedItems(AsyncStorage));
+}
+
 export function hydrateDrafts(): Promise<void> {
   return hydration ??= (async () => {
     try {
-      const raw = await AsyncStorage.getItem(KEY);
+      const raw = await (await draftStore()).getItem(KEY);
       const stored: unknown = raw ? JSON.parse(raw) : null;
       if (stored && typeof stored === "object") {
         for (const [id, text] of Object.entries(stored)) {
@@ -37,7 +46,9 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleFlush(): void {
   if (flushTimer) clearTimeout(flushTimer);
   flushTimer = setTimeout(() => {
-    void AsyncStorage.setItem(KEY, JSON.stringify(Object.fromEntries(memory))).catch(() => undefined);
+    void draftStore()
+      .then((store) => store.setItem(KEY, JSON.stringify(Object.fromEntries(memory))))
+      .catch(() => undefined);
   }, 400);
 }
 
