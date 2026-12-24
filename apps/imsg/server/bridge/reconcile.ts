@@ -38,6 +38,7 @@ export class ReconcileBridge {
     }
     try {
       this.chatDb = new Database(options.chatDbPath ?? Bun.env.CHATDB_PATH ?? `${Bun.env.HOME}/Library/Messages/chat.db`, { readonly: true });
+      this.chatDb.exec("PRAGMA busy_timeout = 5000");
       this.chatDb.query("SELECT ROWID FROM message LIMIT 1").get();
       console.log("comma bridge: chat.db readable");
     } catch (error) {

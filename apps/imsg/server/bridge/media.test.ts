@@ -150,3 +150,26 @@ test("seeding from Convex queues the backlog, and transcripts copy once", async 
     .toEqual([{ attachmentGuid: "memo-1", transcript: "hello there" }]);
   worker.stop();
 });
+
+test("failed GIF download schedules retry instead of marking thumb_done permanently", async () => {
+  const db = new OverlayDb(":memory:");
+  const ingest = new FakeIngest();
+  let calls = 0;
+  const worker = new MediaWorker({
+    bb: { downloadAttachment: async () => { calls++; return new Response("unavailable", { status: 503 }); } },
+    db,
+    ingest,
+    pauseMs: 0,
+    backoffMs: [1000],
+    maxAttempts: 3,
+    now: () => 10_000,
+  });
+  worker.enqueue([{ guid: "gif-1", mimeType: "image/gif", filename: "anim.gif", hideAttachment: false, isOnDisk: true }], 1);
+  await worker.flush();
+  worker.stop();
+  expect(calls).toBeGreaterThanOrEqual(1);
+  expect(worker.uploadedToday).toBe(0);
+  expect(worker.lastError).toContain("HTTP 503");
+  expect(db.nextMediaRetryAt(10_000, 3)).toBe(11_000);
+  expect(db.nextMedia("thumb", 10, 11_000, 3).map((item) => item.guid)).toEqual(["gif-1"]);
+});

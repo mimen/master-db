@@ -1,7 +1,7 @@
 import type {
   AiKind, CommandResult, CommaOutboxPayload, CoreMessagingKind, GmailOnlyKind, IMessageOnlyKind, LegacyTriageKind,
 } from "../../../../../convex/schema/comma/validators";
-import type { ChatCommands } from "../../commands";
+import { UnknownSendError, type ChatCommands } from "../../commands";
 import type { ConvexIngest } from "../convex-ingest";
 import type { OutboxRow } from "../outbox";
 import type { MessageWriter } from "../live";
@@ -47,8 +47,11 @@ export function requireConversation(context: AiContext): NonNullable<AiContext["
   if (!context.conversationId) throw new Error("Command requires a conversation");
   return context.conversationId;
 }
-export function accept(result: { ok: boolean; error?: string }): void {
-  if (!result.ok) throw new Error(result.error ?? "BlueBubbles operation failed");
+export function accept(result: { ok: boolean; error?: string; unknown?: true }): void {
+  if (!result.ok) {
+    const message = result.error ?? "BlueBubbles operation failed";
+    throw result.unknown ? new UnknownSendError(message) : new Error(message);
+  }
 }
 export function notImplemented<K extends CommandKind>(longRunning = false): CommandHandler<K> {
   return { longRunning, execute: async () => { throw new Error("not implemented"); } };

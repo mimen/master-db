@@ -13,7 +13,7 @@ function failure(error: string, status: 400 | 501 | 502 = 502, unknown?: true): 
   return unknown ? { ok: false, error, status, unknown } : { ok: false, error, status };
 }
 function checked<T>(result: Result<T>): CommandResult<T> {
-  return result.ok ? result : failure(result.error);
+  return result.ok ? result : failure(result.error, 502, result.unknown);
 }
 
 export class UnknownSendError extends Error {}
@@ -39,8 +39,12 @@ export class ChatCommands {
     } catch (error) {
       throw new UnknownSendError(String(error));
     }
-    if (!result.ok) return failure(result.error);
-    return { ok: true as const, value: mapMessage(result.value, chatGuid, this.names) };
+    if (!result.ok) return failure(result.error, 502, result.unknown);
+    try {
+      return { ok: true as const, value: mapMessage(result.value, chatGuid, this.names) };
+    } catch (error) {
+      throw new UnknownSendError(`Message sent but response could not be mapped: ${String(error)}`);
+    }
   }
 
   async react(messageGuid: string, body: { chatGuid: string; siblings: readonly string[]; reaction: string; remove?: boolean; partIndex?: number; suggested?: boolean }) {
@@ -55,12 +59,16 @@ export class ChatCommands {
     if (!rawTarget || !messageBelongsToAnyChat(rawTarget, body.siblings)) {
       return failure("reaction target is not valid in this chat", 400);
     }
-    const target = buildThread(current.value, body.chatGuid, this.names).find((message) => message.guid === messageGuid);
+    const targetChatGuid =
+      rawTarget.chats?.find((chat) => chat.guid === body.chatGuid)?.guid
+      ?? rawTarget.chats?.find((chat) => body.siblings.includes(chat.guid))?.guid
+      ?? body.chatGuid;
+    const target = buildThread(current.value, targetChatGuid, this.names).find((message) => message.guid === messageGuid);
     if (!target || (body.suggested && target.isFromMe)) return failure("reaction target is not valid in this chat", 400);
     const active = target.reactions.some((reaction) => reaction.isFromMe && reaction.key === body.reaction);
     if (Boolean(body.remove) === !active) return { ok: true as const, value: undefined };
     const wire = emoji ?? body.reaction;
-    return checked(await this.sideEffect(() => this.bb.react(body.chatGuid, messageGuid, body.remove ? `-${wire}` : wire, partIndex)));
+    return checked(await this.sideEffect(() => this.bb.react(targetChatGuid, messageGuid, body.remove ? `-${wire}` : wire, partIndex)));
   }
 
   async sendContact(chatGuid: string, body: { name: string; address: string; caption?: string }) {
@@ -72,8 +80,12 @@ export class ChatCommands {
     const filename = `${body.name.replace(/[^\w -]/g, "").trim() || "Contact"}.vcf`;
     const result = await this.sideEffect(() => this.bb.sendAttachmentWithCaption(
       chatGuid, filename, new TextEncoder().encode(vcard), body.caption?.trim() || undefined));
-    if (!result.ok) return failure(result.error);
-    return { ok: true as const, value: mapMessage(result.value, chatGuid, this.names) };
+    if (!result.ok) return failure(result.error, 502, result.unknown);
+    try {
+      return { ok: true as const, value: mapMessage(result.value, chatGuid, this.names) };
+    } catch (error) {
+      throw new UnknownSendError(`Contact sent but response could not be mapped: ${String(error)}`);
+    }
   }
 
   async createChat(body: { addresses: string[]; text: string; service?: "iMessage" | "SMS" }) {
@@ -82,14 +94,19 @@ export class ChatCommands {
     if (textError || addressesError) return failure(textError ?? addressesError!, 400);
     const service = body.service ?? "iMessage";
     const result = await this.sideEffect(() => this.bb.createChat(body.addresses, body.text, service));
-    if (!result.ok) return failure(result.error);
+    if (!result.ok) return failure(result.error, 502, result.unknown);
     const chat = result.value;
     const sent = chat.lastMessage;
     // BlueBubbles already returned 200 here, so the message may have gone out; flag unknown so the outbox never retries it blindly.
     if (!sent) return failure("created chat has no sent message", 502, true);
     const chatError = createdChatError(chat, body.addresses, sent, service);
     if (chatError) return failure(chatError, 502, true);
-    const message = mapMessage(sent, chat.guid, this.names, chat.participants ?? []);
+    let message;
+    try {
+      message = mapMessage(sent, chat.guid, this.names, chat.participants ?? []);
+    } catch (error) {
+      return failure(`created chat response could not be mapped: ${String(error)}`, 502, true);
+    }
     if (!message.isFromMe || message.text !== body.text || message.service !== service || message.error !== 0) {
       return failure("created chat returned an invalid sent message", 502, true);
     }
@@ -114,8 +131,12 @@ export class ChatCommands {
   async createFaceTimeLink(chatGuid: string) {
     if (!this.bb.hasPrivateApi) return failure("private API disabled", 501);
     const result = await this.sideEffect(() => createAndSendFaceTimeLink(this.bb, chatGuid));
-    if (!result.ok) return failure(result.error);
-    return { ok: true as const, value: mapMessage(result.value, chatGuid, this.names) };
+    if (!result.ok) return failure(result.error, 502, result.unknown);
+    try {
+      return { ok: true as const, value: mapMessage(result.value, chatGuid, this.names) };
+    } catch (error) {
+      throw new UnknownSendError(`FaceTime link sent but response could not be mapped: ${String(error)}`);
+    }
   }
 
   private async sideEffect<T>(work: () => Promise<T>): Promise<T> {
@@ -131,20 +152,20 @@ export class ChatCommands {
 
   async unsend(messageGuid: string, partIndex?: number) {
     if (!this.bb.hasPrivateApi) return failure("private API disabled", 501);
-    return checked(await this.bb.unsend(messageGuid, partIndex));
+    return checked(await this.sideEffect(() => this.bb.unsend(messageGuid, partIndex)));
   }
 
   async edit(messageGuid: string, text: string, partIndex?: number) {
     if (!this.bb.hasPrivateApi) return failure("private API disabled", 501);
     if (!text?.trim()) return failure("text required", 400);
-    return checked(await this.bb.edit(messageGuid, text.trim(), partIndex));
+    return checked(await this.sideEffect(() => this.bb.edit(messageGuid, text.trim(), partIndex)));
   }
 
   async delete(messageGuid: string, siblings: readonly string[]) {
     if (!this.bb.hasPrivateApi) return failure("private API disabled", 501);
     let lastError = "delete failed";
     for (const guid of siblings) {
-      const result = await this.bb.deleteMessage(guid, messageGuid);
+      const result = await this.sideEffect(() => this.bb.deleteMessage(guid, messageGuid));
       if (result.ok) return { ok: true as const, value: undefined };
       lastError = result.error;
     }
@@ -170,7 +191,7 @@ export class ChatCommands {
 
   async cancelScheduled(id: number) {
     if (!Number.isInteger(id) || id <= 0) return failure("invalid schedule id", 400);
-    const result = checked(await this.bb.deleteScheduledMessage(id));
+    const result = checked(await this.sideEffect(() => this.bb.deleteScheduledMessage(id)));
     if (result.ok) this.scheduledChanged();
     return result;
   }

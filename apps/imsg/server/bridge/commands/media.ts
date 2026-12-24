@@ -21,7 +21,8 @@ export function createMediaHandlers(deps: { fetch: typeof fetch; post: typeof po
       const chatGuid = requireChat(ctx);
       const url = await deps.post(ctx.writer.deps.ingest, { kind: "upload", commandId: ctx.row._id, storageId: payload.storageId });
       if (typeof url !== "string") throw new Error("Upload URL is unavailable");
-      const response = await deps.fetch(url, { signal: ctx.signal });
+      const downloadSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(120_000)]);
+      const response = await deps.fetch(url, { signal: downloadSignal });
       if (!response.ok) throw new Error(`Attachment download HTTP ${response.status}`);
       const bytes = new Uint8Array(await response.arrayBuffer());
       ctx.signal.throwIfAborted();
@@ -38,8 +39,13 @@ export function createMediaHandlers(deps: { fetch: typeof fetch; post: typeof po
       } catch (error) {
         throw new UnknownSendError(String(error));
       }
-      if (!sent.ok) throw new Error(sent.error);
-      const message = mapMessage(sent.value, chatGuid, unnamed);
+      if (!sent.ok) throw sent.unknown ? new UnknownSendError(sent.error) : new Error(sent.error);
+      let message;
+      try {
+        message = mapMessage(sent.value, chatGuid, unnamed);
+      } catch (error) {
+        throw new UnknownSendError(`Attachment sent but response could not be mapped: ${String(error)}`);
+      }
       // Sending already succeeded. A failed mirror must never turn into a second send.
       try { await ctx.writer.exclusive(() => ctx.writer.postMessages([{ ...sent.value, chats: [{ guid: chatGuid }] }])); }
       catch (error) { console.error(`comma attachment mirror: ${String(error)}`); }

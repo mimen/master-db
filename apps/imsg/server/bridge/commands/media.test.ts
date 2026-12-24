@@ -28,7 +28,7 @@ test("attachment handlers download Convex bytes and preserve caption and voice f
   h.context.commands.bb.sendAttachmentWithCaption = async (chat, name, bytes, caption) => { calls.push({ chat, name, bytes: [...bytes], caption, audio: false }); return { ok: true, value: { guid: "sent-file", originalROWID: 1, isFromMe: true, dateCreated: 5 } }; };
   h.context.commands.bb.sendAudio = async (chat, name, bytes) => { calls.push({ chat, name, bytes: [...bytes], audio: true }); return { ok: true, value: { guid: "sent-voice", originalROWID: 2, isFromMe: true, dateCreated: 6 } }; };
   const requests: unknown[] = [];
-  const fetcher = (async (url: string | Request | URL, init?: RequestInit) => { expect(url).toBe("https://convex.test/storage"); expect(init?.signal).toBe(h.context.signal); return new Response(new Uint8Array([1, 2, 3])); }) as unknown as typeof fetch;
+  const fetcher = (async (url: string | Request | URL, init?: RequestInit) => { expect(url).toBe("https://convex.test/storage"); expect(init?.signal).toBeDefined(); expect(init?.signal?.aborted).toBe(false); return new Response(new Uint8Array([1, 2, 3])); }) as unknown as typeof fetch;
   const handlers = createMediaHandlers({ fetch: fetcher, post: async (_, request) => { requests.push(request); return "https://convex.test/storage"; } });
   expect(handlers.sendAttachment.longRunning).toBe(true);
   expect(await handlers.sendAttachment.execute(h.context, payload)).toMatchObject({ kind: "sendAttachment", message: { guid: "sent-file", chatGuid: CHAT } });

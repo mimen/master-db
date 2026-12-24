@@ -116,3 +116,10 @@ test("suggestions ingest authenticates, validates the payload, and upserts the s
   expect(rows[0]).toMatchObject(body);
   expect((await t.fetch(path, { ...init, body: JSON.stringify({ ...body, payload: { ...body.payload, selectedModel: "invalid" } }) })).status).toBe(400);
 });
+
+test("returns HTTP 500 for unexpected non-validation errors so the bridge retries instead of dropping", async () => {
+  const t = convexTest(schema, modules);
+  const { path, ...init } = post("/comma/ingest/claim", { now: 1000, leaseMs: 0, limit: 1, lane: "imessage" });
+  const response = await t.fetch(path, init);
+  expect(response.status).toBe(500);
+});

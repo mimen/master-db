@@ -156,3 +156,23 @@ test("a person summary spends its own daily cap, and stops once it is gone", asy
   expect(summarized).toEqual(["person-1"]);
   await expect(fixture().handlers.personSummary.execute(h.context, payload)).rejects.toThrow("Person summaries are not available");
 });
+
+test("transcribe rethrows on lease abort instead of overwriting the transcript with failed", async () => {
+  const states: TranscriptState[] = [];
+  const post: typeof postMedia = async (_, request) => { if (request.kind === "transcript") states.push(request.transcript); return true; };
+  const controller = new AbortController();
+  const h = fixture({
+    post,
+    whisper: {
+      transcribe: async (_guid, _conv, signal) => {
+        controller.abort(new Error("lease lost"));
+        signal?.throwIfAborted();
+        return { state: "ready", text: "never" };
+      },
+    },
+  });
+  await expect(
+    h.handlers.transcribe.execute({ ...h.context, signal: controller.signal }, { kind: "transcribe", attachmentGuid: "memo" }),
+  ).rejects.toThrow("lease lost");
+  expect(states).toEqual([{ state: "working" }]);
+});

@@ -5,7 +5,7 @@ import { accept, ownedByConvex, requireChat, type HandlerMap } from "./types";
 export const messagingHandlers = {
   send: { execute: async (ctx, payload) => {
     const sent = await ctx.commands.send(requireChat(ctx), payload, ctx.row.clientKey);
-    if (!sent.ok) throw new Error(sent.error);
+    if (!sent.ok) throw sent.unknown ? new UnknownSendError(sent.error) : new Error(sent.error);
     return { kind: "send", message: sent.value };
   } },
   react: { execute: async (ctx, payload) => {
@@ -55,7 +55,7 @@ export const messagingHandlers = {
   } },
   sendContact: { longRunning: true, execute: async (ctx, payload) => {
     const result = await ctx.commands.sendContact(requireChat(ctx), payload);
-    if (!result.ok) throw new Error(result.error);
+    if (!result.ok) throw result.unknown ? new UnknownSendError(result.error) : new Error(result.error);
     return { kind: "sendContact", message: result.value };
   } },
   participant: { longRunning: true, execute: async (ctx, payload) => {
@@ -85,7 +85,7 @@ export const messagingHandlers = {
   } },
   createFaceTimeLink: { longRunning: true, execute: async (ctx) => {
     const result = await ctx.commands.createFaceTimeLink(requireChat(ctx));
-    if (!result.ok) throw new Error(result.error);
+    if (!result.ok) throw result.unknown ? new UnknownSendError(result.error) : new Error(result.error);
     return { kind: "createFaceTimeLink", message: result.value };
   } },
 } satisfies Partial<HandlerMap>;

@@ -161,7 +161,7 @@ describe("BlueBubblesClient createChat", () => {
 
     returnedPrefix = "iMessage";
     const mismatch = await client.createChat(["+15550002222"], "Hi", "SMS");
-    expect(mismatch).toEqual({ ok: false, error: "created chat is not a one-to-one SMS chat" });
+    expect(mismatch).toEqual({ ok: false, error: "created chat is not a one-to-one SMS chat", unknown: true });
   });
 });
 
@@ -278,5 +278,28 @@ describe("BlueBubblesClient password redaction", () => {
     expect(caught).toBeInstanceOf(Error);
     assertNoSecret(caught);
     expect((caught as { path?: string }).path).toBe(`http://127.0.0.1:${closedPort}/api/v1/chat/query`);
+  });
+
+  test("starts socketConnected false, throws on post-200 malformed writes, and flags post-PUT reread failure as unknown", async () => {
+    const client = new BlueBubblesClient("http://127.0.0.1:1234", secret);
+    expect(client.isSocketConnected).toBe(false);
+
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () => new Response("null", { status: 200 })) as unknown as typeof fetch;
+      await expect(client.sendText("iMessage;-;+15550001111", "hi")).rejects.toThrow("invalid JSON envelope");
+
+      let calls = 0;
+      globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+        calls++;
+        if (init?.method === "PUT") return Response.json({ status: 200, data: { id: 7 } });
+        return Response.json({ status: 500, error: "readback failed" }, { status: 500 });
+      }) as unknown as typeof fetch;
+      const updated = await client.updateScheduledMessage(7, "iMessage;-;+15550001111", "hi", Date.now() + 5000);
+      expect(calls).toBe(2);
+      expect(updated).toEqual({ ok: false, error: "500: readback failed", unknown: true });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

@@ -157,3 +157,15 @@ test("a scheduled message that already went out, or is going out, is never moved
     expect(h.ingest.calls).toEqual([]);
   }
 });
+
+test("cancelScheduled and sendScheduledNow wrap post-mutation mirror failures in UnknownSendError", async () => {
+  const h1 = await harness();
+  h1.ingest.fail = "scheduled";
+  const err1 = await scheduledHandlers.cancelScheduled.execute(h1.ctx, { kind: "cancelScheduled", bbId: 7 }).catch((e: unknown) => e);
+  expect((err1 as Error).constructor.name).toBe("UnknownSendError");
+
+  const h2 = await harness();
+  h2.ingest.fail = "scheduled";
+  const err2 = await scheduledHandlers.sendScheduledNow.execute(h2.ctx, { kind: "sendScheduledNow", bbId: 7 }).catch((e: unknown) => e);
+  expect((err2 as Error).constructor.name).toBe("UnknownSendError");
+});
