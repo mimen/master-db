@@ -9,6 +9,7 @@ import { formatFileSize } from "@/components/message-meta";
 import { ScheduleEditor } from "@/components/schedule-editor";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
 import { useTheme } from "@/hooks/use-theme";
+import { useUnmountRef } from "@/hooks/use-unmount-ref";
 import { pressAnchor, useActionSheet } from "@/lib/action-sheet";
 import { CommandExecutionError, UnknownCommandError } from "@/lib/command-results";
 import { commaDraftsApi, scheduledSendsApi } from "@/lib/convex-api";
@@ -120,13 +121,7 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const email = { to: allTo.map(mailboxText), cc: allCc.map(mailboxText), subject: subjectText.trim(), ...(attachments.length ? { attachments } : {}) };
   const reply = (body: string) => ({ kind: "send" as const, text: body, replyToGuid: source!.guid, email });
   const finishedRef = useRef(false);
-  const draftStateRef = useRef<{ conversationId: ConversationId | null; draft: SavedEmailReply | null; save: boolean }>({
-    conversationId,
-    draft: null,
-    save: false,
-  });
-  draftStateRef.current = {
-    conversationId,
+  const unsent: { draft: SavedEmailReply | null; save: boolean } = {
     draft:
       replying && source
         ? {
@@ -150,18 +145,11 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
         subjectText.trim() !== replySubject(subject).trim() ||
         files.length > (start.mode === "reply" || start.mode === "replyAll" ? (start.files?.length ?? 0) : 0)),
   };
-  const attachBody = (node: TextInput | null) =>
-    node
-      ? () => {
-          const current = draftStateRef.current;
-          if (!current.conversationId) return;
-          if (finishedRef.current || !current.save || !current.draft) {
-            if (finishedRef.current) clearSavedEmailReply(current.conversationId);
-            return;
-          }
-          setSavedEmailReply(current.conversationId, current.draft);
-        }
-      : undefined;
+  const attachBody = useUnmountRef(() => {
+    if (!conversationId) return;
+    if (!finishedRef.current && unsent.save && unsent.draft) setSavedEmailReply(conversationId, unsent.draft);
+    else clearSavedEmailReply(conversationId);
+  });
   const clearDraft = () => conversationId
     ? import("@/lib/identity").then(({ convexClient }) =>
       convexClient.mutation(commaDraftsApi.clearDraft, { conversationId }, { optimisticUpdate: optimisticMailSend.clearDraft }))

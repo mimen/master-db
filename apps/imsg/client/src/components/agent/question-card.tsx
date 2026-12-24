@@ -6,6 +6,7 @@ import { Radius, Space, Weight } from "@/constants/tokens";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
 import { useTheme } from "@/hooks/use-theme";
 import { useTypeRamp } from "@/hooks/use-type";
+import { useUnmountRef } from "@/hooks/use-unmount-ref";
 import type { AgentEntry } from "@/lib/agent-api";
 import {
   EMPTY_SELECTION,
@@ -23,7 +24,7 @@ type QuestionEntry = Extract<AgentEntry, { kind: "question" }>;
 export function RaisedCard({ testID, style, cardRef, children }: {
   readonly testID: string;
   readonly style?: StyleProp<ViewStyle>;
-  readonly cardRef?: (node: View | null) => (() => void) | void;
+  readonly cardRef?: (node: View | null) => void;
   readonly children: ReactNode;
 }) {
   const theme = useTheme();
@@ -81,7 +82,7 @@ export function QuestionCard({ entry, shortcuts, onAnswer }: {
       autoTimerRef.current = null;
     }
   };
-  const attachCard = (node: View | null) => (node ? () => clearAuto() : undefined);
+  const attachCard = useUnmountRef(clearAuto);
 
   const submit = (next: Record<string, string> | null) => {
     if (!next || sendingRef.current || !pendingRef.current) return;

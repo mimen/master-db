@@ -37,6 +37,23 @@ function enqueued(page: import("@playwright/test").Page): Payload[] {
   return payloads;
 }
 
+test("mail-send: a half-written reply waits in its thread while another one is read", async ({ desk }) => {
+  const page = desk.page;
+  const reader = await openThread(desk);
+  await reader.getByRole("button", { name: "Reply all to the message from Sam Lee", exact: true }).or(reader.getByRole("button", { name: "Reply to the message from Sam Lee", exact: true })).first().click();
+  const composer = page.getByTestId("email-composer");
+  await composer.getByRole("tab", { name: "Reply all" }).click();
+  await expect.poll(() => chips(composer, "Cc")).toEqual(["Dana Ortiz"]);
+  await composer.getByLabel("Message").fill("Half of a long answer");
+
+  const others = page.getByRole("button", { name: "Pat Moreno, Booking inquiry" });
+  await others.click();
+  await expect(reader.getByText("Load-in for Saturday")).toHaveCount(0);
+  await page.getByRole("button", { name: THREAD }).click();
+  await expect(page.getByTestId("email-composer").getByLabel("Message")).toHaveValue("Half of a long answer");
+  expect(await chips(page.getByTestId("email-composer"), "Cc")).toEqual(["Dana Ortiz"]);
+});
+
 test("mail-send: reply prefills the sender and subject, reply all adds the rest, Enter adds a line and ⌘Enter sends into the thread", async ({ desk }) => {
   const page = desk.page;
   const payloads = enqueued(page);

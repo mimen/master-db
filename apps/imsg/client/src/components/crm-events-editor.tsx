@@ -4,6 +4,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import type { AirtableEventRow, EventLink } from "@/lib/identity";
 import { useSearchEvents } from "@/lib/identity";
 import { useTheme } from "@/hooks/use-theme";
+import { useUnmountRef } from "@/hooks/use-unmount-ref";
 import { HOVER_DIM, Radii, Type } from "@/constants/theme";
 import { showToast } from "@/lib/toast";
 
@@ -33,7 +34,7 @@ export function CrmEventsEditor({ events, onLink, onUnlink }: CrmEventsEditorPro
     clearTimeout(timerRef.current);
     seqRef.current += 1;
   };
-  const attachWrap = (node: View | null) => (node ? cancelPending : undefined);
+  const attachWrap = useUnmountRef(cancelPending);
 
   const runSearch = (text: string) => {
     setQuery(text);
