@@ -1,12 +1,10 @@
 import { Linking } from "react-native";
-import { openUrlViaShell } from "./desktop-shell";
+import { openExternalUrlWith } from "./external-link-policy";
 
 /**
- * Open an http(s) URL outside the app. In the Tauri desktop shell,
+ * Open an allowed external URL outside the app. In the Tauri desktop shell,
  * `Linking.openURL` bottoms out in a `window.open` the WebView swallows, so
- * external links must route through the shell's opener first.
+ * external links must route through the shell's opener first without falling
+ * back if the shell rejects the URL.
  */
-export async function openExternalUrl(url: string): Promise<void> {
-  if (await openUrlViaShell(url)) return;
-  await Linking.openURL(url);
-}
+export const openExternalUrl = (url: string): Promise<void> => openExternalUrlWith(url, (target) => Linking.openURL(target));
