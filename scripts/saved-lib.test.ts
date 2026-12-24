@@ -33,4 +33,9 @@ describe("parseResults", () => {
       { platform: "x", platform_id: "1", summary: "A tool", tags: ["ai agents", "x"], suggestion: "try this tool" },
     ]);
   });
+
+  test("drops non-string, whitespace-only, or null rows without throwing (L-15)", () => {
+    const text = `[null, {"platform_id":"1","summary":123,"tags":[],"suggestion":"drop"}, {"platform_id":"C","summary":"   ","tags":[],"suggestion":"drop"}]`;
+    expect(parseResults(text, batch)).toEqual([]);
+  });
 });

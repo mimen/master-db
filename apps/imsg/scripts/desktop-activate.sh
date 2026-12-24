@@ -60,19 +60,28 @@ write_state() {
     "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" >"${STATE}.tmp"
   mv "${STATE}.tmp" "$STATE"
 }
+PREVIOUS_IS_LEGACY=0
 recover_exited_canonical() {
   local canonical_sha canonical_binary canonical_pid
   [ "$APP_EXITED" -eq 1 ] || return 0
-  canonical_sha="$(comma_plist_value "$APP" CommaSourceSHA 2>/dev/null || true)"
-  [[ "$canonical_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
-  comma_verify_app "$APP" "$canonical_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH" || return 1
+  if [ "$PREVIOUS_IS_LEGACY" -eq 1 ]; then
+    comma_verify_legacy_app "$APP" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH" || return 1
+  else
+    canonical_sha="$(comma_plist_value "$APP" CommaSourceSHA 2>/dev/null || true)"
+    [[ "$canonical_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+    comma_verify_app "$APP" "$canonical_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH" || return 1
+  fi
   comma_refresh_launch_services "$APP"
   "$OPEN_BIN" -n "$APP" || return 1
   canonical_binary="$APP/Contents/MacOS/$(comma_plist_value "$APP" CFBundleExecutable)"
   canonical_pid="$(comma_wait_for_exact_process "$canonical_binary" "$LAUNCH_TIMEOUT" || true)"
   [ -n "$canonical_pid" ] || return 1
   comma_process_stable "$canonical_binary" "$canonical_pid" "$HEALTH_STABILIZATION" || return 1
-  comma_verify_app "$APP" "$canonical_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
+  if [ "$PREVIOUS_IS_LEGACY" -eq 1 ]; then
+    comma_verify_legacy_app "$APP" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
+  else
+    comma_verify_app "$APP" "$canonical_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
+  fi
 }
 fail_before_swap() {
   log "$1"

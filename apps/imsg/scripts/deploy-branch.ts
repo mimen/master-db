@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import {
   allocatePreviewPort,
   backendModeForChanges,
+  branchLockAcquireScript,
   createBranchManifest,
   desktopBuildCommands,
   nativeInputsChanged,
@@ -72,7 +73,8 @@ const scratchDbPath = `${remoteDirectory}/state/imsg.db`;
 const localStage = resolve(CACHE_ROOT, `branch-${identity.branchHash}`);
 const localManifest = resolve(localStage, "manifest.json");
 const localDist = resolve(localStage, "dist");
-const localSource = resolve(localStage, "source/apps/imsg");
+const localSourceRoot = resolve(localStage, "source");
+const localSource = resolve(localSourceRoot, "apps/imsg");
 const localAppPath = resolve(homedir(), "Applications/Comma Dev", `${identity.appName}.app`);
 const manifest = createBranchManifest({
   identity,
@@ -110,8 +112,8 @@ for (const command of previewWebBuildCommands()) {
 await assertSourceSha();
 await run(["rsync", "-a", "--delete", `${resolve(clientRoot, "dist")}/`, `${localDist}/`]);
 if (backendMode === "scratch") {
-  await mkdir(resolve(localStage, "source"), { recursive: true });
-  const archive = `git -C ${shellQuote(resolve(IMSG_ROOT, "../.."))} archive HEAD apps/imsg | tar -x -C ${shellQuote(resolve(localStage, "source"))}`;
+  await mkdir(localSourceRoot, { recursive: true });
+  const archive = `git -C ${shellQuote(resolve(IMSG_ROOT, "../.."))} archive HEAD apps/imsg convex package.json bun.lock | tar -x -C ${shellQuote(localSourceRoot)}`;
   await run(["zsh", "-lc", archive]);
   await run(["rsync", "-a", "--delete", `${localDist}/`, `${resolve(localSource, "client/dist")}/`]);
 }
@@ -131,10 +133,10 @@ if (backendMode === "production-proxy") {
     "rsync", "-a", "--delete",
     "--exclude", ".env",
     "--exclude", ".cache",
-    "--exclude", "/node_modules",
+    "--exclude", "node_modules",
     "--exclude", "*.db",
     "--exclude", "*.db-*",
-    `${localSource}/`, incomingSpec("source/"),
+    `${localSourceRoot}/`, incomingSpec("source/"),
   ]);
 }
 await run(["rsync", "-a", localManifest, incomingSpec("manifest.json")]);
@@ -193,15 +195,15 @@ async function buildAndInstallDesktop(): Promise<void> {
       }
     }
     await rename(stagedApp, localAppPath);
-    if (hadPrevious && await appIsRunning(previousApp)) {
-      throw new Error(`Previous Comma Dev app started during replacement and was retained: ${previousApp}`);
-    }
   } catch (error) {
     if (hadPrevious && await Bun.file(resolve(previousApp, "Contents/Info.plist")).exists()) {
       await rm(localAppPath, { recursive: true, force: true });
       await rename(previousApp, localAppPath);
     }
     throw error;
+  }
+  if (hadPrevious && await appIsRunning(previousApp)) {
+    throw new Error(`Previous Comma Dev app started during replacement and was retained: ${previousApp}`);
   }
 }
 
@@ -240,6 +242,8 @@ async function startRemotePreview(): Promise<void> {
       ]
     : [
         'cd "$dir/source"',
+        "bun install --frozen-lockfile",
+        'cd "$dir/source/apps/imsg"',
         `export HOST=127.0.0.1 PORT=${port} DB_PATH="$dir/state/imsg.db" COMMA_BRANCH_MANIFEST_PATH="$dir/manifest.json"`,
         `test "$DB_PATH" != ${shellQuote(`${remoteHome}/Programming/Repos/master-db/apps/imsg/imsg.db`)}`,
         "bun install --frozen-lockfile",
@@ -247,8 +251,8 @@ async function startRemotePreview(): Promise<void> {
       ];
   const probe = [
     "ready=0",
-    `for _ in {1..60}; do pid="$(<"$dir/preview.pid")"; if /usr/sbin/lsof -nP -a -p "$pid" -iTCP:${port} -sTCP:LISTEN >/dev/null 2>&1 && /bin/ps -p "$pid" -o args= | /usr/bin/grep -Fq ${shellQuote(processIdentity)} && /usr/bin/curl -fsS --max-time 2 http://127.0.0.1:${port}/__comma/manifest | /usr/bin/grep -q ${shellQuote(manifest.sourceSha)}; then ready=1; break; fi; kill -0 "$pid" 2>/dev/null || break; sleep 1; done`,
-    'if [ "$ready" -ne 1 ]; then print -u2 "Preview failed readiness/identity probe"; /usr/bin/tail -80 "$dir/logs/preview.log" >&2; exit 1; fi',
+    `for _ in {1..60}; do pid="$(<"$dir/preview.pid")"; if /usr/sbin/lsof -nP -a -p "$pid" -iTCP:${port} -sTCP:LISTEN >/dev/null 2>&1 && /bin/ps -p "$pid" -o args= | /usr/bin/grep -F ${shellQuote(processIdentity)} >/dev/null && /usr/bin/curl -fsS --max-time 2 http://127.0.0.1:${port}/__comma/manifest | /usr/bin/grep -F ${shellQuote(manifest.sourceSha)} >/dev/null; then ready=1; break; fi; kill -0 "$pid" 2>/dev/null || break; sleep 1; done`,
+    `if [ "$ready" -ne 1 ]; then pid="$(<"$dir/preview.pid")"; if kill -0 "$pid" 2>/dev/null; then args="$(/bin/ps -p "$pid" -o args= 2>/dev/null || true)"; case "$args" in *${shellQuote(processIdentity)}*) kill "$pid" 2>/dev/null || true ;; esac; fi; print -u2 "Preview failed readiness/identity probe"; /usr/bin/tail -80 "$dir/logs/preview.log" >&2; exit 1; fi`,
   ];
   const script = [...common, ...swapPayload, ...launch, 'echo $! > "$dir/preview.pid"', ...probe, `${shellQuote(tailscaleBin)} serve --bg --yes --https=${port} http://127.0.0.1:${port}`].join("; ");
   await run(["ssh", sshTarget, `zsh -lc ${shellQuote(script)}`]);
@@ -272,21 +276,9 @@ function printDryRunContract(): void {
   if (desktopRequired) console.log(`Would build/install distinct app: ${localAppPath} (${identity.bundleId})`);
 }
 
-async function acquireBranchLock(target: string, root: string, lock: string): Promise<boolean> {
-  const lockRoot = `${root}/.branch-locks`;
-  const script = [
-    "set -euo pipefail",
-    `mkdir -p ${shellQuote(lockRoot)}`,
-    `lock=${shellQuote(lock)}`,
-    'if mkdir "$lock" 2>/dev/null; then date +%s > "$lock/created-at"; exit 0; fi',
-    'created="$(stat -f %m "$lock" 2>/dev/null || echo 0)"',
-    'now="$(date +%s)"',
-    'if [ $((now-created)) -lt 7200 ]; then exit 1; fi',
-    'rm -rf "$lock"',
-    'mkdir "$lock"',
-    'date +%s > "$lock/created-at"',
-  ].join("; ");
-  return (await tryRun(["ssh", target, `zsh -lc ${shellQuote(script)}`])).exitCode === 0;
+async function acquireBranchLock(target: string, _root: string, lock: string): Promise<boolean> {
+  const script = branchLockAcquireScript();
+  return (await tryRun(["ssh", target, `python3 -c ${shellQuote(script)} ${shellQuote(lock)} 7200`])).exitCode === 0;
 }
 
 async function reservePreviewPort(

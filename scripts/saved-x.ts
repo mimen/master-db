@@ -42,14 +42,17 @@ if (fromFile) {
 const env = (k: string) => { const v = process.env[k]; if (!v) throw new Error(`${k} is not set`); return v; };
 const creds = { key: env("X_API_KEY"), secret: env("X_API_SECRET"), token: env("X_ACCESS_TOKEN"), tokenSecret: env("X_ACCESS_SECRET") };
 const userId = env("X_USER_ID");
-const max = Number(flag("--max") ?? 100);
+const maxRaw = flag("--max");
+const max = maxRaw === undefined ? 100 : Number(maxRaw);
+if (!Number.isInteger(max) || max <= 0) throw new Error(`--max must be a positive integer (got ${maxRaw})`);
 const PAGE = 10;
 
 const fresh: SavedItemIn[] = [];
 let reads = 0, token: string | undefined, done = false;
 while (!done && fresh.length < max) {
+  const pageSize = Math.min(PAGE, max - fresh.length);
   const q: Record<string, string> = {
-    max_results: String(PAGE),
+    max_results: String(pageSize),
     expansions: "author_id,attachments.media_keys",
     "user.fields": "username",
     "tweet.fields": "created_at,author_id,entities,attachments",
@@ -68,8 +71,13 @@ while (!done && fresh.length < max) {
   done = cut.done || !token;
 }
 
-const r = await ingest(fresh.slice(0, max).reverse());
-console.log(`x incremental: ${r.inserted} new bookmarks, ${reads} posts read (~$${(reads * 0.001).toFixed(3)})${done ? "" : `, stopped at --max ${max}`}`);
+if (!done) {
+  console.error(`x incremental: reached --max ${max} (${reads} posts read) before hitting a known bookmark; skipping ingest to avoid stranding older bookmarks. Re-run with a larger --max.`);
+  process.exit(1);
+}
+
+const r = await ingest(fresh.reverse());
+console.log(`x incremental: ${r.inserted} new bookmarks, ${reads} posts read (~$${(reads * 0.001).toFixed(3)})`);
 
 function fromFileRow(b: FileRow): SavedItemIn {
   return {

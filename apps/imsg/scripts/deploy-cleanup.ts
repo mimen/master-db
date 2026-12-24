@@ -3,6 +3,7 @@ import { readdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import {
+  branchLockAcquireScript,
   cleanupDecision,
   parseBranchManifest,
   previewPortReleaseScript,
@@ -116,20 +117,11 @@ async function processManifest(discoveredManifest: BranchManifest): Promise<void
 if (dryRun && manifests.length > 0) console.log("Dry run only. Re-run with --apply to perform the enumerated cleanup.");
 
 async function acquireCleanupLock(lockPath: string): Promise<boolean> {
-  const lockRoot = `${remoteRoot}/.branch-locks`;
-  const script = [
-    "set -euo pipefail",
-    `mkdir -p ${shellQuote(lockRoot)}`,
-    `lock=${shellQuote(lockPath)}`,
-    'if mkdir "$lock" 2>/dev/null; then date +%s > "$lock/created-at"; exit 0; fi',
-    'created="$(stat -f %m "$lock" 2>/dev/null || echo 0)"',
-    'now="$(date +%s)"',
-    'if [ $((now-created)) -lt 7200 ]; then exit 1; fi',
-    'rm -rf "$lock"',
-    'mkdir "$lock"',
-    'date +%s > "$lock/created-at"',
-  ].join("; ");
-  const result = Bun.spawn(["ssh", sshTarget, `zsh -lc ${shellQuote(script)}`], { stdout: "ignore", stderr: "ignore" });
+  const script = branchLockAcquireScript();
+  const result = Bun.spawn(
+    ["ssh", sshTarget, `python3 -c ${shellQuote(script)} ${shellQuote(lockPath)} 7200`],
+    { stdout: "ignore", stderr: "ignore" },
+  );
   return (await result.exited) === 0;
 }
 
