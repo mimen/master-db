@@ -170,4 +170,25 @@ describe("postExport", () => {
     expect(eager).toContain('src="/_expo/static/js/web/__common-abc.js"');
     expect(eager).not.toContain("comma-common-chunk");
   });
+
+  test("parses __common chunks with trailing sourceMappingURL comments and trims whitespace in convexUrl", async () => {
+    const root = mkdtempSync(join(tmpdir(), "comma-post-export-sourcemap-"));
+    roots.push(root);
+    const jsDir = join(root, "_expo/static/js/web");
+    mkdirSync(jsDir, { recursive: true });
+    writeFileSync(join(jsDir, "__common-abc.js"), "__d(function(){},500,[1]);\n//# sourceMappingURL=__common-abc.js.map\n");
+    writeFileSync(
+      join(jsDir, "entry-def.js"),
+      '__d(function(){},0,{"0":1,"1":600,"paths":{"600":"/_expo/static/js/web/lazy.js"}});\n__r(0);\n//# sourceMappingURL=entry-def.js.map\n',
+    );
+    writeFileSync(
+      join(root, "index.html"),
+      '<html><head></head><body><script src="/_expo/static/js/web/__common-abc.js" defer></script><script src="/_expo/static/js/web/entry-def.js" defer></script></body></html>',
+    );
+
+    await postExport(root, undefined, "  https://example-123.convex.cloud  ");
+    const html = await Bun.file(join(root, "index.html")).text();
+    expect(html).toContain('<meta name="comma-common-chunk" content="/_expo/static/js/web/__common-abc.js"/>');
+    expect(html).toContain(`new WebSocket("wss://example-123.convex.cloud/api/${version}/sync")`);
+  });
 });

@@ -95,7 +95,18 @@ self.addEventListener("install", (event) => {
     try {
       await Promise.all(ASSETS.map(async (url) => {
         const response = await fetch(new Request(new URL(url, self.location.origin), { cache: "reload" }));
-        if (!response.ok) throw new Error("precache " + url + " " + response.status);
+        if (!response.ok || response.redirected) throw new Error("precache " + url + " " + response.status);
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+        const isHtml = /\\b(?:text\\/html|application\\/xhtml\\+xml)\\b/.test(contentType);
+        if (url === "/index.html") {
+          if (!isHtml) throw new Error("precache " + url + " unexpected content-type " + contentType);
+          const html = await response.clone().text();
+          if (!html.includes('name="comma-web-sha" content="' + VERSION + '"')) {
+            throw new Error("precache " + url + " version mismatch");
+          }
+        } else if (isHtml) {
+          throw new Error("precache " + url + " returned html");
+        }
         await cache.put(url, response);
       }));
     } catch (error) {
@@ -184,15 +195,18 @@ export function renderUninstallServiceWorker(): string {
 // Publish as client/dist/sw.js (with scripts/publish-sw-uninstall.sh) to clear a broken cached shell.
 const CACHE_PREFIX = ${JSON.stringify(SW_CACHE_PREFIX)};
 
-self.addEventListener("install", () => {
-  self.skipWaiting();
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX)).map((key) => caches.delete(key))))
-      .then(() => self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+      .then((keys) => Promise.all(
+        keys.filter((key) => key.startsWith(CACHE_PREFIX)).map((key) => caches.delete(key).catch(() => undefined)),
+      ))
+      .catch(() => undefined)
+      .then(() => self.clients.matchAll({ type: "window", includeUncontrolled: true }).catch(() => []))
       .then((clients) =>
         self.registration.unregister().then(() =>
           Promise.all(

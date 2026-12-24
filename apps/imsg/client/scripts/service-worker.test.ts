@@ -28,6 +28,7 @@ function runWorkerScript(source: string, deps: {
   caches?: Map<string, Map<string, Response>>;
   failPutAt?: (url: string) => boolean;
   failOpen?: boolean;
+  failKeys?: boolean;
   fetcher: (input: Request | string, init?: RequestInit) => Promise<Response>;
   clients?: Array<{ url: string; navigated: string[]; navigate(url: string): Promise<void> }>;
 }) {
@@ -59,6 +60,7 @@ function runWorkerScript(source: string, deps: {
       };
     },
     async keys() {
+      if (deps.failKeys) throw new Error("CacheStorage unavailable");
       return [...store.keys()];
     },
     async delete(name: string) {
@@ -182,28 +184,36 @@ describe("collectPrecacheUrls", () => {
 
 describe("renderServiceWorker", () => {
   const URLS = ["/index.html", "/_expo/static/js/web/entry-v1.js", "/_expo/static/js/web/search-v1.js"];
+  const assetResponse = (version: string, path: string, body = `body:${path}`) => (
+    path === "/index.html"
+      ? new Response(`<meta name="comma-web-sha" content="${version}"/>${body}`, {
+          status: 200, headers: { "content-type": "text/html; charset=utf-8" },
+        })
+      : new Response(body, { status: 200, headers: { "content-type": "application/javascript" } })
+  );
 
   test("installs one complete version without skipWaiting, never caches /api, and activates only on Reload message", async () => {
-    const source = renderServiceWorker("1".repeat(40), URLS);
+    const version = "1".repeat(40);
+    const source = renderServiceWorker(version, URLS);
     const networkCalls: string[] = [];
     const env = runWorkerScript(source, {
       fetcher: async (input) => {
         const url = typeof input === "string" ? input : input.url;
         const path = url.startsWith("http") ? new URL(url).pathname : url;
         networkCalls.push(path);
-        return new Response(`body:${path}`, { status: 200 });
+        return assetResponse(version, path);
       },
     });
 
     await env.dispatchLifecycle("install");
     expect(env.skipWaitingCalls).toBe(0);
-    expect([...env.store.keys()]).toEqual([`${SW_CACHE_PREFIX}${"1".repeat(40)}`]);
-    expect([...(env.store.get(`${SW_CACHE_PREFIX}${"1".repeat(40)}`)?.keys() ?? [])].sort()).toEqual([...URLS].sort());
+    expect([...env.store.keys()]).toEqual([`${SW_CACHE_PREFIX}${version}`]);
+    expect([...(env.store.get(`${SW_CACHE_PREFIX}${version}`)?.keys() ?? [])].sort()).toEqual([...URLS].sort());
 
     networkCalls.length = 0;
     // Navigation and listed assets are served from cache without touching the network.
     const nav = await env.dispatchFetch("https://comma.example.test:8447/settings", { mode: "navigate" });
-    expect(await nav?.text()).toBe("body:/index.html");
+    expect(await nav?.text()).toContain("body:/index.html");
     const chunk = await env.dispatchFetch("https://comma.example.test:8447/_expo/static/js/web/search-v1.js");
     expect(await chunk?.text()).toBe("body:/_expo/static/js/web/search-v1.js");
     expect(networkCalls).toEqual([]);
@@ -221,22 +231,66 @@ describe("renderServiceWorker", () => {
   });
 
   test("aborts install and deletes the partial cache if any file fails or storage quota throws", async () => {
-    const source = renderServiceWorker("2".repeat(40), URLS);
+    const version = "2".repeat(40);
+    const source = renderServiceWorker(version, URLS);
     const env = runWorkerScript(source, {
       failPutAt: (url) => url.includes("search-v1"),
-      fetcher: async () => new Response("ok", { status: 200 }),
+      fetcher: async (input) => {
+        const url = typeof input === "string" ? input : input.url;
+        return assetResponse(version, new URL(url, "https://comma.example.test:8447").pathname, "ok");
+      },
     });
 
     await expect(env.dispatchLifecycle("install")).rejects.toThrow("QuotaExceededError");
     expect(env.store.size).toBe(0);
   });
 
+  test("aborts install when a JS chunk returns SPA fallback HTML, index.html has a mismatched SHA, or a response was redirected", async () => {
+    const version = "4".repeat(40);
+    const source = renderServiceWorker(version, URLS);
+
+    // 1. Deleted chunk served as 200 OK text/html fallback during deploy swap.
+    const htmlChunkEnv = runWorkerScript(source, {
+      fetcher: async (input) => {
+        const path = new URL(typeof input === "string" ? input : input.url, "https://comma.example.test:8447").pathname;
+        if (path.endsWith(".js")) return new Response("<html>fallback</html>", { status: 200, headers: { "content-type": "text/html" } });
+        return assetResponse(version, path);
+      },
+    });
+    await expect(htmlChunkEnv.dispatchLifecycle("install")).rejects.toThrow("returned html");
+    expect(htmlChunkEnv.store.size).toBe(0);
+
+    // 2. index.html came from a newer deploy SHA than sw.js.
+    const wrongShaEnv = runWorkerScript(source, {
+      fetcher: async (input) => {
+        const path = new URL(typeof input === "string" ? input : input.url, "https://comma.example.test:8447").pathname;
+        return assetResponse(path === "/index.html" ? "5".repeat(40) : version, path);
+      },
+    });
+    await expect(wrongShaEnv.dispatchLifecycle("install")).rejects.toThrow("version mismatch");
+    expect(wrongShaEnv.store.size).toBe(0);
+
+    // 3. Redirected /index.html response must not be cached for navigate mode.
+    const redirectedEnv = runWorkerScript(source, {
+      fetcher: async (input) => {
+        const path = new URL(typeof input === "string" ? input : input.url, "https://comma.example.test:8447").pathname;
+        const response = assetResponse(version, path);
+        if (path === "/index.html") Object.defineProperty(response, "redirected", { value: true });
+        return response;
+      },
+    });
+    await expect(redirectedEnv.dispatchLifecycle("install")).rejects.toThrow("precache /index.html");
+    expect(redirectedEnv.store.size).toBe(0);
+  });
+
   test("falls back to network when cache was evicted or storage throws, and honors one-shot network-first Reload", async () => {
-    const source = renderServiceWorker("3".repeat(40), URLS);
+    const version = "3".repeat(40);
+    const source = renderServiceWorker(version, URLS);
     const env = runWorkerScript(source, {
       fetcher: async (input) => {
         const url = typeof input === "string" ? input : input.url;
-        return new Response(`net:${new URL(url, "https://comma.example.test:8447").pathname}`, { status: 200 });
+        const path = new URL(url, "https://comma.example.test:8447").pathname;
+        return assetResponse(version, path, `net:${path}`);
       },
     });
     await env.dispatchLifecycle("install");
@@ -247,7 +301,7 @@ describe("renderServiceWorker", () => {
     expect(await freshNav?.text()).toBe("net:/");
 
     // Evict cached index.html -> falls back to network.
-    env.store.get(`${SW_CACHE_PREFIX}${"3".repeat(40)}`)?.delete("/index.html");
+    env.store.get(`${SW_CACHE_PREFIX}${version}`)?.delete("/index.html");
     const evictedNav = await env.dispatchFetch("https://comma.example.test:8447/", { mode: "navigate" });
     expect(await evictedNav?.text()).toBe("net:/");
   });
@@ -293,6 +347,23 @@ describe("self-removing replacement worker", () => {
     expect([...env.store.keys()]).toEqual(["keep-other"]);
     expect(env.order).toEqual(["matchAll", "unregister"]);
     expect(env.matchAllArgs).toEqual([{ type: "window", includeUncontrolled: true }]);
+    expect(env.unregistered).toBe(1);
+    expect(client.navigated).toEqual(["https://comma.example.test:8447/"]);
+  });
+
+  test("uninstall worker still unregisters and reloads clients when CacheStorage.keys throws", async () => {
+    const client = {
+      url: "https://comma.example.test:8447/",
+      navigated: [] as string[],
+      async navigate(url: string) { this.navigated.push(url); },
+    };
+    const env = runWorkerScript(renderUninstallServiceWorker(), {
+      failKeys: true,
+      clients: [client],
+      fetcher: async () => new Response("ok"),
+    });
+    await env.dispatchLifecycle("activate");
+    expect(env.order).toEqual(["matchAll", "unregister"]);
     expect(env.unregistered).toBe(1);
     expect(client.navigated).toEqual(["https://comma.example.test:8447/"]);
   });
