@@ -156,12 +156,14 @@ class Copy implements DeviceCopy {
     this.cleanups.push(this.deps.server.onConnection(() => {
       if (!this.deps.server.connected()) this.setCaughtUp(false);
     }));
-    await this.load(true);
+    const early = this.load(true);
+    // First in the queue, so nothing is applied over rows that are still being read. Something done meanwhile would be.
     void this.enqueue(async () => {
       await this.settled();
       await this.fillAndWatch();
       this.changed();
     });
+    await early;
   }
 
   /**

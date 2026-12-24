@@ -783,6 +783,42 @@ describe("the device copy ends where the server is", () => {
     copy.stop();
   }, 30_000);
 
+  test("something done while Comma starts changes nothing before the disk has been read", async () => {
+    const w = world(rng(42));
+    const { does, chats, step } = life(w, rng(42));
+    for (let i = 0; i < 4; i++) await does.chat();
+    const stored = disk();
+    const net = w.connect();
+    const first = await start(w, stored.open().storage, net.server);
+    await net.push();
+    await quiet(first);
+    first.stop();
+    // Comma quit before it had saved the list it shows first.
+    stored.data.delete("meta\nviews");
+    for (let i = 0; i < 10; i++) await step();
+    const { storage } = stored.open();
+    const again = w.connect();
+    let reading = () => {};
+    const rowsAreRead = new Promise<void>((resolve) => { reading = resolve; });
+    const copy = createDeviceCopy({ cipher: plain, now: () => Date.now(), after,
+      storage: { ...storage, entries: async (store) => { const found = await storage.entries(store); reading(); await tick(50); return found; } },
+      // The server is done with it while the disk is still being read.
+      server: { ...again.server, mutate: async (name, args) => { await rowsAreRead; return await again.server.mutate(name, args); } } });
+    // The worker hands over what the page asked while it was loading, and starts the copy at once.
+    const done = copy.act({ mutation: "comma/triage:markUnread", args: { conversationId: chats[0]!.id } });
+    await copy.start();
+    await done;
+    await quiet(copy);
+    await expectSame(w, copy);
+    copy.stop();
+    // And the disk is as whole as the screen.
+    const offline = w.connect();
+    offline.up = false;
+    const cold = await start(w, stored.open().storage, offline.server);
+    await expectSame(w, cold);
+    cold.stop();
+  }, 30_000);
+
   test("revocation still erases the device copy when another window wrote meta last", async () => {
     const w = world(rng(12));
     const { does } = life(w, rng(12));
