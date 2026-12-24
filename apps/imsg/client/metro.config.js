@@ -9,8 +9,9 @@ process.env.EXPO_UNSTABLE_TREE_SHAKING ??= "1";
 
 const config = getDefaultConfig(__dirname);
 
-// Let Metro bundle files from ../shared (outside the client project root).
-config.watchFolders = [path.resolve(__dirname, "..")];
+// Let Metro bundle files from ../shared (outside the client project root). Its dev server also serves
+// any asset in these folders, so name only what the app needs.
+config.watchFolders = [path.resolve(__dirname, "../shared")];
 
 const webShims = {
   "react-native-reanimated": path.resolve(__dirname, "src/lib/reanimated.web.tsx"),
