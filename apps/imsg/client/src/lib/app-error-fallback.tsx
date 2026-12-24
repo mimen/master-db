@@ -5,27 +5,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-n
 import { HOVER_DIM, PRESS_DIM } from "@/constants/theme";
 import { reloadApp } from "@/lib/native-update";
 
-const LAST_CRASH_KEY = "imsg.lastCrash";
-const persistedErrors = new WeakSet<Error>();
-
-function persistCrash(error: Error, componentStack: string | null): void {
-  if (persistedErrors.has(error)) return;
-  persistedErrors.add(error);
-  const payload = {
-    message: error.message,
-    stack: error.stack ?? null,
-    componentStack,
-    at: new Date().toISOString(),
-  };
-  console.error("App crashed:", payload);
-  if (Platform.OS !== "web") return;
-  try {
-    globalThis.localStorage?.setItem(LAST_CRASH_KEY, JSON.stringify(payload));
-  } catch {
-    // storage full or unavailable — the on-screen stack is the fallback
-  }
-}
-
+/** The full crash screen. `AppErrorBoundary` saves the crash and shows a plain Reload until this loads. */
 export function AppErrorFallback({
   error,
   componentStack,
@@ -35,7 +15,6 @@ export function AppErrorFallback({
   readonly componentStack: string | null;
   readonly onReset: () => void;
 }): ReactNode {
-  persistCrash(error, componentStack);
   const [copied, setCopied] = useState(false);
   const stack = [error.stack, componentStack].filter(Boolean).join("\n\n");
 
