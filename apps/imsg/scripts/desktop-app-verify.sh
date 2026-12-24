@@ -25,11 +25,11 @@ comma_lock_owner_active() {
 comma_acquire_lock() {
   local lock="$1" identity="$2" candidate snapshot attempt
   mkdir -p "$(dirname "$lock")"
-  mkdir "$lock" 2>/dev/null || [ -d "$lock" ] || return 1
   candidate="${lock}.owner.$$.$RANDOM.json"
   printf '{"pid":%s,"identity":"%s"}\n' "$$" "$identity" >"$candidate" || return 1
 
   for attempt in 1 2 3 4 5; do
+    mkdir "$lock" 2>/dev/null || [ -d "$lock" ] || { sleep 0.05; continue; }
     if ln "$candidate" "$lock/owner.json" 2>/dev/null; then
       rm -f "$candidate"
       return 0
@@ -183,7 +183,7 @@ comma_verify_app_identity() {
   [ -d "$app" ] || { printf 'missing app bundle: %s\n' "$app" >&2; return 1; }
   codesign --verify --deep --strict "$app" || return 1
   signature="$(codesign -dvv "$app" 2>&1)"
-  printf '%s\n' "$signature" | /usr/bin/grep -q '^Signature=adhoc$' || {
+  printf '%s\n' "$signature" | /usr/bin/grep '^Signature=adhoc$' >/dev/null || {
     printf 'app is not ad-hoc signed: %s\n' "$app" >&2
     return 1
   }

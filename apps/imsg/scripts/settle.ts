@@ -32,19 +32,22 @@ if (targets.length === 0) throw new Error("usage: bun scripts/settle.ts <convers
 for (const target of targets) {
   const matches = conversations.filter((c) => c._id === target || c.displayName.toLowerCase() === target.toLowerCase());
   if (matches.length !== 1) {
-    console.log(`skip ${target}: ${matches.length} conversations match`);
+    console.error(`skip ${target}: ${matches.length} conversations match`);
+    process.exitCode = 1;
     continue;
   }
   const conversation = matches[0]!;
   const anchor = conversation.lastMessage?.guid;
   if (!anchor) {
-    console.log(`skip ${conversation.displayName}: no last message`);
+    console.error(`skip ${conversation.displayName}: no last message`);
+    process.exitCode = 1;
     continue;
   }
   try {
     asMilad("comma/triage:settle", { conversationId: conversation._id, anchor });
     console.log(`settled: ${conversation.displayName}`);
   } catch (error) {
-    console.log(`failed: ${conversation.displayName} (${error instanceof Error ? error.message.split("\n").at(-1) : String(error)})`);
+    console.error(`failed: ${conversation.displayName} (${error instanceof Error ? error.message.split("\n").at(-1) : String(error)})`);
+    process.exitCode = 1;
   }
 }

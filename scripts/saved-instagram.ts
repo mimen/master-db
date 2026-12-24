@@ -32,6 +32,7 @@ const ig = await import(join(homedir(), ".claude/skills/instagram/scripts/ig.ts"
 const { page, close } = await ig.openInstagram(account);
 let posts: IgMedia[] = [];
 let names = new Map<string, string>();
+let sessionDead = false;
 try {
   const rest = ig.restSession(page).catch(() => null);
   const tabQuery = ig.captureQuery(page, "PolarisProfileSavedTabContentQuery").catch(() => null);
@@ -39,25 +40,27 @@ try {
   const [h, q] = await Promise.all([rest, tabQuery]);
   if (!h || !q || page.url().includes("/accounts/login")) {
     console.error(`instagram session for ${account} is dead (landed on ${page.url()}); re-capture ~/.config/sol-sessions/instagram/${account}.json`);
-    process.exit(2);
-  }
-  const tab = await ig.gql(page, q, { ...q.variables, first: 200 });
-  const cols: Collection[] = tab.data.viewer.collections_unified_with_auto_collections.edges.map((e: { node: Collection }) => e.node);
-  names = new Map(cols.filter((c) => c.collection_id !== "ALL_MEDIA_AUTO_COLLECTION").map((c) => [c.collection_id, c.collection_name.trim()]));
+    sessionDead = true;
+  } else {
+    const tab = await ig.gql(page, q, { ...q.variables, first: 200 });
+    const cols: Collection[] = tab.data.viewer.collections_unified_with_auto_collections.edges.map((e: { node: Collection }) => e.node);
+    names = new Map(cols.filter((c) => c.collection_id !== "ALL_MEDIA_AUTO_COLLECTION").map((c) => [c.collection_id, c.collection_name.trim()]));
 
-  for (let maxId = ""; ;) {
-    const res = await ig.api(page, h, `/api/v1/feed/saved/posts/${maxId ? `?max_id=${encodeURIComponent(maxId)}` : ""}`);
-    const batch: IgMedia[] = res.items.map((i: { media: IgMedia }) => i.media);
-    const known = full ? new Set<string>() : await knownIds("instagram", batch.map((m) => m.code));
-    const cut = takeUntilKnown(batch, (m) => m.code, known);
-    posts.push(...cut.fresh);
-    if (cut.done || !res.more_available || !res.next_max_id) break;
-    maxId = res.next_max_id;
-    await ig.pause();
+    for (let maxId = ""; ;) {
+      const res = await ig.api(page, h, `/api/v1/feed/saved/posts/${maxId ? `?max_id=${encodeURIComponent(maxId)}` : ""}`);
+      const batch: IgMedia[] = res.items.map((i: { media: IgMedia }) => i.media);
+      const known = full ? new Set<string>() : await knownIds("instagram", batch.map((m) => m.code));
+      const cut = takeUntilKnown(batch, (m) => m.code, known);
+      posts.push(...cut.fresh);
+      if (cut.done || !res.more_available || !res.next_max_id) break;
+      maxId = res.next_max_id;
+      await ig.pause();
+    }
   }
 } finally {
   await close();
 }
+if (sessionDead) process.exit(2);
 
 if (full) {
   const known = new Set<string>();

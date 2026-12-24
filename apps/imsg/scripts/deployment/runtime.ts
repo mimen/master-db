@@ -28,7 +28,7 @@ export function flagValue(name: string): string | null {
 
 export async function tryRun(
   command: readonly string[],
-  options: { readonly cwd?: string; readonly env?: Readonly<Record<string, string>>; readonly dryRun?: boolean } = {},
+  options: { readonly cwd?: string; readonly env?: Readonly<Record<string, string>>; readonly dryRun?: boolean; readonly trim?: boolean } = {},
 ): Promise<CommandResult> {
   if (options.dryRun) {
     console.log(`$ ${command.map(shellQuote).join(" ")}`);
@@ -45,12 +45,17 @@ export async function tryRun(
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  return { stdout: stdout.trim(), stderr: stderr.trim(), exitCode };
+  const shouldTrim = options.trim ?? true;
+  return {
+    stdout: shouldTrim ? stdout.trim() : stdout.replace(/\r?\n$/, ""),
+    stderr: stderr.trim(),
+    exitCode,
+  };
 }
 
 export async function run(
   command: readonly string[],
-  options: { readonly cwd?: string; readonly env?: Readonly<Record<string, string>>; readonly dryRun?: boolean } = {},
+  options: { readonly cwd?: string; readonly env?: Readonly<Record<string, string>>; readonly dryRun?: boolean; readonly trim?: boolean } = {},
 ): Promise<CommandResult> {
   const result = await tryRun(command, options);
   if (result.exitCode !== 0) {
@@ -73,8 +78,8 @@ export async function productionUrl(sshTarget = process.env.COMMA_DEPLOY_HOST ??
   return `https://${host}:8447`;
 }
 
-export async function gitOutput(args: readonly string[]): Promise<string> {
-  return (await run(["git", "-C", REPO_ROOT, ...args])).stdout;
+export async function gitOutput(args: readonly string[], options?: { readonly trim?: boolean }): Promise<string> {
+  return (await run(["git", "-C", REPO_ROOT, ...args], options)).stdout;
 }
 
 export async function currentGitIdentity(artifact = false): Promise<BranchIdentity> {
@@ -101,7 +106,7 @@ export async function changedPaths(): Promise<readonly string[]> {
   const mergeBase = await gitOutput(["merge-base", "HEAD", "origin/main"]);
   const [committed, working] = await Promise.all([
     gitOutput(["diff", "--name-only", `${mergeBase}...HEAD`]),
-    gitOutput(["status", "--porcelain", "-uall"]),
+    gitOutput(["status", "--porcelain", "-uall"], { trim: false }),
   ]);
   const paths = new Set(committed ? committed.split("\n").filter(Boolean) : []);
   for (const line of working.split("\n").filter(Boolean)) {

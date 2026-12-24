@@ -58,7 +58,13 @@ def archive_name(root: Path, previous_sha: str) -> Path:
     candidate = root / base
     if not candidate.exists():
         return candidate
-    return root / f"{base}-{int(time.time())}"
+    stamp = int(time.time())
+    candidate = root / f"{base}-{stamp}"
+    suffix = 1
+    while candidate.exists():
+        candidate = root / f"{base}-{stamp}-{suffix}"
+        suffix += 1
+    return candidate
 
 
 def prune_archives(root: Path, retention: int) -> None:
@@ -84,13 +90,16 @@ def activate(staging: Path, active: Path, archive_root: Path, previous_sha: str,
             fail(f"active path is not a directory: {active}")
         copy_previous_assets(active, staging)
         atomic_swap(staging, active)
+        archived_renamed = False
         try:
-            archived = archive_name(archive_root, previous_sha)
-            os.rename(staging, archived)
+            target = archive_name(archive_root, previous_sha)
+            os.rename(staging, target)
+            archived = target
+            archived_renamed = True
             os.utime(archived, None)
             prune_archives(archive_root, retention)
         except Exception:
-            rollback_source = archived if archived is not None and archived.is_dir() else staging
+            rollback_source = archived if archived_renamed and archived is not None and archived.is_dir() else staging
             if rollback_source.is_dir():
                 atomic_swap(active, rollback_source)
                 shutil.rmtree(rollback_source)
