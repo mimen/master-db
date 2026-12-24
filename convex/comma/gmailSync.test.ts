@@ -129,6 +129,25 @@ describe("the backfill", () => {
     expect((await threads(t)).map((row) => row.gmail!.threadId).sort()).toEqual(["t-news", "t-old-sam", "t-sam", "t-stranger"]);
   });
 
+  test("a backfill waits out a rate limit however long it lasts, and still finishes", async () => {
+    seedMailbox();
+    let refused = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (/\/threads\?/.test(String(input)) && refused < 30) {
+        refused++;
+        return Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
+      }
+      return await google.fetch(input, init);
+    });
+    const { t, as } = await setup();
+    const started = Date.now();
+    await connect(t, as);
+    expect(refused).toBe(30);
+    expect((await threads(t)).map((row) => row.gmail!.threadId).sort()).toEqual(["t-news", "t-old-sam", "t-sam", "t-stranger"]);
+    // Ten quick waits, then ten minutes at a time, so a used-up quota isn't hammered.
+    expect(Date.now() - started).toBeGreaterThan(3 * 60 * 60_000);
+  });
+
   test("a person's mail keeps its subject, thread and new content for models, and its HTML cleaned", async () => {
     seedMailbox();
     const { t, as } = await setup();

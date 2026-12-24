@@ -101,6 +101,7 @@ describe("deletePersonByHandle", () => {
     ] as const);
     expect(tags).toEqual([]);
     expect(links).toEqual([]);
-    expect(tomb?.merged_into).toBeUndefined();
+    // A record merged into the deleted person stays hidden instead of coming back as a contact.
+    expect(tomb?.merged_into).toBe(personId);
   });
 });

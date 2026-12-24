@@ -612,6 +612,25 @@ describe("files", () => {
     expect(await t.run((ctx) => ctx.db.system.query("_storage").collect())).toEqual([]);
   });
 
+  test("a file waits out a rate limit however long it lasts, and still lands", async () => {
+    const { t, as } = await connected();
+    slack.channel({ id: "D1", type: "im", user: SAM });
+    const ts = ago(1);
+    const flyer = slack.file("F1", "flyer.png", "image/png", 2048);
+    let refused = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === flyer.url_private && refused < 15) {
+        refused++;
+        return new Response(null, { status: 429, headers: { "Retry-After": "30" } });
+      }
+      return await slack.fetch(input, init);
+    });
+    await post(t, eventCallback("Ev1", messageEvent("D1", "im", { subtype: "file_share", user: SAM, text: "", ts, files: [flyer] })));
+    await settle(t);
+    expect(refused).toBe(15);
+    expect(await as.query(api.comma.media.attachmentMedia, { guid: `D1:${ts}:F1` })).toMatchObject({ originalUrl: expect.any(String) });
+  });
+
   test("an image lands inline from storage, read with the token, and the lightbox finds it by its guid", async () => {
     const { t, as } = await connected();
     slack.channel({ id: "D1", type: "im", user: SAM });

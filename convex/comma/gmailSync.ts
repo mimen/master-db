@@ -22,6 +22,7 @@ import { MODEL_TEXT_UNSET } from "./messageShape";
 import { refreshLastMessage } from "./pendingSends";
 import { personForNormalized } from "./personLookup";
 import { schedulePersonSummaries } from "./personSummaries";
+import { rateLimitWait } from "./rateLimitWait";
 import { logReplies, settleConversation, unsettleConversation } from "./triage";
 
 /**
@@ -448,7 +449,6 @@ const step = v.union(v.literal("inbox"), v.literal("recent"), v.literal("left"))
 export type GmailBackfillState = { run: string; steps: Step[]; pageToken?: string; left?: string[]; failures?: number; rateLimits?: number };
 /** A page is read this many times in a row. The last passes over the threads that still can't be read, or stops the backfill when Gmail won't list the page. */
 const PAGE_TRIES = 5;
-const BACKFILL_RATE_LIMITS = 20;
 
 const connectedGmail = async (ctx: Pick<QueryCtx, "db">) => (await ctx.db.query("comma_accounts")
   .withIndex("by_platform_externalId", (q) => q.eq("platform", "gmail")).collect()).filter((account) => account.credentials !== undefined);
@@ -598,9 +598,8 @@ export const backfill = internalAction({
       const carried = step === "left" && leftPool ? { left: leftPool } : {};
       if (error instanceof GoogleApiError && error.rateLimited) {
         const rateLimits = (state.rateLimits ?? 0) + 1;
-        if (rateLimits >= BACKFILL_RATE_LIMITS) throw error;
         next = { ...state, ...carried, rateLimits };
-        delay = 30_000;
+        delay = rateLimitWait(rateLimits, 30_000);
       } else {
         const failures = (state.failures ?? 0) + 1;
         if (failures >= PAGE_TRIES) throw error;
@@ -646,7 +645,7 @@ export const startFilesBackfill = internalAction({
   },
 });
 
-/** One page of held threads per step. A rate limit retries the same page 30 seconds on, up to BACKFILL_RATE_LIMITS times; any other error stops the run, with its error in the logs. */
+/** One page of held threads per step. A rate limit retries the same page later; any other error stops the run, with its error in the logs. */
 export const filesBackfill = internalAction({
   args: { accountId: v.id("comma_accounts"), cursor: v.union(v.string(), v.null()), rateLimits: v.optional(v.number()) },
   returns: v.null(),
@@ -658,8 +657,8 @@ export const filesBackfill = internalAction({
     try {
       for (const threadId of page.threadIds) await readThread(ctx, token, accountId, threadId, true, self);
     } catch (error) {
-      if (!(error instanceof GoogleApiError && error.rateLimited) || rateLimits + 1 >= BACKFILL_RATE_LIMITS) throw error;
-      await ctx.scheduler.runAfter(30_000, internal.comma.gmailSync.filesBackfill, { accountId, cursor, rateLimits: rateLimits + 1 });
+      if (!(error instanceof GoogleApiError && error.rateLimited)) throw error;
+      await ctx.scheduler.runAfter(rateLimitWait(rateLimits, 30_000), internal.comma.gmailSync.filesBackfill, { accountId, cursor, rateLimits: rateLimits + 1 });
       return null;
     }
     if (!page.done) await ctx.scheduler.runAfter(STEP_MS, internal.comma.gmailSync.filesBackfill, { accountId, cursor: page.cursor });

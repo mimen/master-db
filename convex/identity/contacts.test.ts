@@ -105,6 +105,7 @@ describe("mergePeople", () => {
       await ctx.db.insert("tags", { person_id: gone, tag: "showcase", created_at: now });
     });
     await t.mutation(linkEventRef, { key: TEST_KEY, personId: gone, airtable_event_id: "evt1", event_name: "Showcase" });
+    await t.run((ctx) => ctx.db.patch(gone, { primary_handle: "+15550190042" }));
 
     await t.mutation(mergePeopleRef, { key: TEST_KEY, keepId: keep, mergeId: gone });
 
@@ -121,6 +122,7 @@ describe("mergePeople", () => {
     expect(kept?.priority).toBe(2);
     expect(kept?.is_favorite).toBe(true);
     expect(kept?.notes).toBe("Met at load-in");
+    expect(kept?.primary_handle).toBe("+15550190042");
     expect(tags).toEqual(["design", "showcase"]);
     expect(events).toHaveLength(1);
     expect(tomb?.merged_into).toBe(keep);
