@@ -10,6 +10,7 @@ import { showToast } from "@/lib/toast";
 
 export interface CrmEventsEditorProps {
   events: EventLink[];
+  hideChips?: boolean;
   onLink: (record: AirtableEventRow) => Promise<void>;
   onUnlink: (linkId: string) => void;
 }
@@ -21,7 +22,7 @@ export interface CrmEventsEditorProps {
  * event links, same UI either way — see convex/schema/identity/event_links.ts).
  * Owner-agnostic: the caller's onLink/onUnlink close over personId/conversationId.
  */
-export function CrmEventsEditor({ events, onLink, onUnlink }: CrmEventsEditorProps) {
+export function CrmEventsEditor({ events, hideChips = false, onLink, onUnlink }: CrmEventsEditorProps) {
   const theme = useTheme();
   const searchEvents = useSearchEvents();
   const [query, setQuery] = useState("");
@@ -71,7 +72,7 @@ export function CrmEventsEditor({ events, onLink, onUnlink }: CrmEventsEditorPro
 
   return (
     <View ref={attachWrap} style={styles.wrap}>
-      {events.length > 0 && (
+      {!hideChips && events.length > 0 && (
         <View style={styles.chipRow}>
           {events.map((e) => (
             <View key={e.linkId} style={[styles.chip, { backgroundColor: theme.backgroundElement }]}>

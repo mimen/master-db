@@ -53,7 +53,14 @@ const GRID_GAP = 4;
 const GRID_MAX = 6;
 
 const chatInfoCache = new Map<ConversationId, ChatInfoData>();
+const chatInfoVersion = new Map<ConversationId, number>();
 const chatInfoListeners = new Map<ConversationId, Set<() => void>>();
+
+function bumpChatInfoVersion(conversationId: ConversationId): number {
+  const next = (chatInfoVersion.get(conversationId) ?? 0) + 1;
+  chatInfoVersion.set(conversationId, next);
+  return next;
+}
 
 function notifyChatInfo(conversationId: ConversationId): void {
   const listeners = chatInfoListeners.get(conversationId);
@@ -68,12 +75,15 @@ function updateChatInfo(
 ): void {
   const current = chatInfoCache.get(conversationId) ?? seed;
   if (!current) return;
+  bumpChatInfoVersion(conversationId);
   chatInfoCache.set(conversationId, updater(current));
   notifyChatInfo(conversationId);
 }
 
 function refreshChatInfo(conversationId: ConversationId): void {
+  const version = bumpChatInfoVersion(conversationId);
   api.chatInfo(conversationId).then((next) => {
+    if (chatInfoVersion.get(conversationId) !== version) return;
     chatInfoCache.set(conversationId, next);
     notifyChatInfo(conversationId);
   }).catch(() => undefined);
@@ -196,7 +206,7 @@ export function ChatInfoContent({
     const previous = info.displayName;
     updateChatInfo(conversationId, (current) => ({ ...current, displayName: next }), info);
     renameChat(conversationId, next).catch((error: unknown) => {
-      updateChatInfo(conversationId, (current) => ({ ...current, displayName: previous }), info);
+      updateChatInfo(conversationId, (current) => (current.displayName === next ? { ...current, displayName: previous } : current), info);
       showToast(messagingCommandError(error, "Couldn't rename the conversation. Try again."));
     });
   };

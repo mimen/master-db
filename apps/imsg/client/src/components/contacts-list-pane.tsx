@@ -91,8 +91,9 @@ export function ContactsListPane({ wide, selectedId, hasSelection = false, onSel
   const filtered = useMemo(() => people?.filter((p) => matchesContact(p, needle)), [people, needle]);
 
   useEffect(() => {
-    if (!wide || hasSelection || selectedId || !filtered?.[0]) return;
-    onSelectPerson(filtered[0]);
+    const firstSelectable = filtered?.find((p) => primaryHandle(p) !== null);
+    if (!wide || hasSelection || selectedId || !firstSelectable) return;
+    onSelectPerson(firstSelectable);
   }, [filtered, hasSelection, onSelectPerson, selectedId, wide]);
 
   const rows = useMemo<Row[]>(() => {
@@ -141,6 +142,7 @@ export function ContactsListPane({ wide, selectedId, hasSelection = false, onSel
       return (
         <PersonRow
           wide={wide}
+          disabled={addingId !== null}
           title={item.human.display_name}
           secondary="Add from Airtable"
           avatar={<PersonAvatar address={null} name={item.human.display_name} size={wide ? 32 : 42} />}
@@ -290,9 +292,10 @@ export function ContactsListPane({ wide, selectedId, hasSelection = false, onSel
 }
 
 /** A flat inset pill, as chat-row: fill changes on hover and selection, nothing moves. */
-function PersonRow({ wide, selected, title, secondary, duplicate, avatar, trailing, onPress }: {
+function PersonRow({ wide, selected, disabled, title, secondary, duplicate, avatar, trailing, onPress }: {
   readonly wide: boolean;
   readonly selected?: boolean;
+  readonly disabled?: boolean;
   readonly title: string;
   readonly secondary: string;
   readonly duplicate?: boolean;
@@ -304,14 +307,16 @@ function PersonRow({ wide, selected, title, secondary, duplicate, avatar, traili
   return (
     <Pressable
       testID="contact-row"
+      disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={[title, duplicate ? "possible duplicate" : null, secondary].filter(Boolean).join(", ")}
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, disabled }}
       onPress={onPress}
       style={(state: InteractionState) => [
         styles.row,
         wide ? styles.rowWide : styles.rowPhone,
-        { backgroundColor: selected || state.pressed ? theme.rowSelected : state.hovered ? theme.rowHover : "transparent" },
+        { backgroundColor: selected || (!disabled && state.pressed) ? theme.rowSelected : !disabled && state.hovered ? theme.rowHover : "transparent" },
+        disabled && { opacity: 0.6 },
         focusVisible(state) && ({ outlineColor: theme.focusRing, outlineStyle: "solid", outlineWidth: 2, outlineOffset: -2 } as object),
       ]}
     >

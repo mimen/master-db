@@ -35,9 +35,9 @@ export function RowPan({
       const dx = !settleOffered && event.translationX < 0 ? 0 : event.translationX;
       offset.value = rubberBand(dx);
     })
-    .onFinalize(() => {
+    .onFinalize((_event, success) => {
       dragging.value = false;
-      const committed = Math.abs(offset.value) >= SWIPE_THRESHOLD;
+      const committed = success && Math.abs(offset.value) >= SWIPE_THRESHOLD;
       if (committed && offset.value < 0 && settleOffered) runOnJS(onSettle)();
       else if (committed && offset.value > 0) runOnJS(onToggleRead)();
       else offset.value = withSpring(0, { ...Springs.snappy, reduceMotion: ReduceMotion.System });

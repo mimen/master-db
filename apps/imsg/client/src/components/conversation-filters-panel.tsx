@@ -142,7 +142,7 @@ export function ConversationFiltersPanel(props: FilterPanelProps) {
   const { visible, onClose, anchor, type, refinements: r, onRefinementsChange, counts } = props;
   const theme = useTheme();
   const reduceMotion = useReducedMotion();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const phone = anchor === null;
   const scale = useSharedValue(0.98);
   const opacity = useSharedValue(0);
@@ -210,21 +210,25 @@ export function ConversationFiltersPanel(props: FilterPanelProps) {
   if (anchor) {
     const width = Math.min(380, windowWidth - 16);
     const left = Math.max(8, Math.min(anchor.x, windowWidth - width - 8));
+    const top = anchor.y + anchor.height + 6;
+    const maxHeight = Math.max(200, windowHeight - top - 8);
     return (
       <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
         <Pressable accessibilityRole="button" accessibilityLabel="Close filters" onPress={onClose} style={StyleSheet.absoluteFill} />
         <Reanimated.View
           role="dialog"
           aria-label="Filter conversations"
-          style={[styles.popover, { top: anchor.y + anchor.height + 6, left, width, backgroundColor: theme.popBg }, WEB && ({ boxShadow: theme.popShadow, transformOrigin: "top left" } as object), grow]}
+          style={[styles.popover, { top, left, width, maxHeight, overflow: "hidden", backgroundColor: theme.popBg }, WEB && ({ boxShadow: theme.popShadow, transformOrigin: "top left" } as object), grow]}
         >
           <View style={[styles.popHeader, { borderBottomColor: theme.divider }]}>
             <Text style={[styles.popTitle, { color: theme.text }]}>Filter</Text>
             <Text style={[styles.popCount, { color: theme.textSecondary }]}>Showing {props.showing} of {props.total} in {props.lensLabel}</Text>
           </View>
-          {controls}
-          {toggles("Only show", ONLY_KEYS)}
-          {props.today ? null : toggles("Also include", INCLUDE_KEYS)}
+          <ScrollView keyboardShouldPersistTaps="handled">
+            {controls}
+            {toggles("Only show", ONLY_KEYS)}
+            {props.today ? null : toggles("Also include", INCLUDE_KEYS)}
+          </ScrollView>
           <View style={styles.popFooter}>
             <Pressable accessibilityRole="button" onPress={props.onClearAll} hitSlop={6} style={NO_SELECT}>
               <Text style={[styles.footerClear, { color: theme.textSecondary }]}>Clear all</Text>
