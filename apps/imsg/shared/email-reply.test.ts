@@ -21,6 +21,14 @@ describe("replyRecipients", () => {
     expect(replyRecipients(outbound, "reply", self)).toEqual({ to: [sam], cc: [] });
     expect(replyRecipients(outbound, "replyAll", self)).toEqual({ to: [sam], cc: [pat] });
   });
+
+  test("reply honors Reply-To when set, and falls back to From when Reply-To is the user's own address", () => {
+    const withReplyTo = { ...inbound, replyTo: [pat] };
+    expect(replyRecipients(withReplyTo, "reply", self)).toEqual({ to: [pat], cc: [] });
+    expect(replyRecipients(withReplyTo, "replyAll", self)).toEqual({ to: [pat, dana], cc: [sam] });
+    const selfReplyTo = { ...inbound, replyTo: [me] };
+    expect(replyRecipients(selfReplyTo, "reply", self)).toEqual({ to: [sam], cc: [] });
+  });
 });
 
 describe("subjects, addresses and forwards", () => {

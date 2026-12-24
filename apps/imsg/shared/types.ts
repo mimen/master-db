@@ -233,6 +233,8 @@ export interface ChatSummary {
     hasAttachments: boolean;
     /** The message names the user, which is all a Slack channel wants of them. */
     mentionsMe?: boolean;
+    /** Present when the preview is a pending or failed send. */
+    sendState?: PendingSendState;
   } | null;
   unreadCount: number;
   /** Epoch ms of the oldest genuine unread inbound message, or null when unavailable. */

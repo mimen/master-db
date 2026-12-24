@@ -482,6 +482,24 @@ describe("archive from Comma", () => {
     }));
     await expect(as.mutation(api.comma.outbox.enqueue, { clientKey: "a1", conversationId: imessage, payload: { kind: "archive" } })).rejects.toThrow("Only a mailbox archives");
   });
+
+  test("send then archive with the pending temp anchor still leaves the thread archived after the send lands", async () => {
+    const { t, as, conversationId, thread } = await connected();
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "s-arch", conversationId, payload: reply("Done.") });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "arch-1", conversationId, payload: { kind: "archive", anchor: "temp-s-arch" } });
+    await settle(t);
+    expect((await thread())!.gmail).toMatchObject({ inInbox: false });
+  });
+
+  test("a reply that Gmail splits into a new thread is filed in that thread instead of the old one", async () => {
+    const { t, as, accountId, conversationId, messages } = await connected();
+    google.on("POST", /\/users\/me\/messages\/send$/, () => ({ body: { id: "sent-split", threadId: "t-split" } }));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "split-1", conversationId, payload: reply("New subject", { to: [SAM], cc: [], subject: "New Subject" }) });
+    await settle(t);
+    expect((await messages()).map((m) => m.guid)).toEqual(["m0", "m1"]);
+    const split = (await t.run((ctx) => ctx.db.query("comma_conversations").collect())).find((row) => row.accountId === accountId && row.gmail?.threadId === "t-split");
+    expect(split).toMatchObject({ gmail: { threadId: "t-split" }, lastMessage: { guid: "sent-split", isFromMe: true } });
+  });
 });
 
 describe("two mailboxes", () => {

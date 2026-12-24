@@ -17,6 +17,7 @@ export interface ReplySource {
   from: MailAddress;
   to: readonly MailAddress[];
   cc: readonly MailAddress[];
+  replyTo?: readonly MailAddress[];
 }
 
 export type ReplyMode = "reply" | "replyAll";
@@ -45,7 +46,15 @@ export function replyRecipients(source: ReplySource, mode: ReplyMode, self: Read
     seen.add(key);
     return true;
   });
-  const first = source.isFromMe ? source.to : [source.from];
+  let first: readonly MailAddress[];
+  if (source.isFromMe) {
+    first = source.to;
+  } else if (source.replyTo?.length) {
+    const replyTo = source.replyTo.filter(({ address }) => !self.has(address.toLowerCase()));
+    first = replyTo.length ? replyTo : [source.from];
+  } else {
+    first = [source.from];
+  }
   const to = keep(mode === "replyAll" ? [...first, ...(source.isFromMe ? [] : source.to)] : first);
   const cc = mode === "replyAll" ? keep(source.cc) : [];
   return { to, cc };
@@ -55,7 +64,7 @@ export function replyRecipients(source: ReplySource, mode: ReplyMode, self: Read
 export interface ThreadMessage {
   guid: string;
   isFromMe: boolean;
-  gmail?: { from: MailAddress; to: readonly MailAddress[]; cc: readonly MailAddress[] } | null;
+  gmail?: { from: MailAddress; to: readonly MailAddress[]; cc: readonly MailAddress[]; replyTo?: readonly MailAddress[] } | null;
 }
 
 /** The message a reply answers: the newest one Gmail holds, not a send still on its way. `messages` run oldest first. */

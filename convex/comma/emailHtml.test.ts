@@ -75,6 +75,15 @@ describe("cleanEmailHtml", () => {
   test("text that looks like markup stays text", () => {
     expect(cleanEmailHtml("<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>").html).toBe("<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>");
   });
+
+  test("a style block that could break out into raw HTML or fetch via image-set is stripped", () => {
+    const { html } = cleanEmailHtml(
+      `<style>.a { background: image-set("https://track.test/x.png" 1x); color: green }</style>` +
+      `<style>/*</style*/<script>alert(1)</script></style><p>Safe</p>`,
+    );
+    expect(html).not.toMatch(/<script|alert\(|image-set|track\.test/i);
+    expect(html).toContain("<p>Safe</p>");
+  });
 });
 
 describe("htmlToText", () => {

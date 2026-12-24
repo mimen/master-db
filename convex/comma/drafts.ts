@@ -189,7 +189,8 @@ export async function recordUploadRow(ctx: MutationCtx, upload: { storageId: Id<
   if (!upload.filename.trim() || !upload.mimeType.trim()) throw new Error("Filename and MIME type are required");
   const stored = await ctx.db.system.get(upload.storageId);
   if (!stored || stored.size === 0) throw new Error("Stored file is missing or empty");
-  await ctx.db.insert("comma_uploads", { ...upload, totalBytes: stored.size, createdAt: Date.now() });
+  const existing = await ctx.db.query("comma_uploads").withIndex("by_storageId", (q) => q.eq("storageId", upload.storageId)).first();
+  if (!existing) await ctx.db.insert("comma_uploads", { ...upload, totalBytes: stored.size, createdAt: Date.now() });
   return { storageId: upload.storageId, size: stored.size };
 }
 

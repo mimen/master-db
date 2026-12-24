@@ -48,6 +48,7 @@ export async function strandPendingSend(ctx: MutationCtx, clientKey: string, sen
   if (!row) return;
   const imessage = messageImessage(row);
   await ctx.db.patch(row._id, { dateCreated: Date.now(), sendState, ...(imessage ? { imessage: { ...imessage, error: 1 }, ...FLAT_MESSAGE_UNSET } : {}) });
+  await refreshLastMessage(ctx, row.conversationId);
 }
 
 /**
@@ -121,6 +122,7 @@ export async function refreshLastMessage(ctx: MutationCtx, conversationId: Id<"c
       senderName: newest.sender?.name ?? null,
       hasAttachments: newest.attachmentGuids.length > 0,
       ...(newest.mentionsMe ? { mentionsMe: true } : {}),
+      ...(newest.sendState ? { sendState: newest.sendState } : {}),
     },
     lastMessageAt: Math.max(conversation.lastMessageAt, newest.dateCreated),
   });
@@ -159,8 +161,9 @@ export const cancelSend = mutation({
     const row = await sendRow(ctx, clientKey);
     if (!row) return true;
     if (row.status === "claimed" || row.status === "sent") return false;
-    await ctx.db.delete(row._id);
+    // Read the pending row before deleting the outbox row, because pendingRow resolves its route from the outbox row.
     const pending = await pendingRow(ctx, clientKey);
+    await ctx.db.delete(row._id);
     if (pending) {
       await ctx.db.delete(pending._id);
       await refreshLastMessage(ctx, pending.conversationId);
@@ -182,8 +185,14 @@ export const retrySend = mutation({
     if (retried) return retried._id;
     const row = await sendRow(ctx, clientKey);
     if (!row?.conversationId || (row.status !== "failed" && row.status !== "unknown")) throw new ConvexError("Only a send that did not go out can be retried");
+    if (row.retriedAs) {
+      const prior = await sendRow(ctx, row.retriedAs);
+      if (prior && prior.status !== "failed" && prior.status !== "unknown") return prior._id;
+    }
     const pending = await pendingRow(ctx, clientKey);
     if (pending) await ctx.db.delete(pending._id);
-    return (await enqueueCommand(ctx, { clientKey: retryKey, conversationId: row.conversationId, payload: row.payload })).id;
+    const { id } = await enqueueCommand(ctx, { clientKey: retryKey, conversationId: row.conversationId, payload: row.payload });
+    await ctx.db.patch(row._id, { retriedAs: retryKey });
+    return id;
   },
 });

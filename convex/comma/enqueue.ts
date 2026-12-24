@@ -1,7 +1,7 @@
 import { makeFunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 
-import { NOT_SENT_AFTER_MS, pendingGuid } from "../../apps/imsg/shared/pending-send";
+import { NOT_SENT_AFTER_MS, NOT_SENT_ERROR, pendingGuid } from "../../apps/imsg/shared/pending-send";
 import { messageService } from "../../apps/imsg/shared/platform-profile";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
@@ -22,17 +22,22 @@ const GLOBAL_KINDS = new Set<CommaOutboxPayload["kind"]>(["createChat", "clearSu
 const expireRef = makeFunctionReference<"mutation", { clientKey: string }, null>("comma/pendingSends:expire");
 
 /** What the user sends: nothing goes out after NOT_SENT_AFTER_MS, so an executor that comes back hours later never sends it. */
-export const EXPIRING_KINDS = new Set<CommaOutboxPayload["kind"]>(["send", "sendAttachment", "sendContact", "createChat"]);
+export const EXPIRING_KINDS = new Set<CommaOutboxPayload["kind"]>(["send", "sendAttachment", "sendContact", "createChat", "createFaceTimeLink", "sendScheduledNow", "sendEmail"]);
 
 /** Idempotent on clientKey. A send shows its pending bubble at once. */
-export async function enqueueCommand(ctx: MutationCtx, { clientKey, conversationId, payload }: {
-  clientKey: string; conversationId?: Id<"comma_conversations">; payload: CommaOutboxPayload;
+export async function enqueueCommand(ctx: MutationCtx, { clientKey, conversationId, payload, clientSentAt }: {
+  clientKey: string; conversationId?: Id<"comma_conversations">; payload: CommaOutboxPayload; clientSentAt?: number;
 }): Promise<{ id: Id<"comma_outbox">; created: boolean }> {
   const existing = await ctx.db
     .query("comma_outbox")
     .withIndex("by_clientKey", (q) => q.eq("clientKey", clientKey))
     .unique();
   if (existing) return { id: existing._id, created: false };
+  const now = Date.now();
+  // A send caught on a dead socket replays when the device reconnects; refuse it if the user's deadline already passed.
+  if (EXPIRING_KINDS.has(payload.kind) && clientSentAt !== undefined && now - clientSentAt >= NOT_SENT_AFTER_MS) {
+    throw new ConvexError(NOT_SENT_ERROR);
+  }
   if (!conversationId && !GLOBAL_KINDS.has(payload.kind)) throw new Error("conversationId is required for this command");
   const conversation = conversationId ? await ctx.db.get(conversationId) : null;
   if (conversationId && !conversation) throw new Error("Conversation not found");
@@ -41,7 +46,6 @@ export async function enqueueCommand(ctx: MutationCtx, { clientKey, conversation
   if (unsupported) throw new ConvexError(unsupported);
   if (payload.kind === "sendEmail") await checkNewEmail(ctx, payload);
   if (payload.kind === "sendEmail" || payload.kind === "send") await checkEmailFiles(ctx, payload.email);
-  const now = Date.now();
   // A new email names its mailbox. ponytail: createChat names no platform, so it is iMessage's until another platform creates chats.
   const platform = route?.platform ?? (payload.kind === "sendEmail" ? "gmail" : "imessage");
   const id = await insertCommand(ctx, { clientKey, conversationId, route, payload, platform, now });
@@ -84,7 +88,7 @@ async function createPendingSend(ctx: MutationCtx, { conversation, route, client
 }): Promise<void> {
   // The real row's refreshLastMessage overwrites this preview, and a stranded send stays the preview.
   await ctx.db.patch(conversation._id, {
-    lastMessage: { guid: pendingGuid(clientKey), text: payload.text, dateCreated: now, isFromMe: true, senderName: null, hasAttachments: false },
+    lastMessage: { guid: pendingGuid(clientKey), text: payload.text, dateCreated: now, isFromMe: true, senderName: null, hasAttachments: false, sendState: "queued" },
     lastMessageAt: Math.max(conversation.lastMessageAt, now),
   });
   await ctx.db.insert("comma_messages", {

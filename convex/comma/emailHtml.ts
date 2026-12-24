@@ -36,6 +36,7 @@ function cleanCss(css: string): string {
   return css
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/@import[^;]*;?/gi, "")
+    .replace(/(?:-webkit-)?image-set\s*\([^)]*\)/gi, "none")
     .replace(/url\s*\([^)]*\)/gi, "none")
     .replace(/expression\s*\(/gi, "(")
     .replace(/(behavior|-moz-binding)\s*:/gi, "x-blocked:")
@@ -111,10 +112,15 @@ function cleanChildren(parent: ParentNode, counts: Counts): void {
       continue;
     }
     if (tag === "style") {
-      const css = node.childNodes.map((child) => (defaultTreeAdapter.isTextNode(child) ? child.value : "")).join("");
+      const css = cleanCss(node.childNodes.map((child) => (defaultTreeAdapter.isTextNode(child) ? child.value : "")).join(""));
+      // A raw `<` inside a serialized <style> (e.g. a split `</style><script>` payload) breaks out of raw-text HTML.
+      if (css.includes("<")) {
+        defaultTreeAdapter.detachNode(node);
+        continue;
+      }
       node.attrs = [];
       node.childNodes = [];
-      defaultTreeAdapter.insertText(node, cleanCss(css));
+      defaultTreeAdapter.insertText(node, css);
       continue;
     }
     // A <template>'s content and foreign (SVG, MathML) subtrees are dropped above; everything else is HTML.

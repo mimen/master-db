@@ -1,5 +1,6 @@
 import { v, type Infer } from "convex/values";
 
+import { pendingClientKey } from "../../apps/imsg/shared/pending-send";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction, type ActionCtx, type MutationCtx } from "../_generated/server";
@@ -294,12 +295,30 @@ export async function applyGmailResult(ctx: MutationCtx, row: OutboxRow): Promis
     return;
   }
   if (route?.platform !== "gmail" || !conversationId) return;
-  if (payload.kind === "send" && result?.kind === "send" && "gmail" in result) await landGmailSend(ctx, route.accountId, conversationId, result.gmail, row.clientKey);
+  if (payload.kind === "send" && result?.kind === "send" && "gmail" in result) {
+    // Editing the subject on a reply can make Gmail place the sent message in a new thread; file it where Gmail put it.
+    if (result.gmail.threadId !== route.threadId) {
+      const key = gmail.conversationKey(result.gmail.threadId);
+      const existing = await findByKey(ctx, { platform: "gmail", accountId: route.accountId }, key);
+      if (existing) await landGmailSend(ctx, route.accountId, existing._id, result.gmail, row.clientKey);
+      else await writeGmailThread(ctx, route.accountId, result.gmail.threadId, [result.gmail], true);
+    } else {
+      await landGmailSend(ctx, route.accountId, conversationId, result.gmail, row.clientKey);
+    }
+  }
   if (payload.kind === "unarchive") await setInbox(ctx, conversationId, true);
   // A message after the anchor is still in the inbox, and so is the thread.
   if (payload.kind === "archive") {
     const conversation = await ctx.db.get(conversationId);
-    await setInbox(ctx, conversationId, payload.anchor !== undefined && conversation?.lastMessage !== undefined && conversation.lastMessage.guid !== payload.anchor);
+    let anchor = payload.anchor;
+    if (anchor !== undefined && conversation?.lastMessage && conversation.lastMessage.guid !== anchor) {
+      const tempKey = pendingClientKey(anchor);
+      if (tempKey) {
+        const sent = await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", tempKey)).unique();
+        if (sent?.resultGuid) anchor = sent.resultGuid;
+      }
+    }
+    await setInbox(ctx, conversationId, anchor !== undefined && conversation?.lastMessage !== undefined && conversation.lastMessage.guid !== anchor);
   }
 }
 

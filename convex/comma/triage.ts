@@ -160,11 +160,13 @@ export async function setConversationFlag(ctx: MutationCtx, conversationId: Conv
   await writeState(ctx, conversationId, fields);
 }
 
-/** readAt never moves back, and never past now: a fast client clock must not mark later messages read. */
+/** readAt never moves back, never past now, and never past the newest message currently mirrored so late arrivals still count as unread. */
 export async function readConversation(ctx: MutationCtx, conversationId: ConversationId, at: number): Promise<void> {
-  await conversationOf(ctx, conversationId);
+  const conversation = await conversationOf(ctx, conversationId);
   const prior = (await stateOf(ctx, conversationId))?.readAt ?? 0;
-  await writeState(ctx, conversationId, { readAt: Math.max(prior, Math.min(at, Date.now())), markedUnread: false });
+  const now = Date.now();
+  const ceiling = conversation.lastMessageAt > 0 ? Math.min(now, conversation.lastMessageAt) : now;
+  await writeState(ctx, conversationId, { readAt: Math.max(prior, Math.min(at, ceiling)), markedUnread: false });
 }
 
 /** A settle taken on a send still in flight anchored its temp row; the real message inherits it when the temp goes. */

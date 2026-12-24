@@ -87,6 +87,12 @@ describe("computeFlags", () => {
     expect(flags).toEqual(makeFlags({ waiting: true }));
   });
 
+  test("a failed or notSent outbound send is not marked waiting", () => {
+    expect(computeFlags(IMESSAGE_DM, undefined, { ...makeLast({ isFromMe: true }), sendState: "failed" }, 0).waiting).toBe(false);
+    expect(computeFlags(IMESSAGE_DM, undefined, { ...makeLast({ isFromMe: true }), sendState: "notSent" }, 0).waiting).toBe(false);
+    expect(computeFlags(IMESSAGE_DM, undefined, { ...makeLast({ isFromMe: true }), sendState: "queued" }, 0).waiting).toBe(true);
+  });
+
   test("no last message: neither unresponded nor waiting", () => {
     const flags = computeFlags(IMESSAGE_DM, undefined, null, 0);
     expect(flags.unresponded).toBe(false);

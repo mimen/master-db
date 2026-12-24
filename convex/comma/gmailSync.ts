@@ -144,10 +144,15 @@ export async function insertGmailMessages(ctx: MutationCtx, account: Doc<"comma_
     // A message the thread does not hold may sit in another conversation, so a miss still looks it up by id.
     const stored = held?.get(message.id) ?? await findMessage(ctx, scope, message.id);
     if (stored) {
-      // A message stored before Comma kept Gmail's attachments gets them from any later full read, which the files backfill relies on.
+      // A message stored before Comma kept Gmail's attachments or Reply-To gets them from any later full read.
+      const patch: Partial<Doc<"comma_messages">> = {};
       if (message.attachments?.length && !stored.attachmentGuids.length) {
-        await ctx.db.patch(stored._id, { attachmentGuids: await writeGmailFiles(ctx, account._id, stored.conversationId, message) });
+        patch.attachmentGuids = await writeGmailFiles(ctx, account._id, stored.conversationId, message);
       }
+      if (message.replyTo?.length && stored.gmail && !stored.gmail.replyTo?.length) {
+        patch.gmail = { ...stored.gmail, replyTo: message.replyTo };
+      }
+      if (Object.keys(patch).length) await ctx.db.patch(stored._id, patch);
       continue;
     }
     const attachmentGuids = await writeGmailFiles(ctx, account._id, conversationId, message);
@@ -158,6 +163,7 @@ export async function insertGmailMessages(ctx: MutationCtx, account: Doc<"comma_
       isGroupEvent: false, attachmentGuids, sourceVersion: 0, ...(clientKey ? { clientKey } : {}),
       gmail: {
         from: message.from, to: message.to, cc: message.cc, bulk: message.bulk,
+        ...(message.replyTo?.length ? { replyTo: message.replyTo } : {}),
         ...(message.html !== undefined ? { html: message.html, blockedImages: message.blockedImages ?? 0 } : {}),
       },
     };

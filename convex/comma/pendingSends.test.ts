@@ -203,3 +203,145 @@ describe("settle anchoring", () => {
     expect((await state(t)).bubbles).toEqual([["REAL", null]]);
   });
 });
+
+describe("outbox and send integrity regressions", () => {
+  test("a markRead for a deleted conversation never stalls claimOutbox or blocks sends behind it", async () => {
+    const { t, as, c } = await setup();
+    const c2 = await t.run((ctx) => ctx.db.insert("comma_conversations", {
+      conversationKey: "dm:+15550002222", primaryChatGuid: "iMessage;-;+15550002222", chatGuids: ["iMessage;-;+15550002222"],
+      displayName: "Bob", isGroup: false, participants: [], lastMessageAt: 1, isSpam: false, hasGroupPhoto: false, updatedAt: 1,
+    }));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "mr-1", conversationId: c, payload: { kind: "markRead" } });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "send-2", conversationId: c2, payload: { kind: "send", text: "still goes" } });
+    await t.run((ctx) => ctx.db.delete(c));
+    const first = await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now(), leaseMs: 1000, limit: 1, lane: "imessage" });
+    expect(first.map((row) => row.clientKey)).toEqual(["mr-1"]);
+    const second = await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now(), leaseMs: 1000, limit: 1, lane: "imessage" });
+    expect(second.map((row) => row.clientKey)).toEqual(["send-2"]);
+  });
+
+  test("cancelSend removes the pending bubble on Slack as well as iMessage", async () => {
+    vi.useFakeTimers();
+    const { t, as } = await setup();
+    const accountId = await t.run((ctx) => ctx.db.insert("comma_accounts", {
+      platform: "slack", externalId: "T1:U1", label: "Work", selfHandles: ["slack:U1"], health: "ok", createdAt: 1,
+    }));
+    const sc = await t.run((ctx) => ctx.db.insert("comma_conversations", {
+      platform: "slack", accountId, conversationKey: "dm:D1", kind: "dm", slack: { channel: "D1" },
+      displayName: "Sam", isGroup: false, participants: [{ address: "slack:U2", name: "Sam" }], lastMessageAt: 1, isSpam: false, updatedAt: 1,
+      lastMessage: { guid: "slack-earlier", text: "hey", dateCreated: 1, isFromMe: false, senderName: "Sam", hasAttachments: false },
+    }));
+    await t.run((ctx) => ctx.db.insert("comma_messages", {
+      platform: "slack", accountId, guid: "slack-earlier", conversationId: sc, dateCreated: 1, isFromMe: false, text: "hey",
+      edited: false, retracted: false, isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 1,
+    }));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "sk-1", conversationId: sc, payload: { kind: "send", text: "reply" } });
+    const [claim] = await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now(), leaseMs: 1000, limit: 1, lane: "slack" });
+    await t.mutation(internal.comma.outbox.completeOutbox, { clientKey: "sk-1", claimToken: claim!.claimToken!, status: "failed", error: "nope" });
+    expect(await as.mutation(api.comma.pendingSends.cancelSend, { clientKey: "sk-1" })).toBe(true);
+    const bubbles = await t.run((ctx) => ctx.db.query("comma_messages").withIndex("by_conversation_date", (q) => q.eq("conversationId", sc)).collect());
+    expect(bubbles.map((m) => m.guid)).toEqual(["slack-earlier"]);
+    expect((await t.run((ctx) => ctx.db.get(sc)))?.lastMessage?.guid).toBe("slack-earlier");
+  });
+
+  test("retrySend refuses a second retry from another device while the first retry is active or sent, but allows retrying after a failed retry", async () => {
+    const { t, as, c } = await setup();
+    await send(as, c);
+    await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now() + NOT_SENT_AFTER_MS, leaseMs: 1000, limit: 10, lane: "imessage" });
+    const r1 = await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k2" });
+    const dup = await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k3" });
+    expect(dup).toBe(r1);
+    expect((await state(t)).outbox).toEqual([["k", "failed"], ["k2", "pending"]]);
+
+    // If k2 also fails, a later retry is allowed and replaces it.
+    const [claim2] = await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now(), leaseMs: 1000, limit: 10, lane: "imessage" });
+    await t.mutation(internal.comma.outbox.completeOutbox, { clientKey: "k2", claimToken: claim2!.claimToken!, status: "failed", error: "again" });
+    const r3 = await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k4" });
+    expect(r3).not.toBe(r1);
+    expect((await state(t)).outbox.map(([key]) => key)).toEqual(["k", "k2", "k4"]);
+  });
+
+  test("a failed or expired send stamps sendState onto conversation.lastMessage so it stops looking like Waiting", async () => {
+    const { t, as, c } = await setup();
+    await send(as, c);
+    expect((await t.run((ctx) => ctx.db.get(c)))?.lastMessage?.sendState).toBe("queued");
+    await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now() + NOT_SENT_AFTER_MS, leaseMs: 1000, limit: 10, lane: "imessage" });
+    expect((await t.run((ctx) => ctx.db.get(c)))?.lastMessage?.sendState).toBe("notSent");
+  });
+
+  test("a send replayed after a dropped connection past the deadline is refused, while an already-queued key stays idempotent", async () => {
+    const { as, c } = await setup();
+    await expect(as.mutation(api.comma.outbox.enqueue, {
+      clientKey: "stale-1", conversationId: c, clientSentAt: Date.now() - NOT_SENT_AFTER_MS - 1_000,
+      payload: { kind: "send", text: "hours later" },
+    })).rejects.toThrow(NOT_SENT_ERROR);
+
+    const id = await as.mutation(api.comma.outbox.enqueue, {
+      clientKey: "fresh-1", conversationId: c, clientSentAt: Date.now(),
+      payload: { kind: "send", text: "on time" },
+    });
+    expect(await as.mutation(api.comma.outbox.enqueue, {
+      clientKey: "fresh-1", conversationId: c, clientSentAt: Date.now() - NOT_SENT_AFTER_MS - 1_000,
+      payload: { kind: "send", text: "on time" },
+    })).toBe(id);
+  });
+
+  test("editing an agent email draft before sending still clears the draft and settles its agent chat", async () => {
+    vi.useFakeTimers();
+    const { t, as } = await setup();
+    const accountId = await t.run((ctx) => ctx.db.insert("comma_accounts", {
+      platform: "gmail", externalId: "m@auf.test", label: "m@auf.test", selfHandles: ["m@auf.test"], health: "ok", createdAt: 1,
+    }));
+    const ec = await t.run((ctx) => ctx.db.insert("comma_conversations", {
+      platform: "gmail", accountId, conversationKey: "gmail:t1", kind: "emailThread", isGroup: true, unlisted: true,
+      gmail: { threadId: "t1", subject: "Doors", inInbox: true, bulk: false },
+      displayName: "Doors", participants: [{ address: "sam@x.co", name: "Sam" }], lastMessageAt: 1, isSpam: false, updatedAt: 1,
+    }));
+    const chatId = await t.run((ctx) => ctx.db.insert("comma_agent_chats", {
+      conversationId: ec, title: "Draft reply", state: "idle", model: "claude-opus-5-6", effort: "medium", awaitingApproval: false,
+      createdAt: 1, updatedAt: 1,
+    }));
+    await t.run((ctx) => ctx.db.insert("comma_drafts", {
+      conversationId: ec, text: "Original agent reply", source: "agent", agentChatId: chatId, updatedAt: 1,
+    }));
+    await as.mutation(api.comma.outbox.enqueue, {
+      clientKey: "em-1", conversationId: ec,
+      payload: { kind: "send", text: "Edited by Milad", replyToGuid: "m1", email: { to: ["sam@x.co"], cc: [], subject: "Re: Doors" } },
+    });
+    const remaining = await t.run((ctx) => ctx.db.query("comma_drafts").withIndex("by_conversationId", (q) => q.eq("conversationId", ec)).unique());
+    expect(remaining).toBeNull();
+    expect((await t.run((ctx) => ctx.db.get(chatId)))?.settledAt).toBeDefined();
+  });
+
+  test("readConversation caps readAt at lastMessageAt so a late message dated before the tap still counts as unread", async () => {
+    const { t, as, c } = await setup();
+    await as.mutation(api.comma.triage.markRead, { conversationId: c, at: Date.now() });
+    const row = await t.run((ctx) => ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", c)).unique());
+    expect(row?.readAt).toBe(1);
+  });
+
+  test("a refused upload can be linked to a retry command, and repeated recordUpload stays idempotent", async () => {
+    vi.useFakeTimers();
+    const { t, as, c } = await setup();
+    const storageId = await t.run((ctx) => ctx.storage.store(new Blob(["img"], { type: "image/jpeg" })));
+    await t.mutation(internal.comma.drafts.recordUpload, { storageId, filename: "a.jpg", mimeType: "image/jpeg" });
+    await t.mutation(internal.comma.drafts.recordUpload, { storageId, filename: "a.jpg", mimeType: "image/jpeg" });
+    const uploads = await t.run((ctx) => ctx.db.query("comma_uploads").withIndex("by_storageId", (q) => q.eq("storageId", storageId)).collect());
+    expect(uploads).toHaveLength(1);
+
+    const cmd1 = await as.mutation(api.comma.outbox.enqueue, {
+      clientKey: "att-1", conversationId: c,
+      payload: { kind: "sendAttachment", storageId, filename: "a.jpg", mimeType: "image/jpeg", isAudioMessage: false },
+    });
+    const [claim1] = await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now(), leaseMs: 1000, limit: 1, lane: "imessage" });
+    await t.mutation(internal.comma.media.bridgeMedia, { request: { kind: "upload", commandId: cmd1, storageId } });
+    await t.mutation(internal.comma.outbox.completeOutbox, { clientKey: "att-1", claimToken: claim1!.claimToken!, status: "failed", error: "bb refused" });
+
+    const cmd2 = await as.mutation(api.comma.outbox.enqueue, {
+      clientKey: "att-2", conversationId: c,
+      payload: { kind: "sendAttachment", storageId, filename: "a.jpg", mimeType: "image/jpeg", isAudioMessage: false },
+    });
+    const url = await t.mutation(internal.comma.media.bridgeMedia, { request: { kind: "upload", commandId: cmd2, storageId } });
+    expect(typeof url).toBe("string");
+  });
+});

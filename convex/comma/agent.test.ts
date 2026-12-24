@@ -117,6 +117,13 @@ describe("client functions", () => {
     expect(await t.run((ctx) => ctx.db.get(chatId))).toMatchObject({ state: "pending" });
   });
 
+  test("agentRequestSend trims stray surrounding whitespace so approval does not fail outbound verification", async () => {
+    const { t, conversationId, ask, items } = await setup();
+    const chatId = await ask("k-trim");
+    await t.mutation(internal.comma.agent.agentRequestSend, { chatId, conversationId, itemKey: "sr-1", text: "On my way\n" });
+    expect((await items(chatId)).find(({ key }) => key === "sr-1")?.entry).toMatchObject({ kind: "send_request", text: "On my way" });
+  });
+
   test("ask takes recorded uploads, shows their metadata, and refuses one that was never recorded", async () => {
     const { t, as, conversationId, commands, items } = await setup();
     const storageId = await upload(t, "menu.png");

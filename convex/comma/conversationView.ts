@@ -5,7 +5,9 @@ import {
   conversationFields,
   gmailThreadFields,
   laterView,
+  pendingSendState,
   type CommaConversationKind,
+  type CommaPendingSendState,
   type CommaPlatform,
 } from "../schema/comma/validators";
 
@@ -44,6 +46,8 @@ export const conversationLastMessageView = v.object({
   hasAttachments: v.optional(v.literal(true)),
   /** Omitted when false. */
   mentionsMe: v.optional(v.literal(true)),
+  /** Present when the preview is a pending or failed send. */
+  sendState: v.optional(pendingSendState),
 });
 
 export const conversationView = v.object({
@@ -134,6 +138,7 @@ export interface CompactConversationInput {
     senderName: string | null;
     hasAttachments: boolean;
     mentionsMe?: boolean;
+    sendState?: CommaPendingSendState;
   };
   isSpam: boolean;
   hasGroupPhoto?: boolean;
@@ -172,6 +177,7 @@ export function compactConversationView(input: CompactConversationInput): Conver
           ...(!omitSender && lm.senderName !== null ? { senderName: lm.senderName } : {}),
           ...(lm.hasAttachments ? { hasAttachments: true as const } : {}),
           ...(lm.mentionsMe ? { mentionsMe: true as const } : {}),
+          ...(lm.sendState ? { sendState: lm.sendState } : {}),
         };
       })()
     : undefined;
