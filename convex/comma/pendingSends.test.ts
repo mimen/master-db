@@ -344,4 +344,26 @@ describe("outbox and send integrity regressions", () => {
     const url = await t.mutation(internal.comma.media.bridgeMedia, { request: { kind: "upload", commandId: cmd2, storageId } });
     expect(typeof url).toBe("string");
   });
+
+  test("retrySend refuses an unknown Slack send while its verification window is active, and allows it afterwards", async () => {
+    vi.useFakeTimers();
+    const { t, as } = await setup();
+    const accountId = await t.run((ctx) => ctx.db.insert("comma_accounts", {
+      platform: "slack", externalId: "T1", label: "AUF", selfHandles: ["slack:U1"], health: "ok", createdAt: 1,
+    }));
+    const sc = await t.run((ctx) => ctx.db.insert("comma_conversations", {
+      platform: "slack", accountId, conversationKey: "dm:D1", kind: "dm", slack: { channel: "D1" },
+      displayName: "Sam", isGroup: false, participants: [{ address: "slack:U2", name: "Sam" }], lastMessageAt: 1, isSpam: false, updatedAt: 1,
+    }));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "sk-unk", conversationId: sc, payload: { kind: "send", text: "checking" } });
+    const [claim] = await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now(), leaseMs: 1000, limit: 1, lane: "slack" });
+    await t.mutation(internal.comma.outbox.completeOutbox, { clientKey: "sk-unk", claimToken: claim!.claimToken!, status: "unknown", error: "timeout" });
+
+    await expect(as.mutation(api.comma.pendingSends.retrySend, { clientKey: "sk-unk", retryKey: "sk-retry" }))
+      .rejects.toThrow("Still checking whether this send went through");
+
+    vi.advanceTimersByTime(2 * 60_000 + 20_000);
+    const id = await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "sk-unk", retryKey: "sk-retry" });
+    expect(id).toBeDefined();
+  });
 });

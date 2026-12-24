@@ -206,3 +206,15 @@ test("FaceTime creates and sends the link and returns the message", async () => 
   spyOn(h.bb, "sendText").mockRejectedValue(new Error("socket closed"));
   await expect(messagingHandlers.createFaceTimeLink.execute(h.context)).rejects.toBeInstanceOf(UnknownSendError);
 });
+
+test("markRead skips BlueBubbles when an inbound message arrived after the read was queued", async () => {
+  const h = harness();
+  await h.writer.refreshChats();
+  const markRead = spyOn(h.commands, "markRead");
+  const context = { ...h.context, row: { ...h.context.row, createdAt: 10_000 } };
+  await h.writer.postMessages([
+    { guid: "late-in", originalROWID: 99, text: "just arrived", dateCreated: 15_000, isFromMe: false, chats: [{ guid: CHAT }] },
+  ]);
+  expect(await messagingHandlers.markRead.execute(context)).toEqual({ kind: "markRead", ok: true });
+  expect(markRead).not.toHaveBeenCalled();
+});

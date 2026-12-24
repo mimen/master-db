@@ -500,6 +500,26 @@ describe("archive from Comma", () => {
     const split = (await t.run((ctx) => ctx.db.query("comma_conversations").collect())).find((row) => row.accountId === accountId && row.gmail?.threadId === "t-split");
     expect(split).toMatchObject({ gmail: { threadId: "t-split" }, lastMessage: { guid: "sent-split", isFromMe: true } });
   });
+
+  test("replies from the mailbox alias addressed on the parent email when it is in selfHandles", async () => {
+    const ALIAS = "bookings@auf.test";
+    const { t, as, accountId, conversationId } = await connected();
+    await t.run((ctx) => ctx.db.patch(accountId, { selfHandles: [MAILBOX, ALIAS] }));
+    google.on("GET", /\/users\/me\/settings\/sendAs$/, () => ({
+      body: { sendAs: [{ sendAsEmail: MAILBOX, displayName: "Milad" }, { sendAsEmail: ALIAS, displayName: "AUF Bookings" }] },
+    }));
+    google.deliver({
+      id: "m-alias", threadId: "t-doors", labelIds: ["INBOX"], internalDate: Date.now(), text: "Booking inquiry",
+      headers: { From: `Sam Lee <${SAM}>`, To: ALIAS, Subject: "Re: Doors", "Message-ID": "<sam-alias@venue.test>" },
+    });
+    await as.mutation(api.comma.outbox.enqueue, {
+      clientKey: "alias-reply-1", conversationId,
+      payload: { kind: "send", text: "Available!", replyToGuid: "m-alias", email: { to: [SAM], cc: [], subject: "Re: Doors" } },
+    });
+    await settle(t);
+    const { headers } = parseRfc822(google.sent[0]!.raw);
+    expect(headers.From).toBe(`"AUF Bookings" <${ALIAS}>`);
+  });
 });
 
 describe("two mailboxes", () => {

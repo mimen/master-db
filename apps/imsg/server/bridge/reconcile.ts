@@ -16,6 +16,7 @@ export const CHATDB_SNAPSHOT_SQL =
 export class ReconcileBridge {
   cursor: number;
   lastReconcileAt: number | null = null;
+  consecutiveFailures = 0;
   private target: string;
   private chatDb: Database | null = null;
   private work: RetryWork;
@@ -46,7 +47,8 @@ export class ReconcileBridge {
     }
     const now = options.now ?? Date.now;
     this.work = new RetryWork("reconcile", () => writer.exclusive(async () => {
-      await writer.refreshChats();
+      try {
+        await writer.refreshChats();
       const latest = bbValue(await writer.deps.bb.queryMessages({ limit: 1, offset: 0, highestRowid: true }))[0];
       if (latest) sourceVersion(latest);
       // Read inventory and MAX(ROWID) in one SQLite statement so max can never advance past a row missing from inventory.
@@ -98,6 +100,11 @@ export class ReconcileBridge {
       const at = now();
       await writer.deps.ingest.post("sync", { key: "continuous", cursor: String(this.cursor), lastReconcileAt: at });
       this.lastReconcileAt = at;
+      this.consecutiveFailures = 0;
+      } catch (error) {
+        this.consecutiveFailures += 1;
+        throw error;
+      }
     }));
     let connected = false;
     this.unsubscribe = writer.deps.bb.onEvent((event) => {

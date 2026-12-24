@@ -175,6 +175,26 @@ describe("a scheduled email", () => {
     expect(await listed()).toMatchObject([{ _id: id, status: "failed", error: "Conversation not found" }]);
     expect(google.sent).toEqual([]);
   });
+
+  test("editing a failed scheduled send after an outbox failure mints a fresh clientKey and sends instead of dropping it", async () => {
+    const { t, as, schedule, conversationId } = await connected();
+    const firstAt = Date.now() + HOUR;
+    const id = await schedule("first try", firstAt);
+    // Simulate a prior failed outbox row already occupying scheduled-<id> while the scheduled row stayed failed.
+    await t.run(async (ctx) => {
+      await ctx.db.insert("comma_outbox", {
+        clientKey: `scheduled-${id}`, lane: "gmail", conversationId,
+        payload: { kind: "send", text: "first try", replyToGuid: "m1", email: { to: [SAM], cc: [], subject: "Re: Doors" } },
+        status: "failed", error: "temporary failure", attempts: 1, createdAt: Date.now(), updatedAt: Date.now(),
+      });
+      await ctx.db.patch(id, { status: "failed", error: "temporary failure" });
+    });
+    const nextAt = firstAt + HOUR;
+    await as.mutation(api.comma.scheduledSends.edit, { scheduledId: id, text: "edited retry", sendAt: nextAt });
+    await settle(t);
+    expect(google.sent).toHaveLength(1);
+    expect(parseRfc822(google.sent[0]!.raw).parts["text/plain"]).toBe("edited retry");
+  });
 });
 
 describe("what Comma refuses to schedule", () => {
