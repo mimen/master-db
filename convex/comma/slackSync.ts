@@ -637,6 +637,7 @@ export const pruneEvents = internalMutation({
   handler: async (ctx) => {
     const old = await ctx.db.query("comma_slack_events").withIndex("by_receivedAt", (q) => q.lt("receivedAt", Date.now() - EVENT_ID_TTL_MS)).take(500);
     for (const row of old) await ctx.db.delete(row._id);
+    if (old.length === 500) await ctx.scheduler.runAfter(0, internal.comma.slackSync.pruneEvents, {});
     return null;
   },
 });
@@ -650,82 +651,95 @@ export const backstop = internalAction({
   returns: v.null(),
   handler: async (ctx) => {
     await ctx.runMutation(internal.comma.slackSync.pruneEvents, {});
+    const failures: unknown[] = [];
     for (const { accountId, since, refs, skip, knownDms } of await ctx.runQuery(internal.comma.slackSync.backstopTargets, {})) {
-      const token = await slackToken(ctx, accountId);
-      if (!token) continue;
-      const startedAt = Date.now();
-      const oldest = (since / 1000).toFixed(6);
-      const skipped = new Set(skip);
-      const allRefs: { ref: SlackConversationRef; members?: string[] }[] = refs
-        .filter((ref) => !skipped.has(refSkipKey(ref)))
-        .map((ref) => ({ ref }));
-      const dmIds: string[] = [];
-      const listedDms: { id: string; type: "im" | "mpim"; user?: string }[] = [];
-      // Discover any brand-new DMs or group DMs whose initial webhook event failed.
       try {
-        let dmCursor: string | undefined;
-        do {
-          const listed = await slackApi<{ channels?: { id: string; is_im?: boolean; is_mpim?: boolean; user?: string }[] } & Cursored>(
-            "users.conversations", { types: "im,mpim", exclude_archived: true, limit: 200, cursor: dmCursor }, token);
-          for (const ch of listed.channels ?? []) {
-            if (!ch.is_im && !ch.is_mpim) continue;
-            dmIds.push(ch.id);
-            listedDms.push({ id: ch.id, type: ch.is_im ? "im" : "mpim", ...(ch.user ? { user: ch.user } : {}) });
-          }
-          dmCursor = nextCursor(listed);
-        } while (dmCursor);
-      } catch (error) {
-        if (!(error instanceof SlackApiError && !TRANSIENT_SLACK_CODES.has(error.code) && !error.code.startsWith("http_5"))) throw error;
-      }
-      const inRefs = new Set(allRefs.filter(({ ref }) => ref.type === "im" || ref.type === "mpim").map(({ ref }) => ref.channel));
-      const newDmSet = knownDms
-        ? new Set(listedDms.map((dm) => dm.id).filter((id) => !knownDms.includes(id) && !inRefs.has(id)))
-        : listedDms.length
-          ? new Set(await ctx.runQuery(internal.comma.slackSync.unheldDms, {
-              accountId,
-              candidates: listedDms.filter((dm) => !inRefs.has(dm.id)).map(({ id, type }) => ({ id, type })),
-            }))
-          : new Set<string>();
-      for (const dm of listedDms) {
-        if (!newDmSet.has(dm.id)) continue;
-        if (dm.type === "im") allRefs.push({ ref: { type: "im", channel: dm.id }, ...(dm.user ? { members: [dm.user] } : {}) });
-        else allRefs.push({ ref: { type: "mpim", channel: dm.id } });
-      }
-      const seenThreads = new Set(allRefs.flatMap(({ ref }) => ref.type === "thread" ? [`${ref.channel}:${ref.threadTs}`] : []));
-      const extraThreads: Extract<SlackConversationRef, { type: "thread" }>[] = [];
-      for (const { ref, members } of allRefs) {
-        let cursor: string | undefined;
-        let pages = 0;
-        do {
-          const result = await orSkip(() => ref.type === "thread"
-            ? page("conversations.replies", { channel: ref.channel, ts: ref.threadTs, oldest, cursor }, token)
-            : page("conversations.history", { channel: ref.channel, oldest, cursor }, token), { messages: [], raw: [], cursor: undefined });
-          if (result.messages.length) {
-            const info = !members && ref.type === "mpim" && newDmSet.has(ref.channel)
-              ? await orSkip(() => channelInfo(token, ref.channel), {}) : {};
-            await ingest(ctx, token, accountId, [{ ref, ...info, ...(members ? { members } : {}), messages: result.messages }]);
-          }
-          if (ref.type !== "thread") {
-            for (const raw of result.raw) {
-              const root = raw as { ts?: string; reply_count?: number; latest_reply?: string };
-              const key = root.ts ? `${ref.channel}:${root.ts}` : "";
-              if (root.ts && root.reply_count && (!root.latest_reply || Number(root.latest_reply) * 1000 >= since) && !seenThreads.has(key)) {
-                seenThreads.add(key);
-                extraThreads.push({ type: "thread", channel: ref.channel, threadTs: root.ts });
+        const token = await slackToken(ctx, accountId);
+        if (!token) continue;
+        const startedAt = Date.now();
+        const oldest = (since / 1000).toFixed(6);
+        const skipped = new Set(skip);
+        const allRefs: { ref: SlackConversationRef; members?: string[] }[] = refs
+          .filter((ref) => !skipped.has(refSkipKey(ref)))
+          .map((ref) => ({ ref }));
+        const dmIds: string[] = [];
+        const listedDms: { id: string; type: "im" | "mpim"; user?: string }[] = [];
+        // Discover any brand-new DMs or group DMs whose initial webhook event failed.
+        try {
+          let dmCursor: string | undefined;
+          do {
+            const listed = await slackApi<{ channels?: { id: string; is_im?: boolean; is_mpim?: boolean; user?: string }[] } & Cursored>(
+              "users.conversations", { types: "im,mpim", exclude_archived: true, limit: 200, cursor: dmCursor }, token);
+            for (const ch of listed.channels ?? []) {
+              if (!ch.is_im && !ch.is_mpim) continue;
+              dmIds.push(ch.id);
+              listedDms.push({ id: ch.id, type: ch.is_im ? "im" : "mpim", ...(ch.user ? { user: ch.user } : {}) });
+            }
+            dmCursor = nextCursor(listed);
+          } while (dmCursor);
+        } catch (error) {
+          if (!(error instanceof SlackApiError && !TRANSIENT_SLACK_CODES.has(error.code) && !error.code.startsWith("http_5"))) throw error;
+        }
+        const inRefs = new Set(allRefs.filter(({ ref }) => ref.type === "im" || ref.type === "mpim").map(({ ref }) => ref.channel));
+        const newDmSet = knownDms
+          ? new Set(listedDms.map((dm) => dm.id).filter((id) => !knownDms.includes(id) && !inRefs.has(id)))
+          : listedDms.length
+            ? new Set(await ctx.runQuery(internal.comma.slackSync.unheldDms, {
+                accountId,
+                candidates: listedDms.filter((dm) => !inRefs.has(dm.id)).map(({ id, type }) => ({ id, type })),
+              }))
+            : new Set<string>();
+        for (const dm of listedDms) {
+          if (!newDmSet.has(dm.id)) continue;
+          if (dm.type === "im") allRefs.push({ ref: { type: "im", channel: dm.id }, ...(dm.user ? { members: [dm.user] } : {}) });
+          else allRefs.push({ ref: { type: "mpim", channel: dm.id } });
+        }
+        const seenThreads = new Set(allRefs.flatMap(({ ref }) => ref.type === "thread" ? [`${ref.channel}:${ref.threadTs}`] : []));
+        const extraThreads: Extract<SlackConversationRef, { type: "thread" }>[] = [];
+        for (const { ref, members } of allRefs) {
+          let cursor: string | undefined;
+          let pages = 0;
+          do {
+            const result = await orSkip(() => ref.type === "thread"
+              ? page("conversations.replies", { channel: ref.channel, ts: ref.threadTs, oldest, cursor }, token)
+              : page("conversations.history", { channel: ref.channel, oldest, cursor }, token), { messages: [], raw: [], cursor: undefined });
+            if (result.messages.length) {
+              const info = !members && ref.type === "mpim" && newDmSet.has(ref.channel)
+                ? await orSkip(() => channelInfo(token, ref.channel), {}) : {};
+              await ingest(ctx, token, accountId, [{ ref, ...info, ...(members ? { members } : {}), messages: result.messages }]);
+            }
+            if (ref.type !== "thread") {
+              for (const raw of result.raw) {
+                const root = raw as { ts?: string; reply_count?: number; latest_reply?: string };
+                const key = root.ts ? `${ref.channel}:${root.ts}` : "";
+                if (root.ts && root.reply_count && (!root.latest_reply || Number(root.latest_reply) * 1000 >= since) && !seenThreads.has(key)) {
+                  seenThreads.add(key);
+                  extraThreads.push({ type: "thread", channel: ref.channel, threadTs: root.ts });
+                }
               }
             }
-          }
-          cursor = result.cursor;
-          pages++;
-        } while (cursor && pages < 5);
+            cursor = result.cursor;
+            pages++;
+          } while (cursor && pages < 5);
+        }
+        for (const threadRef of extraThreads) {
+          let cursor: string | undefined;
+          let pages = 0;
+          do {
+            const result = await orSkip(() => page("conversations.replies", { channel: threadRef.channel, ts: threadRef.threadTs, oldest, cursor }, token),
+              { messages: [], raw: [], cursor: undefined });
+            if (result.messages.length) await ingest(ctx, token, accountId, [{ ref: threadRef, messages: result.messages }]);
+            cursor = result.cursor;
+            pages++;
+          } while (cursor && pages < 5);
+        }
+        await ctx.runMutation(internal.comma.slackSync.finishBackstop, { accountId, at: startedAt, ...(dmIds.length ? { knownDms: dmIds } : {}) });
+      } catch (error) {
+        failures.push(error);
       }
-      for (const threadRef of extraThreads) {
-        const result = await orSkip(() => page("conversations.replies", { channel: threadRef.channel, ts: threadRef.threadTs, oldest }, token),
-          { messages: [], raw: [], cursor: undefined });
-        if (result.messages.length) await ingest(ctx, token, accountId, [{ ref: threadRef, messages: result.messages }]);
-      }
-      await ctx.runMutation(internal.comma.slackSync.finishBackstop, { accountId, at: startedAt, ...(dmIds.length ? { knownDms: dmIds } : {}) });
     }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) throw new AggregateError(failures, `${failures.length} Slack account(s) failed, first: ${String(failures[0])}`);
     return null;
   },
 });

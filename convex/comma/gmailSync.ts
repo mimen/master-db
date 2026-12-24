@@ -512,12 +512,21 @@ export const saveBackfill = internalMutation({
   },
 });
 
+const INBOX_PAGE = 500;
+
 export const inboxThreads = internalQuery({
-  args: { accountId: v.id("comma_accounts") },
-  returns: v.array(v.string()),
-  handler: async (ctx, { accountId }) => (await ctx.db.query("comma_conversations")
-    .withIndex("by_gmailInbox_lastMessageAt", (q) => q.eq("gmail.inInbox", true)).collect())
-    .flatMap((row) => row.accountId === accountId && row.gmail ? [row.gmail.threadId] : []),
+  args: { accountId: v.id("comma_accounts"), cursor: v.union(v.string(), v.null()) },
+  returns: v.object({ threadIds: v.array(v.string()), cursor: v.string(), done: v.boolean() }),
+  handler: async (ctx, { accountId, cursor }) => {
+    const page = await ctx.db.query("comma_conversations")
+      .withIndex("by_gmailInbox_lastMessageAt", (q) => q.eq("gmail.inInbox", true))
+      .paginate({ numItems: INBOX_PAGE, cursor });
+    return {
+      threadIds: page.page.flatMap((row) => row.accountId === accountId && row.gmail ? [row.gmail.threadId] : []),
+      cursor: page.continueCursor,
+      done: page.isDone,
+    };
+  },
 });
 
 type ThreadList = { threads?: { id: string }[]; nextPageToken?: string };
@@ -533,7 +542,17 @@ async function leftInbox(ctx: ActionCtx, token: string, accountId: Id<"comma_acc
     for (const thread of page.threads ?? []) listed.add(thread.id);
     pageToken = page.nextPageToken;
   } while (pageToken);
-  return (await ctx.runQuery(internal.comma.gmailSync.inboxThreads, { accountId })).filter((threadId) => !listed.has(threadId));
+  const departed: string[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const page: { threadIds: string[]; cursor: string; done: boolean } = await ctx.runQuery(internal.comma.gmailSync.inboxThreads, { accountId, cursor });
+    for (const threadId of page.threadIds) {
+      if (!listed.has(threadId)) departed.push(threadId);
+    }
+    if (page.done) break;
+    cursor = page.cursor;
+  }
+  return departed;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 
 import { internalMutation, internalQuery } from "../_generated/server";
 import {
@@ -52,20 +52,28 @@ export const upsertItems = internalMutation({
       }
       // Absent optional keys stay out of the patch, so a sparser re-import
       // (or one without saved_at) keeps what is stored.
-      const { platform: _platform, platform_id: _id, media, ...fields } = item;
+      const { platform: _platform, platform_id: _id, media, links, collections, ...fields } = item;
       let nextMedia = media;
-      if (existing.media.some((m) => m.storage_id)) {
-        // Stored copies outlive expiring platform URLs; keep them and free
-        // any re-uploaded duplicates so storage does not leak.
+      if (media.length === 0 && existing.media.length > 0) {
         nextMedia = existing.media;
-        const kept = new Set(existing.media.map((m) => m.storage_id));
-        for (const m of media) {
-          if (m.storage_id && !kept.has(m.storage_id)) {
-            await ctx.storage.delete(m.storage_id);
-          }
-        }
+      } else if (existing.media.some((m) => m.storage_id)) {
+        // Stored copies outlive expiring platform URLs; keep stored slots while
+        // allowing partial backfills of matching length to fill missing slots.
+        nextMedia = media.length === existing.media.length
+          ? existing.media.map((prev, i) => (prev.storage_id ? prev : media[i]!))
+          : existing.media;
       }
-      await ctx.db.patch(existing._id, { ...fields, media: nextMedia });
+      const kept = new Set(nextMedia.flatMap((m) => (m.storage_id ? [m.storage_id] : [])));
+      const orphanStorageIds = new Set(media.flatMap((m) => (m.storage_id && !kept.has(m.storage_id) ? [m.storage_id] : [])));
+      for (const storageId of orphanStorageIds) {
+        await ctx.storage.delete(storageId);
+      }
+      await ctx.db.patch(existing._id, {
+        ...fields,
+        media: nextMedia,
+        ...(links.length > 0 || existing.links.length === 0 ? { links } : {}),
+        ...(collections.length > 0 || existing.collections.length === 0 ? { collections } : {}),
+      });
       if (raw !== undefined) {
         const stored = await ctx.db
           .query("saved_item_raw")
@@ -119,11 +127,13 @@ export const listUntriaged = internalQuery({
     }),
   ),
   handler: async (ctx, { limit }) => {
+    if (!Number.isFinite(limit) || limit < 0) throw new ConvexError("limit must be a non-negative finite number");
+    const capped = Math.min(Math.floor(limit), 500);
     const rows = await ctx.db
       .query("saved_items")
       .withIndex("by_status_and_triaged_at", (q) => q.eq("status", "new").eq("triaged_at", undefined))
       .order("desc")
-      .take(limit);
+      .take(capped);
     return rows.map((row) => ({
       platform: row.platform,
       platform_id: row.platform_id,

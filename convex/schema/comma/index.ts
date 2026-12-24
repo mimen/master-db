@@ -43,10 +43,8 @@ export const comma_conversations = defineTable(conversationFields)
   .index("by_platform_account_lastMessageAt", ["platform", "accountId", "lastMessageAt"])
   /** The Messages list: every conversation it can show, newest first. */
   .index("by_unlisted_lastMessageAt", ["unlisted", "lastMessageAt"])
-  .index("by_kind_lastMessageAt", ["kind", "lastMessageAt"])
   /** The Mail workspace's list: email threads in the inbox, newest first. */
   .index("by_gmailInbox_lastMessageAt", ["gmail.inInbox", "lastMessageAt"])
-  .index("by_primaryChatGuid", ["primaryChatGuid"])
   .index("by_unreadCount", ["unread.count"]);
 
 export const comma_chat_aliases = defineTable(chatAliasFields)
@@ -115,7 +113,7 @@ export const comma_sync_state = defineTable(syncStateFields).index("by_key", ["k
 export const comma_presence = defineTable(presenceFields).index("by_conversationId", ["conversationId"]);
 export const comma_bridge_state = defineTable(v.union(v.object(executorStatusFields), v.object(legacyBridgeStateFields), v.object(agentBridgeStateFields)))
   .index("by_key", ["key"]);
-export const comma_uploads = defineTable(uploadFields).index("by_storageId", ["storageId"]).index("by_commandId", ["commandId"]);
+export const comma_uploads = defineTable(uploadFields).index("by_storageId", ["storageId"]);
 
 export const comma_agent_chats = defineTable(agentChatFields)
   .index("by_conversationId", ["conversationId"])

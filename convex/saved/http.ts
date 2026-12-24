@@ -1,7 +1,15 @@
+import { ConvexError } from "convex/values";
+
 import { internal } from "../_generated/api";
 import { httpAction, type ActionCtx } from "../_generated/server";
 import { constantTimeEqual } from "../_lib/constantTimeEqual";
 import { jsonResponse } from "../_lib/http";
+
+function isClientInputError(error: unknown): boolean {
+  if (error instanceof ConvexError) return true;
+  if (!(error instanceof Error)) return false;
+  return error.name === "ArgumentValidationError" || /\bArgumentValidationError\b|^Validator error:/i.test(error.message);
+}
 
 function checkSavedIngestAuth(request: Request): Response | null {
   const expected = process.env.SAVED_INGEST_SECRET;
@@ -38,7 +46,8 @@ function savedRoute(
     try {
       return jsonResponse({ ok: true, ...(await run(ctx, body as never)) });
     } catch (error) {
-      return jsonResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
+      const status = isClientInputError(error) ? 400 : 500;
+      return jsonResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }, status);
     }
   });
 }

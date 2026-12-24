@@ -78,7 +78,7 @@ export const gallery = query({
     const items = [];
     const seen = new Set<string>();
     for await (const message of ctx.db.query("comma_messages").withIndex("by_conversation_date", (q) => q.eq("conversationId", conversationId)).order("desc")) {
-      if (isAssociated(message) || message.retracted) continue;
+      if (isAssociated(message) || message.retracted || !message.attachmentGuids.length) continue;
       const attachments = await ctx.db.query("comma_attachments").withIndex("by_messageGuid", (q) => q.eq("messageGuid", message.guid)).collect();
       const visible = visibleGuids(attachments);
       for (const attachment of attachments) {
