@@ -4,6 +4,7 @@ import { version as convexVersion } from "convex";
 
 import { Palette } from "../src/constants/tokens";
 import { bootScript, convexSocketUrl } from "../src/lib/boot-handoff";
+import { collectPrecacheUrls, renderServiceWorker, swRegisterScript } from "./service-worker";
 
 interface ParsedMetroChunk {
   readonly defined: ReadonlySet<number>;
@@ -81,6 +82,38 @@ export async function deferAsyncCommonChunk(html: string, outputDirectory: strin
   return next;
 }
 
+/** The device copy's worker (src/device-copy/worker.ts), built apart from the page's own scripts. */
+export async function buildCopyWorker(outputDirectory: string): Promise<string> {
+  const built = await Bun.build({ entrypoints: [join(import.meta.dir, "../src/device-copy/worker.ts")], target: "browser", minify: true });
+  if (!built.success) throw new AggregateError(built.logs, "The device copy's worker didn't build");
+  const source = await built.outputs[0]!.text();
+  const href = `/_expo/static/js/web/copy-worker-${Bun.hash(source).toString(16)}.js`;
+  await Bun.write(join(outputDirectory, href), source);
+  return href;
+}
+
+const INLINE_CSS_MAX_BYTES = 8192;
+
+/**
+ * Inlines tiny exported CSS files (such as global-*.css, ~667 B) directly into index.html
+ * so cold loads never pay a render-blocking stylesheet round-trip before first paint.
+ */
+export async function inlineSmallStylesheets(html: string, outputDirectory: string): Promise<string> {
+  let next = html;
+  for (const match of [...html.matchAll(/<link\s+rel="stylesheet"\s+href="(\/_expo\/static\/css\/[^"]+\.css)"\s*\/?>/g)]) {
+    const tag = match[0];
+    const href = match[1]!;
+    const filePath = join(outputDirectory, href);
+    if (!existsSync(filePath)) continue;
+    const css = await Bun.file(filePath).text();
+    if (Buffer.byteLength(css, "utf8") > INLINE_CSS_MAX_BYTES) continue;
+    const escapedHref = href.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    next = next.replace(new RegExp(`<link\\s+rel="preload"\\s+href="${escapedHref}"\\s+as="style"\\s*/?>\\s*`), "");
+    next = next.replace(tag, () => `<style>${css}</style>`);
+  }
+  return next;
+}
+
 /**
  * Painted while #root is still empty. React's first commit fills #root and the
  * selector stops matching, so nothing has to remove it. Grounds read
@@ -101,7 +134,12 @@ export const LOADING_SHELL_CSS =
   "@media (prefers-reduced-motion:reduce){#root:empty::before{animation:none;opacity:.4}}";
 
 /** Injects PWA head tags + a zoom-lock viewport into the exported SPA shell. */
-export async function postExport(outputDirectory: string, webSha: string | undefined, convexUrl?: string): Promise<void> {
+export async function postExport(
+  outputDirectory: string,
+  webSha: string | undefined,
+  convexUrl?: string,
+  options?: { readonly serviceWorker?: boolean },
+): Promise<void> {
 const path = `${outputDirectory.replace(/\/$/, "")}/index.html`;
 let html = await Bun.file(path).text();
 
@@ -152,11 +190,24 @@ if (webSha && !html.includes('name="comma-web-sha"')) {
 if (convexUrl && !html.includes("__commaBoot")) {
   html = html.replace("<head>", `<head><script>${bootScript(convexSocketUrl(convexUrl, convexVersion))}</script>`);
 }
+// Named in the page, so a page and its worker are always from one build. The fixture has no Convex to copy.
+if (convexUrl && !html.includes("comma-copy-worker")) {
+  html = html.replace("</head>", `<meta name="comma-copy-worker" content="${await buildCopyWorker(outputDirectory)}"/></head>`);
+}
 if (!html.includes("manifest.webmanifest")) {
   html = html.replace("</head>", `${tags}</head>`);
 }
+const installServiceWorker = Boolean(options?.serviceWorker && webSha);
+if (installServiceWorker && !html.includes('register("/sw.js")')) {
+  html = html.replace("</head>", `<script>${swRegisterScript()}</script></head>`);
+}
+html = await inlineSmallStylesheets(html, outputDirectory);
 html = await deferAsyncCommonChunk(html, outputDirectory);
 await Bun.write(path, html);
+if (installServiceWorker && webSha) {
+  const urls = collectPrecacheUrls(outputDirectory);
+  await Bun.write(join(outputDirectory, "sw.js"), renderServiceWorker(webSha, urls));
+}
 console.log("PWA tags + zoom lock injected");
 }
 
@@ -164,6 +215,10 @@ if (import.meta.main) {
   const outputDirectory = process.argv[2]
     ?? new URL("../dist", import.meta.url).pathname;
   const webSha = process.env.EXPO_PUBLIC_IMSG_WEB_SHA;
+  const environment = process.env.EXPO_PUBLIC_IMSG_RELEASE_ENVIRONMENT;
   // Only release and preview builds stamp a SHA. The fixture build must not open production Convex.
-  await postExport(outputDirectory, webSha, webSha ? process.env.EXPO_PUBLIC_CONVEX_URL : undefined);
+  // Only production web exports install the service worker, never fixture, preview, dev, or iOS.
+  await postExport(outputDirectory, webSha, webSha ? process.env.EXPO_PUBLIC_CONVEX_URL : undefined, {
+    serviceWorker: environment === "production" && Boolean(webSha),
+  });
 }

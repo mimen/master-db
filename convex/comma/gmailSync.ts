@@ -20,8 +20,8 @@ import { gmailToken, pushTopic } from "./googleAuth";
 import { resurfaceOnMessages } from "./later";
 import { MODEL_TEXT_UNSET } from "./messageShape";
 import { refreshLastMessage } from "./pendingSends";
+import { personForNormalized } from "./personLookup";
 import { schedulePersonSummaries } from "./personSummaries";
-import { personForNormalized } from "./photos";
 import { logReplies, settleConversation, unsettleConversation } from "./triage";
 
 /**

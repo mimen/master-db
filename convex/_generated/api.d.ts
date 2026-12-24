@@ -439,7 +439,7 @@ export declare const api: {
       follow: FunctionReference<
         "query",
         "public",
-        { after?: Array<number> },
+        { after?: Array<number>; within?: { rows: number; shard: number } },
         {
           more: boolean;
           place: Array<number>;
@@ -462,6 +462,7 @@ export declare const api: {
           }>;
           urls: Record<string, string>;
           version: number;
+          within?: { rows: number; shard: number };
         }
       >;
     };

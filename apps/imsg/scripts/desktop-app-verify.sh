@@ -73,21 +73,44 @@ comma_release_lock() {
   fi
 }
 
+comma_canonical_path() {
+  local path="$1" dir base
+  dir="$(dirname "$path")"
+  base="$(basename "$path")"
+  if [ -d "$dir" ]; then
+    printf '%s/%s\n' "$(cd -P "$dir" && pwd)" "$base"
+  else
+    printf '%s\n' "$path"
+  fi
+}
+
+comma_refresh_launch_services() {
+  local app="$1"
+  local lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  [ -d "$app" ] || return 0
+  # Refresh bundle mtime and LaunchServices registration after renameatx_np swaps inodes at the same path.
+  touch "$app" 2>/dev/null || true
+  if [ "${COMMA_SKIP_LSREGISTER:-0}" != "1" ] && [ -x "$lsregister" ]; then
+    "$lsregister" -f "$app" >/dev/null 2>&1 || true
+  fi
+}
+
 comma_running_pids() {
-  local binary="$1" line pid command
+  local binary="$1" canonical_binary line pid command
   if [ -n "${COMMA_PROCESS_PROBE:-}" ]; then
     "$COMMA_PROCESS_PROBE" "$binary"
     return
   fi
+  canonical_binary="$(comma_canonical_path "$binary")"
   while IFS= read -r line; do
     if [[ "$line" =~ ^[[:space:]]*([0-9]+)[[:space:]]+(.*)$ ]]; then
       pid="${BASH_REMATCH[1]}"
       command="${BASH_REMATCH[2]}"
       case "$command" in
-        "$binary"|"$binary "*) printf '%s\n' "$pid" ;;
+        "$binary"|"$binary "*|"$canonical_binary"|"$canonical_binary "*) printf '%s\n' "$pid" ;;
       esac
     fi
-  done < <(/bin/ps -axo pid=,command=)
+  done < <(/bin/ps -axww -o pid=,command=)
 }
 
 comma_wait_for_exact_process() {
@@ -114,9 +137,16 @@ comma_wait_for_no_process() {
 }
 
 comma_process_stable() {
-  local binary="$1" pid="$2" seconds="$3"
+  local binary="$1" pid="$2" seconds="$3" after alive
   [ "$seconds" -le 0 ] || sleep "$seconds"
-  [ "$(comma_running_pids "$binary" 2>/dev/null || true)" = "$pid" ]
+  after="$(comma_running_pids "$binary" 2>/dev/null || true)"
+  if [ "$after" = "$pid" ]; then
+    return 0
+  fi
+  if kill -0 "$pid" 2>/dev/null; then alive="yes"; else alive="no"; fi
+  printf 'process stability check failed for %s: expected pid=%s (alive=%s), observed=[%s]\n' \
+    "$binary" "$pid" "$alive" "$(printf '%s' "$after" | tr '\n' ',')" >&2
+  return 1
 }
 
 comma_stop_processes() {

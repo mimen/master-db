@@ -3,7 +3,7 @@ import type { FilterBuilder, NamedTableInfo } from "convex/server";
 import type { DataModel, Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 
-import { soleAccountScope } from "./accounts";
+import { soleAccountScope } from "./accountScope";
 import { handleKey } from "./conversationIdentity";
 import { inScope, type AccountScope } from "./messageShape";
 

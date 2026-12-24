@@ -2,7 +2,7 @@ import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { CommaReaction, CommaReactionState } from "../schema/comma/validators";
 
-import { soleAccountScope } from "./accounts";
+import { soleAccountScope } from "./accountScope";
 import { currentKey, messageKey, reactionWrites, shownReactions } from "./reactions";
 
 /** Rows written before emoji keys were namespaced read with their current key, and a write converges them. */

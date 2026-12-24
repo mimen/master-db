@@ -118,6 +118,7 @@ export const test = base.extend<DeskFixture, WorkerFixture>({
         __fixtureHasFullscreenListener?: () => boolean;
         __fixtureSetFullscreen?: (value: boolean) => void;
         __TAURI__?: {
+          core: { invoke: (command: string) => Promise<unknown> };
           event: { listen: () => Promise<() => void> };
           window: { getCurrentWindow: () => typeof currentWindow };
         };
@@ -129,6 +130,12 @@ export const test = base.extend<DeskFixture, WorkerFixture>({
         for (const handler of resized) handler();
       };
       target.__TAURI__ = {
+        core: {
+          invoke: async (command: string): Promise<unknown> => {
+            if (command === "message_copy_key") return "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+            throw new Error(`Command ${command} not found`);
+          },
+        },
         event: { listen: async () => () => undefined },
         window: { getCurrentWindow: () => currentWindow },
       };

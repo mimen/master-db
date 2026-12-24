@@ -82,10 +82,21 @@ export function createOwnSession({ storage, mint, refresh, now }: OwnSessionDeps
 
 const signIn = makeFunctionReference<"action", { refreshToken: string }, { tokens?: Tokens | null }>("auth:signIn");
 
+/** On web the session is sealed (sealed-items.ts). That code loads with the first use, after the page has painted. */
+function sealedLater(): OwnSessionDeps["storage"] {
+  let items: Promise<OwnSessionDeps["storage"]> | null = null;
+  const load = () => items ??= import("./sealed-items").then(({ sealedItems }) => sealedItems(AsyncStorage));
+  return {
+    getItem: async (key) => await (await load()).getItem(key),
+    setItem: async (key, value) => await (await load()).setItem(key, value),
+    removeItem: async (key) => await (await load()).removeItem(key),
+  };
+}
+
 export function deviceOwnSession(baseUrl: string, convexUrl: string): OwnSession {
   const convex = new ConvexHttpClient(convexUrl);
   return createOwnSession({
-    storage: AsyncStorage,
+    storage: typeof document === "undefined" ? AsyncStorage : sealedLater(),
     mint: async () => {
       const response = await fetch(`${baseUrl}/api/convex-token?session=1`);
       const body: unknown = response.ok ? await response.json() : null;

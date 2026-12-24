@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { FunctionReturnType } from "convex/server";
 
 import type { commaApi } from "./convex-api";
-import { rowAfter } from "./conversation-state";
+import { rowAfter } from "./row-after";
 
 type Row = FunctionReturnType<typeof commaApi.listConversations>["page"][number];
 

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setDefaultTimeout } from "bun:test";
@@ -782,5 +782,175 @@ comma_release_lock "$2" comma:test
     expect(contender.status).toBe(3);
     expect(existsSync(secondReady)).toBe(false);
     expect(await holder.exited).toBe(0);
+  });
+});
+
+describe("real macOS temporary Applications activation and rollback", () => {
+  function makeRealSignedApp(root: string, appPath: string, sha: string, bundleId: string): void {
+    mkdirSync(join(appPath, "Contents/MacOS"), { recursive: true });
+    const src = join(root, `main-${sha.slice(0, 8)}.c`);
+    writeFileSync(
+      src,
+      `#include <signal.h>\n#include <unistd.h>\nstatic volatile sig_atomic_t stop = 0;\nstatic void on_term(int s) { (void)s; stop = 1; }\nconst char *COMMA_SHA = "${sha}";\nint main(void) {\n  signal(SIGTERM, on_term);\n  for (int i = 0; i < 60 && !stop; i++) sleep(1);\n  return COMMA_SHA[0] == 0;\n}\n`,
+    );
+    const binPath = join(appPath, "Contents/MacOS/imsg-desktop");
+    const compile = run(["clang", "-arch", "arm64", src, "-o", binPath]);
+    if (compile.status !== 0) throw new Error(`clang failed: ${compile.stderr}`);
+    writeFileSync(
+      join(appPath, "Contents/Info.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>${bundleId}</string>
+<key>CFBundleName</key><string>CommaTmpTest</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleExecutable</key><string>imsg-desktop</string>
+<key>CommaSourceSHA</key><string>${sha}</string>
+</dict></plist>`,
+    );
+    const sign = run(["codesign", "--force", "--deep", "--sign", "-", appPath]);
+    if (sign.status !== 0) throw new Error(`codesign failed: ${sign.stderr}`);
+  }
+
+  function exactPids(binary: string): number[] {
+    const out = run(["/bin/ps", "-axww", "-o", "pid=,command="]).stdout;
+    const pids: number[] = [];
+    for (const line of out.split("\n")) {
+      const m = line.match(/^\s*(\d+)\s+(.*)$/);
+      if (!m) continue;
+      const cmd = m[2]!;
+      if (cmd === binary || cmd.startsWith(`${binary} `)) pids.push(Number(m[1]));
+    }
+    return pids;
+  }
+
+  test("activates a new signed arm64 app via a symlinked Applications folder and rolls it back cleanly with real open/ps/codesign", async () => {
+    const root = scratch();
+    const realApps = join(root, "real-apps");
+    const linkApps = join(root, "Applications");
+    mkdirSync(realApps, { recursive: true });
+    symlinkSync(realApps, linkApps);
+
+    const bundleId = `com.milad.imsg.desktop.tmp.${process.pid}`;
+    const oldSha = "1".repeat(40);
+    const newSha = "2".repeat(40);
+    const appLink = join(linkApps, "CommaTmp.app");
+    const appReal = join(realpathSync(realApps), "CommaTmp.app");
+    const binaryReal = join(appReal, "Contents/MacOS/imsg-desktop");
+    const notifyLog = join(root, "notify.log");
+    const notifyBin = join(root, "notify.sh");
+    writeFileSync(notifyBin, "#!/bin/bash\nprintf '%s | %s\\n' \"$1\" \"$2\" >>\"$COMMA_NOTIFICATION_LOG\"\n");
+    chmodSync(notifyBin, 0o755);
+
+    makeRealSignedApp(root, appReal, oldSha, bundleId);
+    makeRealSignedApp(root, `${appReal}.staged`, newSha, bundleId);
+
+    const ownedPids = new Set<number>();
+    const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+    try {
+      // 1. Launch initial app with real open -n and wait for its real PID.
+      expect(run(["/usr/bin/open", "-n", appLink]).status).toBe(0);
+      let initialPid = 0;
+      for (let i = 0; i < 50; i += 1) {
+        const pids = exactPids(binaryReal);
+        if (pids.length === 1) {
+          initialPid = pids[0]!;
+          break;
+        }
+        await Bun.sleep(100);
+      }
+      expect(initialPid).toBeGreaterThan(0);
+      ownedPids.add(initialPid);
+
+      // 2. Run real desktop-activate.sh via symlinked Applications path, real open -n, real ps, real codesign.
+      const readyFile = join(root, "activator.ready");
+      const activationLog = join(root, "activation.log");
+      const activationState = join(root, "activation.json");
+      const activatorProc = Bun.spawn({
+        cmd: [
+          "/bin/zsh", "-c",
+          "unset PROCID PROCID_REF PROCID_OFF; exec -a comma:activator /bin/bash \"$@\"",
+          "comma:activator",
+          activator,
+          "--app", appLink,
+          "--expected-sha", newSha,
+          "--wait-pid", String(initialPid),
+          "--ready-file", readyFile,
+        ],
+        env: {
+          ...process.env,
+          COMMA_BUNDLE_ID: bundleId,
+          COMMA_ACTIVATION_LOG: activationLog,
+          COMMA_ACTIVATION_STATE: activationState,
+          COMMA_NOTIFICATION_BIN: notifyBin,
+          COMMA_NOTIFICATION_LOG: notifyLog,
+          COMMA_LAUNCH_TIMEOUT_SECONDS: "10",
+          COMMA_HEALTH_STABILIZATION_SECONDS: "2",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      ownedPids.add(activatorProc.pid);
+
+      for (let i = 0; i < 100 && !existsSync(readyFile); i += 1) await Bun.sleep(50);
+      expect(existsSync(readyFile)).toBe(true);
+
+      // Simulate app.exit(0) on the running app.
+      process.kill(initialPid, "SIGTERM");
+      const activateCode = await activatorProc.exited;
+      expect(activateCode, existsSync(activationLog) ? readFileSync(activationLog, "utf8") : "").toBe(0);
+      expect(sourceSha(appReal)).toBe(newSha);
+      expect(sourceSha(`${appReal}.previous`)).toBe(oldSha);
+      expect(JSON.parse(readFileSync(activationState, "utf8"))).toMatchObject({
+        status: "activated",
+        sourceSha: newSha,
+      });
+
+      const activatedPids = exactPids(binaryReal);
+      expect(activatedPids).toHaveLength(1);
+      const activatedPid = activatedPids[0]!;
+      expect(activatedPid).not.toBe(initialPid);
+      ownedPids.add(activatedPid);
+
+      // 3. Stop the activated app and run real desktop-rollback.sh via symlinked Applications path.
+      process.kill(activatedPid, "SIGTERM");
+      for (let i = 0; i < 50 && exactPids(binaryReal).length > 0; i += 1) await Bun.sleep(100);
+      expect(exactPids(binaryReal)).toHaveLength(0);
+
+      const rollbackResult = run(
+        ["/bin/zsh", "-c", "unset PROCID PROCID_REF PROCID_OFF; exec -a comma:rollback /bin/bash \"$@\"", "comma:rollback", rollback],
+        undefined,
+        {
+          COMMA_APP: appLink,
+          COMMA_BUNDLE_ID: bundleId,
+          COMMA_ACTIVATION_STATE: activationState,
+          COMMA_NOTIFICATION_BIN: notifyBin,
+          COMMA_NOTIFICATION_LOG: notifyLog,
+          COMMA_LAUNCH_TIMEOUT_SECONDS: "10",
+          COMMA_HEALTH_STABILIZATION_SECONDS: "2",
+        },
+      );
+      expect(rollbackResult.status, rollbackResult.stderr).toBe(0);
+      expect(sourceSha(appReal)).toBe(oldSha);
+      expect(sourceSha(`${appReal}.previous`)).toBe(newSha);
+      expect(JSON.parse(readFileSync(activationState, "utf8"))).toMatchObject({
+        status: "rolled-back",
+        sourceSha: newSha,
+      });
+
+      const rolledBackPids = exactPids(binaryReal);
+      expect(rolledBackPids).toHaveLength(1);
+      ownedPids.add(rolledBackPids[0]!);
+    } finally {
+      for (const pid of exactPids(binaryReal)) ownedPids.add(pid);
+      for (const pid of ownedPids) {
+        try { process.kill(pid, "SIGTERM"); } catch {}
+      }
+      if (existsSync(lsregister)) {
+        run([lsregister, "-u", appReal]);
+        run([lsregister, "-u", `${appReal}.previous`]);
+        run([lsregister, "-u", `${appReal}.staged`]);
+      }
+    }
   });
 });

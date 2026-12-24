@@ -3,9 +3,10 @@ import { describe, expect, test } from "bun:test";
 import { staticCacheControl } from "./static-cache";
 
 describe("staticCacheControl", () => {
-  test("HTML and the SPA entry are never cached", () => {
+  test("HTML, the SPA entry, and /sw.js are never cached", () => {
     expect(staticCacheControl("/")).toBe("no-store");
     expect(staticCacheControl("/index.html")).toBe("no-store");
+    expect(staticCacheControl("/sw.js")).toBe("no-store");
     expect(staticCacheControl("/chat/abc.html")).toBe("no-store");
     expect(staticCacheControl("/manifest.webmanifest")).toBe("no-store");
   });

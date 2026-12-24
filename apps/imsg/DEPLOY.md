@@ -118,6 +118,13 @@ Do not kill processes by executable name alone. Read the full argv identity and 
 - **Build fails:** the active dist and both release pointers remain unchanged.
 - **Install, restart, health, or pointer verification fails after activation:** the deploy atomically restores the archived web dist and restores the prior web and shell pointers. The pulled checkout remains at the new SHA, so this is a served-web/pointer rollback rather than a source revert; the next serialized deploy retries from the canonical checkout. The workflow summary therefore shows the previous release on a failed run.
 - **Web deploy is bad after a successful gate:** rollback is manual by reverting and merging to `main`. Prior web generations are bounded to two under `client/web-releases/`.
+- **A bad cached service worker traps clients on an old web build:** publish the checked-in self-removing replacement worker on the Mini so every client deletes its `comma-shell-*` caches, unregisters `/sw.js`, and reloads from the network:
+  ```bash
+  bash ~/Programming/Repos/master-db/apps/imsg/scripts/publish-sw-uninstall.sh \
+    ~/Programming/Repos/master-db/apps/imsg/client/dist
+  curl -fsS -H 'Accept-Encoding: br' --compressed https://<mini-host>.<your-tailnet>.ts.net:8447/sw.js | grep -F 'registration.unregister'
+  ```
+  The script atomically replaces `sw.js`, `sw.js.br`, and `sw.js.gz` together so `precompressedStatic` never serves the prior brotli/gzip worker. `/sw.js` is served with `Cache-Control: no-store`, and the replacement calls `skipWaiting()`, clears `comma-shell-*` caches, unregisters itself, and navigates open tabs back to the server. Then revert or ship a fixed web release on `main` to restore normal offline caching.
 - **Interrupted shell publication:** the next shell build removes dead-PID or older-than-30-minute `.tmp.*` publications. Shell retention keeps the current release, its immediate predecessor, and at most one additional release by default.
 - **Shell staging fails:** production keeps running; inspect `~/Library/Logs/comma-stager.log`.
 - **Shell activation fails:** the activator restores the previous app and records `~/Library/Application Support/Comma/activation.json`.

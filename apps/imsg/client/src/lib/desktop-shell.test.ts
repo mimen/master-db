@@ -14,6 +14,7 @@ import {
   SHELL_UPDATE_STAGED_EVENT,
   watchDesktopFullscreen,
   type DesktopShellWindow,
+  messageCopyKey,
 } from "./desktop-shell";
 import { setKeyboardRuntime } from "./keyboard/controller";
 
@@ -284,4 +285,24 @@ describe("native menu bridge", () => {
 test("the shell grants the remote page only the opener command it invokes, open_url, and only for web, mail and phone links", async () => {
   const capability = await Bun.file(new URL("../../../desktop/src-tauri/capabilities/default.json", import.meta.url)).json() as { permissions: string[] };
   expect(capability.permissions.filter((permission) => permission.startsWith("opener:")).sort()).toEqual(["opener:allow-default-urls", "opener:allow-open-url"]);
+});
+
+describe("the key for the device copy", () => {
+  const shell = (invoke: (command: string) => Promise<unknown>) => ({ __TAURI__: { core: { invoke } } }) as unknown as DesktopShellWindow;
+  const key = btoa(String.fromCharCode(...Array.from({ length: 32 }, (_, i) => i)));
+
+  test("comes from the shell", async () => {
+    const asked: string[] = [];
+    const got = await messageCopyKey(shell(async (command) => { asked.push(command); return key; }));
+    expect(asked).toEqual(["message_copy_key"]);
+    expect([...got]).toEqual(Array.from({ length: 32 }, (_, i) => i));
+  });
+
+  test("a browser and an older shell have none; a locked, wrong or silent keychain is a failure", async () => {
+    expect(await messageCopyKey(undefined)).toBe("none");
+    expect(await messageCopyKey(shell(() => Promise.reject("Command message_copy_key not found")))).toBe("none");
+    expect(await messageCopyKey(shell(() => Promise.reject("the keychain is locked")))).toBe("failed");
+    expect(await messageCopyKey(shell(async () => btoa("short")))).toBe("failed");
+    expect(await messageCopyKey(shell(() => new Promise(() => {})), 20)).toBe("failed");
+  });
 });

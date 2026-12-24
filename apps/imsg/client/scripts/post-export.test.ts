@@ -33,6 +33,19 @@ describe("postExport", () => {
     expect(html).not.toContain("user-scalable=no");
   });
 
+  test("a release names the device copy's worker in the page and saves it for offline use", async () => {
+    const root = mkdtempSync(join(tmpdir(), "comma-post-export-"));
+    roots.push(root);
+    writeFileSync(join(root, "index.html"), "<html><head></head><body></body></html>");
+    await postExport(root, "a".repeat(40), "https://example-123.convex.cloud", { serviceWorker: true });
+    const html = await Bun.file(join(root, "index.html")).text();
+    const worker = html.match(/<meta name="comma-copy-worker" content="([^"]+)"/)?.[1];
+    expect(worker).toMatch(/^\/_expo\/static\/js\/web\/copy-worker-[0-9a-f]+\.js$/);
+    expect(await Bun.file(join(root, worker!)).exists()).toBe(true);
+    // Without it, a page opened offline would have no copy to read.
+    expect(await Bun.file(join(root, "sw.js")).text()).toContain(worker!);
+  });
+
   test("paints a loading shell on the empty root that respects reduced motion", async () => {
     const root = mkdtempSync(join(tmpdir(), "comma-post-export-"));
     roots.push(root);
@@ -62,8 +75,33 @@ describe("postExport", () => {
     const boot = html.indexOf(`new WebSocket("wss://example-123.convex.cloud/api/${version}/sync")`);
     expect(boot).toBeGreaterThan(-1);
     expect(boot).toBeLessThan(html.indexOf('src="/entry.js"'));
-    expect(html.indexOf('fetch("/api/convex-token")')).toBeLessThan(html.indexOf('src="/entry.js"'));
+    expect(html.indexOf('fetch("/api/convex-token"')).toBeLessThan(html.indexOf('src="/entry.js"'));
     expect(html.split("__commaBoot").length).toBe(2);
+  });
+
+  test("generates and registers /sw.js only when serviceWorker is enabled", async () => {
+    const prod = mkdtempSync(join(tmpdir(), "comma-post-export-sw-"));
+    roots.push(prod);
+    mkdirSync(join(prod, "_expo/static/js/web"), { recursive: true });
+    writeFileSync(join(prod, "_expo/static/js/web/entry-aaa.js"), "entry");
+    writeFileSync(join(prod, "_expo/static/js/web/lazy-bbb.js"), "lazy");
+    writeFileSync(join(prod, "index.html"), "<html><head></head><body></body></html>");
+
+    await postExport(prod, "a".repeat(40), undefined, { serviceWorker: true });
+    const prodHtml = await Bun.file(join(prod, "index.html")).text();
+    expect(prodHtml).toContain('navigator.serviceWorker.register("/sw.js")');
+    const sw = await Bun.file(join(prod, "sw.js")).text();
+    expect(sw).toContain(`const VERSION = "${"a".repeat(40)}"`);
+    expect(sw).toContain("/_expo/static/js/web/entry-aaa.js");
+    expect(sw).toContain("/_expo/static/js/web/lazy-bbb.js");
+
+    // Fixture / preview / default exports never emit or register /sw.js.
+    const fixture = mkdtempSync(join(tmpdir(), "comma-post-export-nosw-"));
+    roots.push(fixture);
+    writeFileSync(join(fixture, "index.html"), "<html><head></head><body></body></html>");
+    await postExport(fixture, "a".repeat(40));
+    expect(await Bun.file(join(fixture, "index.html")).text()).not.toContain('register("/sw.js")');
+    expect(await Bun.file(join(fixture, "sw.js")).exists()).toBe(false);
   });
 
   test("without a Convex URL the page has no boot script", async () => {
@@ -72,6 +110,21 @@ describe("postExport", () => {
     writeFileSync(join(root, "index.html"), "<html><head></head><body></body></html>");
     await postExport(root, undefined);
     expect(await Bun.file(join(root, "index.html")).text()).not.toContain("__commaBoot");
+  });
+
+  test("inlines small exported stylesheets to eliminate render-blocking CSS round-trips", async () => {
+    const root = mkdtempSync(join(tmpdir(), "comma-post-export-css-"));
+    roots.push(root);
+    mkdirSync(join(root, "_expo/static/css"), { recursive: true });
+    writeFileSync(join(root, "_expo/static/css/global-abc.css"), "body{font-family:sans-serif}");
+    writeFileSync(
+      join(root, "index.html"),
+      '<html><head><link rel="preload" href="/_expo/static/css/global-abc.css" as="style"><link rel="stylesheet" href="/_expo/static/css/global-abc.css"></head><body></body></html>',
+    );
+    await postExport(root, undefined);
+    const html = await Bun.file(join(root, "index.html")).text();
+    expect(html).toContain("<style>body{font-family:sans-serif}</style>");
+    expect(html).not.toContain('href="/_expo/static/css/global-abc.css"');
   });
 
   test("loading shell grounds match the app's light and dark backgrounds", async () => {

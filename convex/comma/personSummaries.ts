@@ -14,9 +14,9 @@ import { internalMutation } from "./changeLog";
 import { conversationKind, ruledOf } from "./conversationIdentity";
 import { enqueueCommand } from "./enqueue";
 import { personContext, personConversations, personLine } from "./personContext";
-import { personForAddress } from "./photos";
-import { unreadOf, withConversationState } from "./queries";
+import { personForAddress } from "./personLookup";
 import { SUGGESTION_PRECOMPUTE } from "./suggestions";
+import { unreadOf, withConversationState } from "./views";
 
 /**
  * Person summaries: a short written read of one person across iMessage, Slack and email, which the AI process

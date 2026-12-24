@@ -30,12 +30,17 @@ export async function fetchAccessToken(
   };
   const prefetched = forceRefreshToken ? undefined : takePrefetched();
   if (prefetched) {
-    const token = await readToken(prefetched);
-    if (token !== null) return fromMini(token);
+    const request = readToken(prefetched);
+    const answer = await raceTimeout(request, SLOW_MINI_MS);
+    if (typeof answer === "string") return fromMini(answer);
+    const ownToken = await own.renew();
+    if (ownToken !== null) return ownToken;
+    const late = await raceTimeout(request, MINI_TIMEOUT_MS);
+    if (late !== null) return fromMini(late);
   }
   for (let attempt = 0; ; attempt++) {
     const request = readToken(fetchWithTimeout(fetcher, `${baseUrl}/api/convex-token${forceRefreshToken ? "?refresh=1" : ""}`));
-    const answer = attempt === 0 ? await Promise.race([request, slowMini()]) : await request;
+    const answer = attempt === 0 ? await raceTimeout(request, SLOW_MINI_MS) : await request;
     if (typeof answer === "string") return fromMini(answer);
     if (attempt === 0) {
       const ownToken = await own.renew();
@@ -48,8 +53,12 @@ export async function fetchAccessToken(
   }
 }
 
-function slowMini(): Promise<null> {
-  return new Promise((resolve) => setTimeout(() => resolve(null), SLOW_MINI_MS));
+function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([
+    promise,
+    new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 function fetchWithTimeout(fetcher: typeof fetch, url: string): Promise<Response> {

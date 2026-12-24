@@ -1,3 +1,4 @@
+mod keychain;
 mod reach;
 
 use serde::Serialize;
@@ -187,6 +188,14 @@ fn restart_to_staged_shell(app: AppHandle) -> Result<(), String> {
     activate_staged_desktop_shell(app, staged.source_sha)
 }
 
+#[tauri::command]
+async fn message_copy_key(app: AppHandle) -> Result<String, String> {
+    let account = app.config().identifier.clone();
+    tauri::async_runtime::spawn_blocking(move || keychain::get_cached_key(&account))
+        .await
+        .map_err(|_| "keychain task failed".to_owned())?
+}
+
 const PRODUCTION_BUNDLE_ID: &str = "com.milad.imsg.desktop";
 const PRODUCTION_APP_PATH: &str = "/Users/mimen/Applications/Comma.app";
 
@@ -219,7 +228,7 @@ fn remote_app_url(config: &tauri::Config) -> Option<tauri::Url> {
     }
 }
 
-fn build_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let new_message = MenuItemBuilder::with_id("conversation.new", "New Message")
         .accelerator("CmdOrCtrl+N")
         .build(app)?;
@@ -308,7 +317,8 @@ pub fn run() {
             staged_desktop_shell,
             get_shell_release_state,
             activate_staged_desktop_shell,
-            restart_to_staged_shell
+            restart_to_staged_shell,
+            message_copy_key
         ])
         .setup(|app| {
             let executable_path = std::env::current_exe()?;
@@ -319,8 +329,7 @@ pub fn run() {
                 ))
                 .into());
             }
-            let menu = build_menu(app)?;
-            app.set_menu(menu)?;
+            let target = remote_app_url(app.config());
             let mut window_config = app
                 .config()
                 .app
@@ -328,16 +337,28 @@ pub fn run() {
                 .first()
                 .cloned()
                 .expect("main window config");
-            if remote_app_url(app.config()).is_some() {
-                window_config.url = tauri::WebviewUrl::CustomProtocol(
-                    format!("{}://localhost/", reach::SCHEME).parse()?,
-                );
+            if let Some(ref url) = target {
+                window_config.url = tauri::WebviewUrl::External(url.clone());
             }
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
+            // Start the WKWebView and its direct load before building Cocoa menus so
+            // WebContent boots in parallel with menu setup and never waits on a Mini health check.
+            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
                 .initialization_script(
                     "Object.defineProperty(window,'__IMSG_NATIVE_SHELL__',{value:true,enumerable:true});",
                 )
                 .build()?;
+            if let Some(ref url) = target {
+                reach::install_offline_fallback(&window, url);
+            }
+            keychain::spawn_prefetch(app.config().identifier.clone());
+            // Build and attach Cocoa menus on the next main-thread runloop turn so .setup()
+            // returns immediately and AppKit starts pumping WKWebView IPC without waiting on menus.
+            let menu_handle = app.handle().clone();
+            let _ = app.handle().run_on_main_thread(move || {
+                if let Ok(menu) = build_menu(&menu_handle) {
+                    let _ = menu_handle.set_menu(menu);
+                }
+            });
             Ok(())
         })
         .on_menu_event(|app, event| {

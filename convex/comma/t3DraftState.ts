@@ -7,7 +7,7 @@ import { personName } from "../identity/names";
 
 import { findMessage } from "./conversationLookup";
 import { isPreviewable, messageImessage, scopeOf } from "./messageShape";
-import { listReader } from "./queries";
+import { listReader } from "./views";
 
 /**
  * What happened to a T3 draft: whether its send went out, and who wrote in the conversation since it was drafted.

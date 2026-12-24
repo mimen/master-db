@@ -1,11 +1,11 @@
 import type { OptimisticLocalStore, OptimisticUpdate } from "convex/browser";
 import { optimisticallyUpdateValueInPaginatedQuery } from "convex/react";
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
-import { attentionOf } from "@shared/platform-profile";
 import type { ConversationId } from "@shared/types";
 import { agentApi } from "./agent-api";
 import { commaApi, laterApi, todayApi, triageApi } from "./convex-api";
 import { watchCommandVia, type ResultCommandClient } from "./convex-commands";
+import { rowAfter } from "./row-after";
 
 /**
  * Comma's own conversation state (settles, pins, reads, marked-unread) lives in Convex. Each write here carries an
@@ -19,66 +19,6 @@ type Mutation = FunctionReference<"mutation">;
 export interface ConversationStateClient extends Pick<ResultCommandClient, "watchQuery"> {
   mutation<Ref extends Mutation>(ref: Ref, args: FunctionArgs<Ref>, options?: { optimisticUpdate?: OptimisticUpdate<FunctionArgs<Ref>> }): Promise<FunctionReturnType<Ref>>;
 }
-
-function patchFlags(flags: Row["flags"], patch: Partial<Record<"unresponded" | "waiting" | "unread" | "mutedUnresponded" | "pinned", boolean>>): Row["flags"] {
-  const next: NonNullable<Row["flags"]> = { ...(flags ?? {}) };
-  for (const [key, value] of Object.entries(patch) as [keyof NonNullable<Row["flags"]>, boolean | undefined][]) {
-    if (value === true) next[key] = true;
-    else if (value === false) delete next[key];
-  }
-  return Object.keys(next).length > 0 ? next : undefined;
-}
-
-/** What each write does to a listed conversation, the way Convex will derive it. */
-export const rowAfter = {
-  settle: (row: Row, anchor: string | undefined): Row => {
-    if (!row.lastMessage || (anchor !== undefined && anchor !== row.lastMessage.guid)) return row;
-    const flags = patchFlags(row.flags, { unresponded: false, waiting: false });
-    const { flags: _prev, ...rest } = row;
-    return flags ? { ...rest, flags } : rest;
-  },
-  unsettle: (row: Row): Row => {
-    if (!row.lastMessage) return row;
-    const attention = attentionOf(
-      {
-        platform: row.platform ?? "imessage",
-        kind: row.kind ?? "dm",
-        following: row.slack?.following,
-        participants: row.participants.map((p) => ({ address: p.address })),
-      },
-      { isFromMe: row.lastMessage.isFromMe ?? false, mentionsMe: row.lastMessage.mentionsMe },
-    );
-    const flags = patchFlags(row.flags, { unresponded: attention === "needsYou", waiting: attention === "waiting" });
-    const { flags: _prev, ...rest } = row;
-    return flags ? { ...rest, flags } : rest;
-  },
-  pin: (row: Row, pinned: boolean): Row => {
-    const flags = patchFlags(row.flags, { pinned });
-    const { flags: _prev, ...rest } = row;
-    return flags ? { ...rest, flags } : rest;
-  },
-  markUnread: (row: Row): Row => ({ ...row, flags: patchFlags(row.flags, { unread: true }) }),
-  snooze: (row: Row, until: number): Row => {
-    const flags = patchFlags(row.flags, { unresponded: false, waiting: false, unread: false });
-    const { flags: _prev, unreadCount: _unreadCount, unread: _unread, ...rest } = row;
-    return {
-      ...rest,
-      ...(flags ? { flags } : {}),
-      later: { ...(row.later?.followUp ? { followUp: row.later.followUp } : {}), snoozedUntil: until },
-    };
-  },
-  read: (row: Row, at: number): Row => {
-    const lastMessageAt = row.lastMessage?.dateCreated ?? 0;
-    const unreadCount = at >= lastMessageAt ? 0 : (row.unreadCount ?? 0);
-    const flags = patchFlags(row.flags, { unread: unreadCount > 0 });
-    const { flags: _prev, unreadCount: _prevCount, unread: _prevUnread, ...rest } = row;
-    return {
-      ...rest,
-      ...(unreadCount > 0 ? { unreadCount, ...(row.unread ? { unread: row.unread } : {}) } : {}),
-      ...(flags ? { flags } : {}),
-    };
-  },
-};
 
 /** Messages lists conversations, Mail and Today's mail rows list email threads; one id is in one of them. */
 function patchRow(store: OptimisticLocalStore, conversationId: ConversationId, update: (row: Row) => Row): void {

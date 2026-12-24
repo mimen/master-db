@@ -1,0 +1,543 @@
+/**
+ * The device's copy (apps/imsg/client/src/device-copy) against the real functions: random histories written by the
+ * real mutations, with the connection, the disk and the app failing in between. Once a history goes quiet, every
+ * answer must equal the server's own.
+ */
+import { makeFunctionReference, type FunctionReference } from "convex/server";
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { createDeviceCopy } from "../../apps/imsg/client/src/device-copy";
+import type { DeviceCopy, DeviceServer, DeviceStorage, Question, StoredWrite } from "../../apps/imsg/client/src/device-copy/port";
+import { api, internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import { ALLOWED_EMAIL } from "../_lib/authed";
+import schema from "../schema";
+import { normalizeModules } from "../test-utils.vitest";
+
+const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
+const NOW = Date.UTC(2026, 11, 23, 12);
+const SELF = "+15550009999";
+
+// convex-test runs scheduled functions on timers, outside any transaction of ours, so those timers never fire.
+const realTimeout = globalThis.setTimeout;
+beforeEach(() => vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: NOW }));
+afterEach(() => vi.useRealTimers());
+
+const rng = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) >>> 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+};
+
+const tick = (ms = 0) => new Promise((resolve) => realTimeout(resolve, ms));
+
+function world(random: () => number = () => 0.5) {
+  const t = convexTest(schema, modules);
+  const me = t.withIdentity({ subject: "me", email: ALLOWED_EMAIL });
+  const connections = new Set<{ up: boolean; push: () => Promise<void> }>();
+  /** Every moment a device was told about, as the server's own answers looked then, in order. */
+  const moments: { at: number; said: Record<string, string> }[] = [];
+  const misfiled = { count: 0 };
+  const tracked: Question[] = [{ ask: "conversations" }];
+  const moment = async () => Object.fromEntries(await Promise.all(tracked.map(async (question) => [JSON.stringify(question), textOf(await serverSays({ me }, question))] as const)));
+
+  /** One device's connection. `late` keeps some answers back and delivers them after newer ones. */
+  const connect = (late = false) => {
+    const watches = new Map<number, { name: string; args: Record<string, unknown>; onValue: (value: unknown) => void; onError: (error: Error) => void; last: string | null }>();
+    const listeners = new Set<() => void>();
+    let next = 0;
+    const state = { late, fills: 0, up: true, fail: 0, refuse: null as string | null, denied: false, held: [] as (() => void)[], push: async () => {} };
+    const query = async (name: string, args: Record<string, unknown>) => {
+      if (!state.up || state.fail-- > 0) throw new Error("no connection");
+      if (state.denied) throw new Error("Unauthorized");
+      if (name === "comma/copy:fill") state.fills++;
+      state.fail = Math.max(0, state.fail);
+      const ask = async () => JSON.parse(JSON.stringify(await me.query(makeFunctionReference(name) as FunctionReference<"query">, args))) as unknown;
+      if (name !== "comma/copy:follow") return await ask();
+      for (;;) {
+        // The answer counts only if nothing was written while this looked.
+        const before = await moment();
+        const answer = await ask();
+        if (JSON.stringify(await moment()) !== JSON.stringify(before)) continue;
+        // Two devices can ask at once and be answered out of turn, so a moment is filed by its place in the log.
+        const at = (answer as { place: number[] }).place.reduce((sum, seq) => sum + seq, 0);
+        const after = moments.findIndex((moment) => moment.at > at);
+        moments.splice(after < 0 ? moments.length : after, 0, { at, said: before });
+        if (after >= 0) misfiled.count++;
+        return answer;
+      }
+    };
+    const answer = async (id: number) => {
+      const watch = watches.get(id);
+      if (!watch || !state.up) return;
+      if (state.denied) return watch.onError(new Error("Unauthorized"));
+      const value = await query(watch.name, watch.args).catch(() => undefined);
+      const text = JSON.stringify(value);
+      if (value === undefined || !watches.has(id) || text === watch.last) return;
+      watch.last = text;
+      if (state.late && random() < 0.3) state.held.push(() => watch.onValue(value));
+      else {
+        watch.onValue(value);
+        if (state.late && random() < 0.2) watch.onValue(JSON.parse(text));
+      }
+      if (state.late && random() < 0.5) for (const deliver of state.held.splice(0)) deliver();
+    };
+    state.push = async () => { await Promise.all([...watches.keys()].map(answer)); };
+    const server: DeviceServer = {
+      query,
+      watch: (name, args, onValue, onError) => {
+        const id = next++;
+        watches.set(id, { name, args, onValue, onError, last: null });
+        void answer(id);
+        return () => { watches.delete(id); };
+      },
+      mutate: async (name, args) => {
+        if (state.refuse) throw new Error(state.refuse);
+        const result = await me.mutation(makeFunctionReference(name) as FunctionReference<"mutation">, args);
+        void state.push();
+        return result;
+      },
+      connected: () => state.up,
+      onConnection: (run) => { listeners.add(run); return () => { listeners.delete(run); }; },
+    };
+    connections.add(state);
+    return Object.assign(state, {
+      server,
+      set: async (up: boolean) => {
+        state.up = up;
+        for (const watch of watches.values()) watch.last = null;
+        for (const listener of listeners) listener();
+        if (up) await state.push();
+      },
+    });
+  };
+  return { t, me, connect, moments, tracked, misfiled };
+}
+
+function disk() {
+  const data = new Map<string, Uint8Array>();
+  const others = new Set<() => void>();
+  const at = (store: string, key: string) => `${store}\n${key}`;
+  /** One window's view of the disk. After `crash`, nothing it does reaches the disk. */
+  const open = () => {
+    const state = { crashed: false, crashNext: false, full: false, cleared: 0, messageReads: 0 };
+    const storage: DeviceStorage = {
+      get: async (store, key) => { if (store === "messages") state.messageReads++; await tick(); return data.get(at(store, key)) ?? null; },
+      entries: async (store) => [...data].filter(([key]) => key.startsWith(`${store}\n`)).map(([key, value]) => [key.slice(store.length + 1), value]),
+      commit: async (writes: readonly StoredWrite[], only?: StoredWrite) => {
+        await tick();
+        if (state.crashed || state.crashNext) { state.crashed = true; return await new Promise<boolean>(() => {}); }
+        if (state.full) throw new Error("QuotaExceededError");
+        if (only) {
+          const now = data.get(at(only.store, only.key)) ?? null;
+          if (now !== only.value && String(now) !== String(only.value)) return false;
+        }
+        for (const { store, key, value } of writes) if (value) data.set(at(store, key), value); else data.delete(at(store, key));
+        return true;
+      },
+      clear: async () => { state.cleared++; if (!state.crashed) data.clear(); },
+      tellOthers: () => { for (const other of others) other(); },
+      onOthers: (run) => { others.add(run); return () => { others.delete(run); }; },
+    };
+    return Object.assign(state, { storage });
+  };
+  return { data, open };
+}
+
+const plain = { seal: async (bytes: Uint8Array) => bytes, open: async (bytes: Uint8Array) => bytes };
+/** Waits are cut short: a test's ten seconds pass in a few milliseconds. */
+const after = (ms: number, run: () => void) => { const timer = realTimeout(run, ms / 500); return () => clearTimeout(timer); };
+
+type World = ReturnType<typeof world>;
+
+const everything = { numItems: 100_000, cursor: null };
+/** What the server says to each question, in the shape the copy answers. */
+async function serverSays({ me }: Pick<World, "me">, question: Question): Promise<unknown> {
+  switch (question.ask) {
+    case "conversations": return (await me.query(api.comma.queries.listConversations, { paginationOpts: everything })).page;
+    case "emailThreads": return (await me.query(api.comma.queries.listEmailThreads, { paginationOpts: everything })).page;
+    case "conversation": return await me.query(api.comma.queries.getConversation, { conversationId: question.conversationId });
+    case "messages": {
+      const { page, isDone } = await me.query(api.comma.queries.listMessages, { conversationId: question.conversationId, paginationOpts: { numItems: question.count, cursor: null } });
+      return { rows: page, done: isDone };
+    }
+    case "window": { const { ask: _, ...args } = question; return await me.query(api.comma.history.messageWindow, args); }
+    case "search": throw new Error("checked apart");
+  }
+}
+const seen = (value: unknown) => JSON.parse(JSON.stringify(value, (key, inner: unknown) => key === "historyId" ? undefined : inner)) as unknown;
+/** The same answer always gives the same text, whatever order its fields are in. */
+const textOf = (value: unknown) => JSON.stringify(seen(value), (_, inner: unknown) => inner !== null && typeof inner === "object" && !Array.isArray(inner)
+  ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1))) : inner);
+
+async function quiet(copy: DeviceCopy) {
+  for (let i = 0; i < 2_000; i++) {
+    await copy.idle();
+    if (copy.status().caughtUp && copy.status().filled) return;
+    await tick(1);
+  }
+  throw new Error(`The copy never caught up: ${JSON.stringify(copy.status())}`);
+}
+
+async function expectSame(w: World, copy: DeviceCopy) {
+  const conversations = await w.t.run(async (ctx) => (await ctx.db.query("comma_conversations").collect()).map((row) => row._id as string));
+  const questions: Question[] = [{ ask: "conversations" }, { ask: "emailThreads" },
+    ...conversations.flatMap((conversationId): Question[] => [
+      { ask: "conversation", conversationId }, { ask: "messages", conversationId, count: 100_000 }, { ask: "messages", conversationId, count: 3 },
+      { ask: "window", conversationId, around: NOW + 40_000 },
+    ])];
+  for (const question of questions) {
+    const [answer, truth] = [await copy.ask(question), await serverSays(w, question)];
+    expect({ question, complete: answer.complete, value: question.ask === "messages" && question.count === 3 ? (seen(answer.value) as { rows: unknown }).rows : seen(answer.value) })
+      .toEqual({ question, complete: true, value: question.ask === "messages" && question.count === 3 ? (seen(truth) as { rows: unknown }).rows : seen(truth) });
+  }
+  const texts = await w.t.run(async (ctx) => (await ctx.db.query("comma_messages").collect())
+    .filter((row) => !row.retracted && !row.isTapback && !row.imessage?.isAssociatedMessage && /o/i.test(row.text)).map((row) => row._id as string).sort());
+  const found = await copy.ask({ ask: "search", query: "O", count: 100_000 });
+  expect((found.value as { rows: { _id: string }[] }).rows.map((row) => row._id).sort()).toEqual(texts);
+  expect((found.value as { total: number }).total).toBe(texts.length);
+}
+
+/** Random things the server hears, through its real mutations. */
+function life({ t, me }: World, random: () => number) {
+  const pick = <T>(from: readonly T[]) => from[Math.floor(random() * from.length)]!;
+  const chats: { key: string; guids: string[]; id: Id<"comma_conversations">; people: string[]; group: boolean }[] = [];
+  const sent: { guid: string; chat: (typeof chats)[number]; version: number; at: number; fromMe: boolean; text: string }[] = [];
+  let clock = 0;
+  const chatInput = (chat: Pick<(typeof chats)[number], "key" | "guids" | "people" | "group">) => ({
+    conversationKey: chat.key, chats: chat.guids.map((chatGuid) => ({ chatGuid, lastMessageAt: NOW })), displayName: chat.group ? "Group" : chat.people[0]!, rawDisplayName: "",
+    isGroup: chat.group, participants: chat.people.map((address) => ({ address, name: null })), isSpam: false, hasGroupPhoto: false, lastMessageAt: NOW,
+  });
+  const post = async (message: (typeof sent)[number], patch: Record<string, unknown> = {}, tapback?: Record<string, unknown>) => await t.mutation(internal.comma.internal.upsertMessages, { messages: [{
+    guid: message.guid, conversationId: message.chat.id, dateCreated: message.at, isFromMe: message.fromMe, text: message.text, edited: false, retracted: false,
+    isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: message.version, ...(message.fromMe ? {} : { sender: { address: message.chat.people[0]!, name: null } }),
+    ...patch, imessage: { chatGuid: message.chat.guids[0]!, service: "iMessage" as const, error: 0, isAssociatedMessage: tapback !== undefined, ...(tapback ? { tapback } : {}) },
+  } as never] });
+  const words = ["hello", "tomorrow", "ok", "lemon", "Café", "no", "good", "ticket"];
+  const does = {
+    async chat() {
+      const n = chats.length;
+      const group = random() < 0.3;
+      const people = Array.from({ length: group ? 3 : 1 }, (_, i) => `+1555${String(1_000_000 + n * 10 + i)}`);
+      const chat = { key: group ? `g:${n}` : `dm:${people[0]}`, guids: [group ? `iMessage;+;chat${n}` : `iMessage;-;${people[0]}`], people, group };
+      const ids = await t.mutation(internal.comma.internal.upsertConversations, { conversations: [chatInput(chat)] });
+      chats.push({ ...chat, id: ids[chat.guids[0]!]! });
+      await does.message();
+    },
+    async message() {
+      if (!chats.length) return await does.chat();
+      clock += random() < 0.15 ? 0 : Math.floor(random() * 5_000);
+      const message = { guid: `m${sent.length}`, chat: pick(chats), version: sent.length * 100 + 1, at: NOW + clock, fromMe: random() < 0.4, text: `${pick(words)} ${pick(words)}` };
+      sent.push(message);
+      await post(message);
+    },
+    async edit() { if (!sent.length) return; const message = pick(sent); message.version++; message.text = `${pick(words)} edited`; await post(message, { edited: true }); },
+    /** An older version arriving late, which the server ignores. */
+    async stale() { if (!sent.length) return; const message = pick(sent); await post({ ...message, version: message.version - 1, text: "older text" }); },
+    async unsend() { if (!sent.length) return; const message = pick(sent); message.version++; await post(message, { retracted: true, text: "" }); },
+    async react() {
+      if (!sent.length) return;
+      const target = pick(sent);
+      const tapback = { guid: `t${Math.floor(random() * 1e9)}`, chat: target.chat, version: 1, at: NOW + clock, fromMe: random() < 0.5, text: "" };
+      await post(tapback, {}, { targetGuid: target.guid, reaction: pick(["love", "like"]), remove: random() < 0.3 });
+    },
+    async attach() {
+      if (!sent.length) return;
+      const message = pick(sent);
+      await t.mutation(internal.comma.internal.upsertAttachments, { attachments: [{ guid: `a${Math.floor(random() * 1e9)}`, messageGuid: message.guid, conversationId: message.chat.id,
+        hideAttachment: random() < 0.1, sourceVersion: 1, imessage: { isSticker: false, isOnDisk: true } }] });
+    },
+    async rename() {
+      if (!chats.length) return;
+      const address = pick(pick(chats).people);
+      const display_name = `${pick(["Ann", "Bo", "Cy"])} ${Math.floor(random() * 100)}`;
+      const known = await t.run(async (ctx) => (await ctx.db.query("identities").withIndex("by_normalized", (q) => q.eq("normalized", address)).collect()).find((row) => row.person_id)?.person_id ?? null);
+      if (known) await me.mutation(api.identity.mutations.renamePerson, { personId: known, display_name });
+      else await me.mutation(api.identity.mutations.createPerson, { handle: address, display_name });
+    },
+    async settle() { if (chats.length) await me.mutation(api.comma.triage.settle, { conversationId: pick(chats).id }).catch(() => undefined); },
+    async unsettle() { if (chats.length) await me.mutation(api.comma.triage.unsettle, { conversationId: pick(chats).id }).catch(() => undefined); },
+    async pin() { if (chats.length) await me.mutation(api.comma.triage.setPinned, { conversationId: pick(chats).id, pinned: random() < 0.5 }).catch(() => undefined); },
+    async unread() { if (chats.length) await me.mutation(api.comma.triage.markUnread, { conversationId: pick(chats).id }).catch(() => undefined); },
+    /** Two one-to-one chats turn out to be one person's. */
+    async merge() {
+      const singles = chats.filter((chat) => !chat.group);
+      if (singles.length < 2) return;
+      const [keep, gone] = singles as [(typeof chats)[number], (typeof chats)[number]];
+      keep.guids = [...new Set([...keep.guids, ...gone.guids])];
+      const ids = await t.mutation(internal.comma.internal.upsertConversations, { conversations: [chatInput(keep)] });
+      keep.id = ids[keep.guids[0]!]!;
+      chats.splice(chats.indexOf(gone), 1);
+      for (const message of sent) if (message.chat === gone) message.chat = keep;
+    },
+    async remove() {
+      if (chats.length < 2) return;
+      const chat = pick(chats);
+      chats.splice(chats.indexOf(chat), 1);
+      for (let i = sent.length - 1; i >= 0; i--) if (sent[i]!.chat === chat) sent.splice(i, 1);
+      for (const chatGuid of chat.guids) {
+        for (let page: { done: boolean; phase?: never; cursor?: string } = { done: false }; !page.done;) {
+          page = await t.mutation(internal.comma.deletions.deleteChat, { chatGuid, ...(page.phase ? { phase: page.phase } : {}), ...(page.cursor ? { cursor: page.cursor } : {}) }) as never;
+        }
+      }
+    },
+    async mail() {
+      const accountId = await t.run(async (ctx) => (await ctx.db.query("comma_accounts").collect()).find((row) => row.platform === "gmail")?._id
+        ?? await ctx.db.insert("comma_accounts", { platform: "gmail", externalId: SELF, label: "Mail", selfHandles: ["me@example.test"], health: "ok", createdAt: 1 }));
+      const thread = `thread-${Math.floor(random() * 3)}`;
+      clock += 1_000;
+      await t.mutation(internal.comma.gmailSync.ingestThread, { accountId, threadId: thread, quiet: false, historyId: String(100 + clock), messages: [{
+        id: `${thread}-${Math.floor(random() * 4)}`, threadId: thread, internalDate: NOW + clock, labelIds: random() < 0.8 ? ["INBOX", "UNREAD"] : [], from: { address: "sender@example.test", name: "Sender" },
+        to: [{ address: "me@example.test", name: null }], cc: [], subject: "Subject", snippet: "s", bulk: false, text: `${pick(words)} mail`, model: {}, html: `<p>${pick(words)}</p>`,
+      }] });
+    },
+  };
+  const names = Object.keys(does) as (keyof typeof does)[];
+  const weights: Partial<Record<keyof typeof does, number>> = { message: 6, react: 3, edit: 2, mail: 2 };
+  const bag = names.flatMap((name) => Array.from({ length: weights[name] ?? 1 }, () => name));
+  const done: Partial<Record<keyof typeof does, number>> = {};
+  return { done, chats, sent, does, step: async () => { const name = pick(bag); done[name] = (done[name] ?? 0) + 1; await does[name](); } };
+}
+
+/** Everything a window shows as complete must be a moment the server was in, and time in it never runs backwards. */
+function watchScreen(w: World, copy: DeviceCopy) {
+  const wrong: string[] = [];
+  const stops = w.tracked.map((question) => {
+    const key = JSON.stringify(question);
+    let shown = -1;
+    return copy.follow(question, (answer) => {
+      if (!answer.complete) return;
+      const text = textOf(answer.value);
+      const places = w.moments.filter((moment) => moment.said[key] === text).map((moment) => moment.at);
+      const next = places.find((at) => at >= shown);
+      if (places.length === 0) wrong.push(`${key} showed what the server never said: ${text.slice(0, 160)}`);
+      else if (next === undefined) wrong.push(`${key} went back from place ${shown} to ${places[places.length - 1]}`);
+      else shown = next;
+    });
+  });
+  return { wrong, stop: () => { for (const stop of stops) stop(); } };
+}
+
+const start = async (w: World, storage: DeviceStorage, server: DeviceServer) => {
+  const copy = createDeviceCopy({ server, storage, cipher: plain, now: () => Date.now(), after });
+  await copy.start();
+  return copy;
+};
+
+const HISTORIES = Number(process.env.COPY_HISTORIES ?? 25);
+const FIRST_SEED = Number(process.env.COPY_SEED ?? 1);
+
+describe("the device copy ends where the server is", () => {
+  test(`${HISTORIES} random histories, with the connection, the disk and the app failing`, async () => {
+    const done: Record<string, number> = {};
+    for (let seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
+      const random = rng(seed);
+      const w = world(random);
+      const { step, done: did, chats } = life(w, random);
+      for (let i = 0; i < 6; i++) await step();
+      if (!chats.length) { await step(); }
+      for (const chat of chats.slice(0, 2)) w.tracked.push({ ask: "messages", conversationId: chat.id, count: 100_000 });
+      const stored = disk();
+      const windows = [0, 1].slice(0, random() < 0.4 ? 2 : 1).map(() => ({ disk: stored.open(), net: w.connect(true) }));
+      const copies = await Promise.all(windows.map(({ disk, net }) => start(w, disk.storage, net.server)));
+      const screens = copies.map((copy) => watchScreen(w, copy));
+      const disks = windows.map(({ disk }) => disk);
+      try {
+        for (let i = 0; i < 30; i++) {
+          await step();
+          const at = Math.floor(random() * windows.length);
+          const chance = random();
+          if (chance < 0.1) await windows[at]!.net.set(!windows[at]!.net.up);
+          else if (chance < 0.15) windows[at]!.net.fail = 2;
+          else if (chance < 0.2) windows[at]!.disk.full = !windows[at]!.disk.full;
+          else if (chance < 0.27) {
+            // The app dies, in the middle of a write or not, and opens again from what the disk holds.
+            if (random() < 0.5) { windows[at]!.disk.crashNext = true; await windows[at]!.net.push(); await tick(1); }
+            windows[at]!.disk.crashed = true;
+            copies[at]!.stop();
+            windows[at] = { disk: stored.open(), net: w.connect(true) };
+            copies[at] = await start(w, windows[at]!.disk.storage, windows[at]!.net.server);
+            screens.push(watchScreen(w, copies[at]!));
+            disks.push(windows[at]!.disk);
+          }
+          if (random() < 0.6) await Promise.all(windows.map(({ net }) => net.push()));
+        }
+        for (const [i, { disk, net }] of windows.entries()) {
+          disk.full = false;
+          net.fail = 0;
+          net.late = false;
+          await net.set(true);
+          for (const deliver of net.held.splice(0)) deliver();
+          await net.push();
+          await quiet(copies[i]!);
+        }
+        for (const copy of copies) await expectSame(w, copy);
+        expect(screens.flatMap(({ wrong }) => wrong)).toEqual([]);
+        // Nothing here damages the disk or resets the server, so no window may ever throw the copy away.
+        expect(disks.reduce((sum, disk) => sum + disk.cleared, 0)).toBe(0);
+        // And again from the disk alone, with no connection at all.
+        for (const copy of copies) copy.stop();
+        const cold = w.connect();
+        cold.up = false;
+        const reopened = await start(w, stored.open().storage, cold.server);
+        await expectSame(w, reopened);
+        reopened.stop();
+      } catch (error) {
+        (error as Error).message = `seed ${seed}: ${(error as Error).message}`;
+        throw error;
+      }
+      done.misfiled = (done.misfiled ?? 0) + w.misfiled.count;
+      for (const [name, count] of Object.entries(did)) done[name] = (done[name] ?? 0) + count;
+    }
+    if (process.env.COPY_SAY) console.log(JSON.stringify(done));
+    // A history that never did something proves nothing about it.
+    if (HISTORIES >= 25) for (const name of ["message", "edit", "unsend", "react", "attach", "rename", "settle", "merge", "remove", "mail"]) expect(done[name] ?? 0, name).toBeGreaterThan(0);
+  }, 600_000);
+
+  test("a device whose access was taken away keeps nothing, and one that is only offline keeps everything", async () => {
+    const w = world(rng(3));
+    const { step } = life(w, rng(3));
+    for (let i = 0; i < 20; i++) await step();
+    const stored = disk();
+    const net = w.connect();
+    const copy = await start(w, stored.open().storage, net.server);
+    await net.push();
+    await quiet(copy);
+    const size = stored.data.size;
+    expect(size).toBeGreaterThan(5);
+
+    await net.set(false);
+    await tick(600);
+    expect(stored.data.size).toBe(size);
+    expect((await copy.ask({ ask: "conversations" })).complete).toBe(true);
+
+    net.denied = true;
+    await net.set(true);
+    await tick(600);
+    expect(stored.data.size).toBe(0);
+    expect(await copy.ask({ ask: "conversations" })).toEqual({ value: [], complete: false });
+    // Nothing is on its way while the server refuses, so this must not wait for it.
+    expect(await Promise.race([copy.idle().then(() => "idle"), tick(1_500).then(() => "stuck")])).toBe("idle");
+
+    net.denied = false;
+    await net.push();
+    await quiet(copy);
+    await expectSame(w, copy);
+    copy.stop();
+  }, 30_000);
+
+  test("a sign-in refused a few times in a moment, as while it renews, erases nothing", async () => {
+    const w = world(rng(5));
+    const { step } = life(w, rng(5));
+    for (let i = 0; i < 20; i++) await step();
+    const stored = disk();
+    const window = stored.open();
+    const net = w.connect();
+    const copy = await start(w, window.storage, net.server);
+    await net.push();
+    await quiet(copy);
+    net.denied = true;
+    for (let i = 0; i < 6; i++) { await net.push(); await net.set(false); await net.set(true); await tick(2); }
+    net.denied = false;
+    await step();
+    await net.push();
+    await quiet(copy);
+    await expectSame(w, copy);
+    expect(window.cleared).toBe(0);
+    copy.stop();
+  }, 30_000);
+
+  test("a new message doesn't reopen every conversation on the list", async () => {
+    const w = world(rng(8));
+    const { does, chats, sent } = life(w, rng(8));
+    for (let i = 0; i < 170; i++) await does.chat();
+    for (let i = 0; i < 6; i++) await does.mail();
+    expect(chats.filter((chat) => chat.group).length).toBeGreaterThan(40);
+    const window = disk().open();
+    const net = w.connect();
+    const copy = await start(w, window.storage, net.server);
+    const stop = copy.follow({ ask: "conversations" }, () => {});
+    const stopMail = copy.follow({ ask: "emailThreads" }, () => {});
+    await net.push();
+    await quiet(copy);
+    await tick(30);
+    window.messageReads = 0;
+    const before = sent.length;
+    await does.message();
+    expect(sent.length).toBe(before + 1);
+    await net.push();
+    await quiet(copy);
+    await tick(30);
+    expect(window.messageReads).toBeLessThanOrEqual(1);
+    stop();
+    stopMail();
+    copy.stop();
+  }, 30_000);
+
+  test("a window that hears of a change after another window stored it reads the disk again, and never fills again", async () => {
+    const w = world(rng(11));
+    const { does, chats, sent } = life(w, rng(11));
+    for (let i = 0; i < 12; i++) await does.chat();
+    const stored = disk();
+    const windows = [stored.open(), stored.open()] as const;
+    const nets = [w.connect(), w.connect()] as const;
+    const first = await start(w, windows[0].storage, nets[0].server);
+    await nets[0].push();
+    await quiet(first);
+    const second = await start(w, windows[1].storage, nets[1].server);
+    await nets[1].push();
+    await quiet(second);
+    nets[0].fills = nets[1].fills = 0;
+    for (let i = 0; i < 8; i++) {
+      await does.message();
+      const { chat, text } = sent[sent.length - 1]!;
+      expect(chats).toContain(chat);
+      const [ahead, behind] = i % 2 ? [1, 0] as const : [0, 1] as const;
+      const copies = [first, second] as const;
+      await nets[ahead].push();
+      await quiet(copies[ahead]);
+      // The user opens it in the window that hasn't heard yet.
+      const question: Question = { ask: "messages", conversationId: chat.id, count: 5 };
+      expect((await copies[behind].ask(question)).complete).toBe(true);
+      await nets[behind].push();
+      await quiet(copies[behind]);
+      for (const copy of copies) expect(JSON.stringify((await copy.ask(question)).value)).toContain(text);
+    }
+    expect({ cleared: windows[0].cleared + windows[1].cleared, fills: nets[0].fills + nets[1].fills }).toEqual({ cleared: 0, fills: 0 });
+    await expectSame(w, first);
+    await expectSame(w, second);
+    first.stop();
+    second.stop();
+  }, 30_000);
+
+  test("revocation still erases the device copy when another window wrote meta last", async () => {
+    const w = world(rng(12));
+    const { does } = life(w, rng(12));
+    for (let i = 0; i < 6; i++) await does.chat();
+    const stored = disk();
+    const windows = [stored.open(), stored.open()] as const;
+    const nets = [w.connect(), w.connect()] as const;
+    const first = await start(w, windows[0].storage, nets[0].server);
+    await nets[0].push();
+    await quiet(first);
+    const second = await start(w, windows[1].storage, nets[1].server);
+    await nets[1].push();
+    await quiet(second);
+    // Second window advances disk meta ahead of first window.
+    await does.message();
+    await nets[1].push();
+    await quiet(second);
+    // Access is revoked on first window: three connected refusals a minute apart must erase shared disk.
+    await nets[0].set(false);
+    nets[0].denied = true;
+    await nets[0].set(true);
+    await tick(600);
+    expect(stored.data.size).toBe(0);
+    expect(windows[0].cleared).toBeGreaterThanOrEqual(1);
+    expect(await first.ask({ ask: "conversations" })).toEqual({ value: [], complete: false });
+    first.stop();
+    second.stop();
+  }, 30_000);
+});

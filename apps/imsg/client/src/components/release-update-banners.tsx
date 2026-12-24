@@ -7,10 +7,15 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-na
 import { useSpring } from "@/constants/springs";
 import { Radii, Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import { reloadWebClient } from "@/lib/deploy-reload";
 import { restartToStagedShell } from "@/lib/desktop-shell";
 import { useNativeUpdate } from "@/lib/native-update";
 import { releaseStatus } from "@/lib/release-status";
+import { checkServiceWorkerUpdateForSnapshot, reloadWebClientWithServiceWorker } from "@/lib/sw-reload";
+
+releaseStatus.subscribe(() => {
+  checkServiceWorkerUpdateForSnapshot(releaseStatus.getSnapshot());
+});
+checkServiceWorkerUpdateForSnapshot(releaseStatus.getSnapshot());
 
 export function ReleaseUpdateBanners(): JSX.Element | null {
   const theme = useTheme();
@@ -50,7 +55,7 @@ export function ReleaseUpdateBanners(): JSX.Element | null {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Reload web update"
-            onPress={() => reloadWebClient()}
+            onPress={() => void reloadWebClientWithServiceWorker()}
             style={({ pressed }) => [styles.action, pressed && styles.pressed]}
           >
             {({ hovered, pressed }) => <Text style={[styles.actionText, { color: hovered || pressed ? theme.text : theme.accent }]}>Reload</Text>}

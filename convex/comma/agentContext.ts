@@ -5,7 +5,7 @@ import type { QueryCtx } from "../_generated/server";
 import { commandMessage, modelTextFields, platform, route } from "../schema/comma/validators";
 import { people } from "../schema/identity/people";
 
-import { soleAccountScope } from "./accounts";
+import { soleAccountScope } from "./accountScope";
 import { imessageCapabilities } from "./bridgeState";
 import { internalMutation } from "./changeLog";
 import { sendRoute } from "./conversationIdentity";
@@ -14,8 +14,8 @@ import { findAttachment, findMessage, shownInThread } from "./conversationLookup
 import { attachmentName, isAssociated, messageImessage, modelTextFieldsOf, scopeOf, type AccountScope } from "./messageShape";
 import { resolveConversationNames } from "./names";
 import { personContext, personContextResult } from "./personContext";
+import { normalizedAddress, personForAddress } from "./personLookup";
 import { summaryText } from "./personSummaries";
-import { normalizedAddress, personForAddress } from "./photos";
 import { searchMessageRows } from "./queries";
 import { reactionsOf } from "./reactionStore";
 

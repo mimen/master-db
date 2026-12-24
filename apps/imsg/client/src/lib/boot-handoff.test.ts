@@ -63,15 +63,36 @@ test("the Convex client connects on a boot socket that opened before it was take
 
 test("the boot script opens the Convex socket and requests the token before the bundle runs", () => {
   const sockets: string[] = [];
-  const fetched: string[] = [];
+  const fetched: Array<{ url: string; signal?: AbortSignal | null }> = [];
   const window: { __commaBoot?: BootHandoff } = {};
   new Function("window", "WebSocket", "fetch", bootScript(URL))(
     window,
     class { constructor(url: string) { sockets.push(url); } },
-    (url: string) => { fetched.push(url); return Promise.reject(new Error("offline")); },
+    (url: string, init?: RequestInit) => {
+      fetched.push({ url, signal: init?.signal });
+      return Promise.reject(new Error("offline"));
+    },
   );
   expect(sockets).toEqual([URL]);
-  expect(fetched).toEqual(["/api/convex-token"]);
+  expect(fetched.map((f) => f.url)).toEqual(["/api/convex-token"]);
+  expect(fetched[0]?.signal).toBeInstanceOf(AbortSignal);
   expect(window.__commaBoot?.socket).toBeDefined();
   expect(window.__commaBoot?.token).toBeInstanceOf(Promise);
+});
+
+test("the boot script aborts a hanging token fetch after its timeout", async () => {
+  const window: { __commaBoot?: BootHandoff } = {};
+  let aborted = false;
+  new Function("window", "WebSocket", "fetch", bootScript(URL, 25))(
+    window,
+    class { constructor(_url: string) {} },
+    (_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        aborted = true;
+        reject(new DOMException("Aborted", "AbortError"));
+      }, { once: true });
+    }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(aborted).toBe(true);
 });

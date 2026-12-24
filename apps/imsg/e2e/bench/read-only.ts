@@ -8,6 +8,7 @@ export interface WriteGuard {
   /** Socket frames and requests that were dropped. */
   dropped: number;
   sockets: number;
+  fixtureHits: number;
 }
 
 const guards = new WeakMap<BrowserContext, WriteGuard>();
@@ -28,15 +29,20 @@ export function isReadFrame(frame: string | Buffer): boolean {
   }
 }
 
-/** A context for `url`. Against anything but a local fixture, it can only read. */
-export async function readOnlyContext(browser: Browser, url: string, options: BrowserContextOptions = {}): Promise<BrowserContext> {
+/** A read-only context for `url`. Always drops mutations, actions, non-GETs, and `?session=1`, even over loopback proxies. */
+export async function readOnlyContext(browser: Browser, _url: string, options: BrowserContextOptions = {}): Promise<BrowserContext> {
   // A service worker's requests go around `route`, so none may start.
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options, serviceWorkers: "block" });
-  if (isLoopback(url)) return context;
-  const guard: WriteGuard = { dropped: 0, sockets: 0 };
+  const guard: WriteGuard = { dropped: 0, sockets: 0, fixtureHits: 0 };
   guards.set(context, guard);
   await context.route("**/*", (route) => {
     const request = route.request();
+    const parsed = new URL(request.url());
+    // The local visual fixture serves read queries over POST /__fixture/* without a WebSocket.
+    if (isLoopback(request.url()) && parsed.pathname.startsWith("/__fixture/")) {
+      guard.fixtureHits++;
+      return route.continue();
+    }
     // `?session=1` is a GET that mints a sign-in session.
     if (request.method() === "GET" && !request.url().includes("session=1")) return route.continue();
     guard.dropped++;
@@ -55,9 +61,11 @@ export async function readOnlyContext(browser: Browser, url: string, options: Br
 
 /** Call once the page has loaded and before any input. A socket the guard never saw could write. */
 export function assertGuarded(context: BrowserContext, url: string): void {
-  if (isLoopback(url)) return;
   const guard = guards.get(context);
-  if (!guard || guard.sockets === 0) throw new Error("The write guard can't see this page's connection, so the bench stops here.");
+  if (!guard) throw new Error("The write guard can't see this page's connection, so the bench stops here.");
+  if (guard.sockets === 0 && !(isLoopback(url) && guard.fixtureHits > 0)) {
+    throw new Error("The write guard can't see this page's connection, so the bench stops here.");
+  }
 }
 
 /** For benches that settle, send or react: they run against a local fixture only. */

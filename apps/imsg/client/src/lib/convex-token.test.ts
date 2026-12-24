@@ -104,6 +104,16 @@ test("a Mini that hangs doesn't hold up a device with its own session", async ()
   expect(performance.now() - start).toBeLessThan(2000);
 });
 
+test("a hanging boot token request does not hold up a device with its own session", async () => {
+  const own = { renew: async () => "own-token", keepFresh: async () => {} };
+  const hanging = new Promise<Response>(() => {});
+  const { urls, fetcher } = countingFetcher();
+  const start = performance.now();
+  expect(await fetchAccessToken("", { forceRefreshToken: false }, fetcher, async () => {}, () => hanging, own)).toBe("own-token");
+  expect(performance.now() - start).toBeLessThan(2000);
+  expect(urls).toEqual([]);
+});
+
 test("a slow Mini's answer still counts when the device has no session of its own", async () => {
   const slow = Object.assign(async () => {
     await new Promise((resolve) => setTimeout(resolve, 1200));

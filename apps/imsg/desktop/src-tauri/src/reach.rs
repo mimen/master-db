@@ -1,5 +1,6 @@
-//! The window's page lives on the Mac mini. Before navigating there, the shell checks that the
-//! Mini answers and, while it doesn't, shows which link is down instead of a blank window.
+//! The window opens the saved page directly without probing the Mini first. Only when no saved
+//! page answers and the Mini can't be reached does the shell fall back to `comma-offline://`,
+//! which explains which link is down instead of showing a blank window.
 
 use std::process::Command;
 use tauri::Url;
@@ -26,6 +27,42 @@ pub fn classify(curl_exit: i32, http_status: u16, connected: bool) -> Reach {
         (7 | 28, _) => Reach::HostDown,
         (code, _) => Reach::Unknown(code),
     }
+}
+
+/// NSURLErrorCancelled: normal redirects or superseded navigations must never trigger the outage page.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const NS_URL_ERROR_CANCELLED: isize = -999;
+/// WebKitErrorFrameLoadInterruptedByPolicyChange: delivered when decidePolicyForNavigationResponse
+/// cancels a 5xx response before loading comma-offline://, so ignoring it prevents a duplicate fallback.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const WEB_KIT_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE: isize = 102;
+
+/// True when a main-frame provisional navigation failure should show the outage page.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn should_fallback_nav_error(error_code: isize, failing_url: Option<&str>) -> bool {
+    if error_code == NS_URL_ERROR_CANCELLED
+        || error_code == WEB_KIT_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE
+    {
+        return false;
+    }
+    !failing_url.is_some_and(|url| url.starts_with(&format!("{SCHEME}:")))
+}
+
+/// True when a main-frame HTTP response from the Mini's origin indicates the server is down
+/// (e.g. Tailscale Serve 502) and no service worker served a cached shell.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn should_fallback_http_status(status: isize, response_url: Option<&str>, target_origin: &str) -> bool {
+    status >= 500 && response_url.is_some_and(|url| url.starts_with(target_origin))
+}
+
+/// Origin prefix (`scheme://host[:port]`) used to scope 5xx fallback strictly to the Mini's host.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn origin_prefix(target: &Url) -> String {
+    let mut origin = format!("{}://{}", target.scheme(), target.host_str().unwrap_or_default());
+    if let Some(port) = target.port() {
+        origin.push_str(&format!(":{port}"));
+    }
+    origin
 }
 
 fn probe(target: &Url) -> Reach {
@@ -73,10 +110,14 @@ fn explain(reach: &Reach) -> (&'static str, String) {
     }
 }
 
-/// The scheme the window opens on. Every request re-checks the Mini, so the page either
-/// redirects into the app or shows the broken link and asks again in `RETRY_SECONDS`.
+/// Fallback scheme loaded only when direct navigation fails (no saved page and Mini unreachable).
 pub const SCHEME: &str = "comma-offline";
 const RETRY_SECONDS: u64 = 5;
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn fallback_url() -> String {
+    format!("{SCHEME}://localhost/")
+}
 
 pub fn page(target: &Url) -> String {
     let reach = probe(target);
@@ -101,9 +142,217 @@ p{{margin:0 0 6px;opacity:.75}}small{{opacity:.5}}</style>
     )
 }
 
+#[cfg(target_os = "macos")]
+mod macos_fallback {
+    use std::cell::RefCell;
+
+    use block2::DynBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{define_class, msg_send, DeclaredClass, MainThreadOnly};
+    use objc2_foundation::{
+        MainThreadMarker, NSError, NSHTTPURLResponse, NSString, NSURLRequest, NSURL,
+    };
+    use objc2_web_kit::{
+        WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
+        WKNavigationResponse, WKNavigationResponsePolicy, WKWebView,
+    };
+
+    use super::{fallback_url, origin_prefix, should_fallback_http_status, should_fallback_nav_error};
+
+    struct FallbackDelegateIvars {
+        inner: Option<Retained<ProtocolObject<dyn WKNavigationDelegate>>>,
+        fallback_url: String,
+        target_origin: String,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = FallbackDelegateIvars]
+        struct OfflineFallbackDelegate;
+
+        unsafe impl NSObjectProtocol for OfflineFallbackDelegate {}
+
+        unsafe impl WKNavigationDelegate for OfflineFallbackDelegate {
+            #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+            fn decide_policy_for_navigation_action(
+                &self,
+                web_view: &WKWebView,
+                navigation_action: &WKNavigationAction,
+                decision_handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
+            ) {
+                if let Some(inner) = &self.ivars().inner {
+                    unsafe {
+                        inner.webView_decidePolicyForNavigationAction_decisionHandler(
+                            web_view,
+                            navigation_action,
+                            decision_handler,
+                        );
+                    }
+                } else {
+                    decision_handler.call((WKNavigationActionPolicy::Allow,));
+                }
+            }
+
+            #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
+            fn decide_policy_for_navigation_response(
+                &self,
+                web_view: &WKWebView,
+                navigation_response: &WKNavigationResponse,
+                decision_handler: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
+            ) {
+                let is_main = unsafe { navigation_response.isForMainFrame() };
+                if is_main {
+                    let response = unsafe { navigation_response.response() };
+                    if let Some(http) = response.downcast_ref::<NSHTTPURLResponse>() {
+                        let status = http.statusCode();
+                        let url_str = http.URL()
+                            .and_then(|u| u.absoluteString())
+                            .map(|s| s.to_string());
+                        if should_fallback_http_status(
+                            status,
+                            url_str.as_deref(),
+                            &self.ivars().target_origin,
+                        ) {
+                            decision_handler.call((WKNavigationResponsePolicy::Cancel,));
+                            load_fallback(web_view, &self.ivars().fallback_url);
+                            return;
+                        }
+                    }
+                }
+                if let Some(inner) = &self.ivars().inner {
+                    unsafe {
+                        inner.webView_decidePolicyForNavigationResponse_decisionHandler(
+                            web_view,
+                            navigation_response,
+                            decision_handler,
+                        );
+                    }
+                } else {
+                    decision_handler.call((WKNavigationResponsePolicy::Allow,));
+                }
+            }
+
+            #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+            fn did_fail_provisional_navigation(
+                &self,
+                web_view: &WKWebView,
+                _navigation: Option<&WKNavigation>,
+                error: &NSError,
+            ) {
+                let code = error.code();
+                let current_url = unsafe { web_view.URL() }
+                    .and_then(|u| u.absoluteString())
+                    .map(|s| s.to_string());
+                if should_fallback_nav_error(code, current_url.as_deref()) {
+                    load_fallback(web_view, &self.ivars().fallback_url);
+                }
+            }
+
+            #[unsafe(method(webView:didCommitNavigation:))]
+            fn did_commit_navigation(
+                &self,
+                web_view: &WKWebView,
+                navigation: Option<&WKNavigation>,
+            ) {
+                if let Some(inner) = &self.ivars().inner {
+                    unsafe {
+                        inner.webView_didCommitNavigation(web_view, navigation);
+                    }
+                }
+            }
+
+            #[unsafe(method(webView:didFinishNavigation:))]
+            fn did_finish_navigation(
+                &self,
+                web_view: &WKWebView,
+                navigation: Option<&WKNavigation>,
+            ) {
+                if let Some(inner) = &self.ivars().inner {
+                    unsafe {
+                        inner.webView_didFinishNavigation(web_view, navigation);
+                    }
+                }
+            }
+
+            #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+            fn web_content_process_did_terminate(&self, web_view: &WKWebView) {
+                if let Some(inner) = &self.ivars().inner {
+                    unsafe {
+                        inner.webViewWebContentProcessDidTerminate(web_view);
+                    }
+                }
+            }
+        }
+    );
+
+    thread_local! {
+        static DELEGATES: RefCell<Vec<Retained<OfflineFallbackDelegate>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn load_fallback(web_view: &WKWebView, url_str: &str) {
+        let ns_str = NSString::from_str(url_str);
+        if let Some(url) = NSURL::URLWithString(&ns_str) {
+            let request = NSURLRequest::requestWithURL(&url);
+            let _ = unsafe { web_view.loadRequest(&request) };
+        }
+    }
+
+    pub fn install(window: &tauri::WebviewWindow, target: &tauri::Url) {
+        let target_origin = origin_prefix(target);
+        let fallback = fallback_url();
+        let _ = window.with_webview(move |platform_webview| {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let web_view_ptr = platform_webview.inner() as *const WKWebView;
+            if web_view_ptr.is_null() {
+                return;
+            }
+            let web_view: &WKWebView = unsafe { &*web_view_ptr };
+            let inner = unsafe { web_view.navigationDelegate() };
+            let allocated = mtm.alloc::<OfflineFallbackDelegate>().set_ivars(
+                FallbackDelegateIvars {
+                    inner,
+                    fallback_url: fallback.clone(),
+                    target_origin,
+                },
+            );
+            let delegate: Retained<OfflineFallbackDelegate> =
+                unsafe { msg_send![super(allocated), init] };
+            let proto: &ProtocolObject<dyn WKNavigationDelegate> =
+                ProtocolObject::from_ref(&*delegate);
+            unsafe {
+                web_view.setNavigationDelegate(Some(proto));
+            }
+            DELEGATES.with(|slot| slot.borrow_mut().push(delegate));
+
+            // If the initial direct request already failed before this delegate attached,
+            // WKWebView is no longer loading and has no committed URL.
+            let loading = unsafe { web_view.isLoading() };
+            let current_url = unsafe { web_view.URL() };
+            if !loading && current_url.is_none() {
+                load_fallback(web_view, &fallback);
+            }
+        });
+    }
+}
+
+pub fn install_offline_fallback(window: &tauri::WebviewWindow, target: &Url) {
+    #[cfg(target_os = "macos")]
+    macos_fallback::install(window, target);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, target);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{classify, offline_page, Reach};
+    use super::{
+        classify, offline_page, origin_prefix, should_fallback_http_status,
+        should_fallback_nav_error, Reach,
+    };
+    use tauri::Url;
 
     #[test]
     fn names_the_link_that_is_down() {
@@ -121,5 +370,26 @@ mod tests {
         let page = offline_page(&Reach::ServerDown(502));
         assert!(page.contains("HTTP 502"));
         assert!(page.contains(r#"http-equiv="refresh" content="5""#));
+    }
+
+    #[test]
+    fn navigation_error_fallback_skips_cancellations_and_offline_scheme() {
+        assert!(!should_fallback_nav_error(-999, Some("https://mini.example:8447/")));
+        assert!(!should_fallback_nav_error(102, Some("https://mini.example:8447/")));
+        assert!(!should_fallback_nav_error(102, None));
+        assert!(!should_fallback_nav_error(-1004, Some("comma-offline://localhost/")));
+        assert!(should_fallback_nav_error(-1004, Some("https://mini.example:8447/")));
+        assert!(should_fallback_nav_error(-1009, None));
+    }
+
+    #[test]
+    fn http_5xx_fallback_triggers_only_for_target_origin() {
+        let target = Url::parse("https://mini.example:8447/").expect("valid url");
+        let origin = origin_prefix(&target);
+        assert_eq!(origin, "https://mini.example:8447");
+        assert!(should_fallback_http_status(502, Some("https://mini.example:8447/"), &origin));
+        assert!(!should_fallback_http_status(200, Some("https://mini.example:8447/"), &origin));
+        assert!(!should_fallback_http_status(404, Some("https://mini.example:8447/"), &origin));
+        assert!(!should_fallback_http_status(502, Some("https://other.example/"), &origin));
     }
 }

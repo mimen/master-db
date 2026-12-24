@@ -1,19 +1,28 @@
 import type { ChatSummary } from "@shared/types";
 
 /**
- * The last conversation list this device saw, so a cold start paints real rows and
- * names before Convex answers (about 1.3 s on the tailnet). The live query replaces it.
+ * Legacy plaintext snapshot helpers. On web, plaintext conversation previews are no longer persisted to
+ * localStorage (the encrypted device copy replaces them); `saveChatSnapshot` only scrubs retired keys.
  */
 const KEY = "imsg.chatSnapshot.v1";
 /** Whole opened conversations, saved by a cache removed in October. Nothing reads them. */
 const RETIRED_KEYS = ["imsg.threadCache.v1"];
-/** Each save rewrites about half a megabyte, and the list changes with every message. */
-const SAVE_EVERY_MS = 60_000;
 /** Bump on any ChatSummary shape change: a cold start renders these rows with the new code before Convex answers. */
 const VERSION = 3;
 export const SNAPSHOT_MAX = 300;
 
-type Store = Pick<Storage, "getItem" | "setItem">;
+type Store = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
+
+/** Removes any plaintext list or thread cache left in localStorage by an older build. */
+export function clearPlaintextSnapshots(store: Store | undefined = webStore()): void {
+  if (!store?.removeItem) return;
+  try {
+    store.removeItem(KEY);
+    for (const key of RETIRED_KEYS) store.removeItem(key);
+  } catch {
+    // Ignore restricted storage.
+  }
+}
 
 export function webStore(): Storage | undefined {
   try {
@@ -23,15 +32,22 @@ export function webStore(): Storage | undefined {
   }
 }
 
-export function readChatSnapshot(store: Store | undefined): ChatSummary[] | null {
-  if (!store) return null;
+export function parseChatSnapshot(raw: string | null): ChatSummary[] | null {
+  if (!raw) return null;
   try {
-    const raw = store.getItem(KEY);
-    if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null || !("version" in parsed) || parsed.version !== VERSION
       || !("chats" in parsed) || !Array.isArray(parsed.chats)) return null;
     return parsed.chats as ChatSummary[];
+  } catch {
+    return null;
+  }
+}
+
+export function readChatSnapshot(store: Store | undefined): ChatSummary[] | null {
+  if (!store) return null;
+  try {
+    return parseChatSnapshot(store.getItem(KEY));
   } catch {
     return null;
   }
@@ -46,30 +62,62 @@ export function writeChatSnapshot(store: Store | undefined, chats: readonly Chat
   }
 }
 
-let latest: readonly ChatSummary[] | null = null;
-let timer: ReturnType<typeof setTimeout> | null = null;
-let savedOnce = false;
+type SealedItemStore = {
+  getItem: (name: string) => Promise<string | null>;
+  setItem: (name: string, value: string) => Promise<void>;
+};
 
-function saveLatest(): void {
-  if (timer !== null) clearTimeout(timer);
-  timer = null;
-  if (latest) writeChatSnapshot(webStore(), latest);
-  latest = null;
+let sealedStore: Promise<SealedItemStore> | null = null;
+function openSealedSnapshot(): Promise<SealedItemStore> {
+  return sealedStore ??= Promise.all([
+    import("@react-native-async-storage/async-storage"),
+    import("./sealed-items"),
+  ]).then(([{ default: storage }, { sealedItems }]) => sealedItems(storage));
 }
 
-/** Saves the first complete list at once, then at most once a minute and when the page is hidden. */
-export function saveChatSnapshot(chats: readonly ChatSummary[]): void {
-  latest = chats;
-  if (!savedOnce) {
-    savedOnce = true;
-    for (const key of RETIRED_KEYS) webStore()?.removeItem(key);
-    return saveLatest();
+let cachedSnapshot: ChatSummary[] | null = null;
+let hydrateStarted = false;
+const snapshotListeners = new Set<() => void>();
+
+function notifySnapshotListeners(): void {
+  for (const listener of snapshotListeners) listener();
+}
+
+export function getSealedChatSnapshot(): ChatSummary[] | null {
+  return cachedSnapshot;
+}
+
+export function subscribeSealedChatSnapshot(listener: () => void): () => void {
+  snapshotListeners.add(listener);
+  if (!hydrateStarted && typeof document !== "undefined") {
+    hydrateStarted = true;
+    void openSealedSnapshot().then((items) => items.getItem(KEY)).then((raw) => {
+      const parsed = parseChatSnapshot(raw);
+      if (parsed && cachedSnapshot === null) {
+        cachedSnapshot = parsed;
+        notifySnapshotListeners();
+      }
+    }).catch(() => undefined);
   }
-  timer ??= setTimeout(saveLatest, SAVE_EVERY_MS);
+  return () => {
+    snapshotListeners.delete(listener);
+  };
 }
 
-if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveLatest(); });
+let scrubbed = false;
+
+/**
+ * Scrubs any legacy plaintext list or thread cache and writes the newest rows into sealed storage
+ * (encrypted under the Mac shell's key; kept only in memory when no shell key is available).
+ */
+export function saveChatSnapshot(chats: readonly ChatSummary[]): void {
+  if (!scrubbed) {
+    scrubbed = true;
+    clearPlaintextSnapshots();
+  }
+  if (typeof document === "undefined") return;
+  const payload = JSON.stringify({ version: VERSION, chats: chats.slice(0, SNAPSHOT_MAX) });
+  void openSealedSnapshot().then((items) => items.setItem(KEY, payload)).catch(() => undefined);
 }
 
 /**

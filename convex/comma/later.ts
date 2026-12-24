@@ -8,8 +8,9 @@ import { assertAllowed } from "../_lib/authed";
 
 import { internalMutation, mutation } from "./changeLog";
 import { ruledOf } from "./conversationIdentity";
-import { conversationView, withConversationState, listReader } from "./queries";
+import { conversationView } from "./queries";
 import { conversationOf, stateOf, writeState } from "./triage";
+import { withConversationState, listReader } from "./views";
 
 /**
  * Later and Follow up, Comma's own deferrals on comma_conversation_state. Neither touches the platform: a snoozed

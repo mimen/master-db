@@ -207,6 +207,36 @@ export async function restartToStagedShell(
   }
 }
 
+export const MESSAGE_COPY_KEY_COMMAND = "message_copy_key";
+/** The shell reads the keychain at launch, so an answer this late means it is stuck, and the app goes on without. */
+const KEY_TIMEOUT_MS = 5_000;
+const KEY_BYTES = 32;
+
+/**
+ * The key this Mac's copy of the messages is sealed with. The shell keeps it in the login keychain.
+ * - "none": a browser, or a shell from before it kept one. Nothing here can be sealed.
+ * - "failed": the keychain is locked or doesn't answer. Nothing private may be written until it does.
+ * Either way the app reads from the server as before.
+ */
+export async function messageCopyKey(win: DesktopShellWindow | undefined = defaultWindow(), timeoutMs = KEY_TIMEOUT_MS): Promise<Uint8Array | "none" | "failed"> {
+  const invoke = tauriGlobal(win)?.core?.invoke;
+  if (!invoke) return "none";
+  try {
+    const encoded = await Promise.race([
+      invoke<string>(MESSAGE_COPY_KEY_COMMAND),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("the keychain didn't answer")), timeoutMs)),
+    ]);
+    const key = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+    if (key.length !== KEY_BYTES) throw new Error("the shell sent something that isn't a key");
+    return key;
+  } catch (error) {
+    // Tauri rejects with a string. Never the answer itself: only why there is none.
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`[comma] no key for the device copy: ${reason}`);
+    return /command \S+ not found/i.test(reason) ? "none" : "failed";
+  }
+}
+
 const SHELL_RELEASE_POLL_MS = 30_000;
 
 /**

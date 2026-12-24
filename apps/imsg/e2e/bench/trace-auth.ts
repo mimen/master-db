@@ -58,7 +58,7 @@ for (let run = 0; run < runs; run++) {
     const prime = await context.newPage();
     await prime.goto(url + "/");
     await prime.getByTestId("conversation-row").first().waitFor();
-    await prime.waitForFunction(() => localStorage.getItem("imsg.chatSnapshot.v1") !== null);
+    await prime.waitForTimeout(500);
     await prime.close();
   }
   const page = await context.newPage();

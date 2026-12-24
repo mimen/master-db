@@ -11,8 +11,9 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { ALLOWED_EMAIL } from "../_lib/authed";
 import schema from "../schema";
 
-import { listConversations, listReader, withConversationState } from "./queries";
+import { listConversations } from "./queries";
 import { commaModules } from "./testModules.vitest";
+import { listReader, withConversationState } from "./views";
 
 type Args = FunctionArgs<typeof api.comma.queries.listConversations>;
 type Result = FunctionReturnType<typeof api.comma.queries.listConversations>;

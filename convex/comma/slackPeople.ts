@@ -3,7 +3,7 @@ import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { recomputePersonAggregates } from "../identity/internal";
 
-import { personForNormalized } from "./photos";
+import { personForNormalized } from "./personLookup";
 import type { SlackUser } from "./slackEvents";
 
 /**

@@ -6,8 +6,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=desktop-app-verify.sh
 source "$SCRIPT_DIR/desktop-app-verify.sh"
 
-APP="${COMMA_APP:-$HOME/Applications/Comma.app}"
-STAGED="${COMMA_STAGED_APP:-${APP}.staged}"
+APP="$(comma_canonical_path "${COMMA_APP:-$HOME/Applications/Comma.app}")"
+STAGED="$(comma_canonical_path "${COMMA_STAGED_APP:-${APP}.staged}")"
+EXPECTED_BUNDLE_ID="${COMMA_BUNDLE_ID:-com.milad.imsg.desktop}"
+EXPECTED_ARCH="${COMMA_ARCH:-arm64}"
 LOCK_WAIT_TIMEOUT="${COMMA_ACTIVATION_LOCK_TIMEOUT_SECONDS:-15}"
 [[ "$LOCK_WAIT_TIMEOUT" =~ ^[0-9]+$ ]] && [ "$LOCK_WAIT_TIMEOUT" -le 60 ] \
   || { printf 'activation lock wait must be between 0 and 60 seconds\n' >&2; exit 1; }
@@ -21,7 +23,7 @@ ACTIVATOR="$SCRIPT_DIR/desktop-activate.sh"
 [ -d "$STAGED" ] || { printf 'no staged Comma shell is available\n' >&2; exit 1; }
 expected_sha="$(comma_plist_value "$STAGED" CommaSourceSHA)"
 [[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]] || { printf 'staged Comma shell has an invalid source SHA\n' >&2; exit 1; }
-comma_verify_app "$STAGED" "$expected_sha"
+comma_verify_app "$STAGED" "$expected_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
 
 binary="$APP/Contents/MacOS/$(comma_plist_value "$APP" CFBundleExecutable)"
 wait_pid="$(comma_running_pids "$binary" 2>/dev/null || true)"
