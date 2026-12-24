@@ -174,9 +174,14 @@ function FoundPerson({
     const nickChanged = next.nickname !== before.nickname;
     const orgChanged = next.organization !== before.organization;
     if (!firstChanged && !lastChanged && !nickChanged && !orgChanged) return;
+    // The server rebuilds the display name from first and last, so a deliberate one ("DJ Alex") goes along to be kept.
+    // Someone with only a display name has none to keep: filling in first and last renames them.
+    const fromParts = [before.first, before.last].filter(Boolean).join(" ");
+    const keepsName = (firstChanged || lastChanged) && fromParts && person.display_name && person.display_name !== fromParts;
     try {
       await renamePerson({
         personId: person._id,
+        ...(keepsName ? { display_name: person.display_name } : {}),
         ...(firstChanged ? { first_name: next.first } : {}),
         ...(lastChanged ? { last_name: next.last } : {}),
         ...(nickChanged ? { nickname: next.nickname } : {}),

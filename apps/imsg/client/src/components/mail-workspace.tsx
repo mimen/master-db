@@ -463,15 +463,32 @@ export function EmailReader({ conversationId, subject, regularSenders: listed, p
     name: message.isFromMe ? "you" : message.sender?.name ?? message.gmail.from.name ?? message.gmail.from.address,
     date: message.dateCreated, text: message.modelText ?? splitQuote(message.text)?.fresh ?? message.text,
   } : null;
-  const compose = (mode: CardAction, message = replyTarget, extra: { text?: string; note?: string; files?: readonly MailFile[] } = {}) => {
+  /** False when there is no message to answer, so nothing opened. */
+  const compose = (mode: CardAction, message = replyTarget, extra: { text?: string; note?: string; files?: readonly MailFile[]; unsaved?: true } = {}): boolean => {
     const source = message && sourceOf(message);
-    if (!source) return;
-    if (mode === "forward") return setComposing({ mode, replyTo: { ...source, text: message.text }, files: messageFiles(message) });
+    if (!source) return false;
+    if (mode === "forward") {
+      setComposing({ mode, replyTo: { ...source, text: message.text }, files: messageFiles(message) });
+      return true;
+    }
     // A draft's own files go checked. The thread's files are offered unchecked, so copying someone onto the thread
     // with the invoice is one tap; Reply all lists them and a plain Reply leaves them out.
     const drafted = (extra.files ?? []).map((file) => ({ ...file, on: true }));
     const offered = files.filter((file) => !drafted.some((d) => d.storageId === file.storageId)).map((file) => ({ ...file, on: false, offered: true }));
     setComposing({ mode, replyTo: source, ...extra, files: [...drafted, ...offered] });
+    return true;
+  };
+  const writtenRef = useRef(false);
+  const [resends, setResends] = useState(0);
+  /** Opens a reply that did not go out with what it said. False leaves it where it is: a reply being written is not replaced. */
+  const editResend = (message: Email): boolean => {
+    if (composing && writtenRef.current) {
+      showToast("Send or discard the open reply first.");
+      return false;
+    }
+    if (!compose("reply", messages.find((m) => m.guid === message.replyToGuid) ?? replyTarget, { text: message.text, unsaved: true })) return false;
+    setResends((count) => count + 1);
+    return true;
   };
   // An agent's draft for this thread opens the composer with its text and files, once per draft.
   if (draft?.text && !composing && openedDraft !== draft.updatedAt && replyTarget) {
@@ -555,7 +572,7 @@ export function EmailReader({ conversationId, subject, regularSenders: listed, p
             onToggle={() => setToggled((current) => new Map(current).set(message._id, !isOpen(message._id)))}
             onLayout={message._id === initial.target ? land : undefined}
             onCompose={message.gmail && !pendingClientKey(message.guid) ? (mode) => compose(mode, message) : undefined}
-            onEditResend={pendingClientKey(message.guid) ? () => compose("reply", messages.find((m) => m.guid === message.replyToGuid) ?? replyTarget, { text: message.text }) : undefined}
+            onEditResend={pendingClientKey(message.guid) ? () => editResend(message) : undefined}
           />
         ))}
       </ScrollView>
@@ -563,7 +580,8 @@ export function EmailReader({ conversationId, subject, regularSenders: listed, p
         // A forward is a new thread, so it opens as the compose sheet; a reply docks here under the cards.
         <View style={composing.mode === "forward" ? null : [styles.column, { paddingBottom: bottom }]}>
           <EmailComposer
-            key={`${composing.mode === "new" ? "" : composing.replyTo.guid}:${composing.mode}:${openedDraft ?? 0}`}
+            // An open composer reads its start only once, so a resend into the same reply needs a new one.
+            key={`${composing.mode === "new" ? "" : composing.replyTo.guid}:${composing.mode}:${openedDraft ?? 0}:${resends}`}
             conversationId={conversationId}
             accountId={conversation?.accountId ?? null}
             mailboxes={mailboxes}
@@ -571,6 +589,7 @@ export function EmailReader({ conversationId, subject, regularSenders: listed, p
             subject={threadSubject}
             self={self}
             hasDraft={draft !== null && draft !== undefined}
+            writtenRef={writtenRef}
             onClose={() => setComposing(null)}
           />
         </View>
@@ -601,8 +620,8 @@ function EmailCard({ message, open, latest, imagesByDefault, onToggle, onLayout,
   onLayout?: (event: LayoutChangeEvent) => void;
   /** Reply, reply all or forward this message; absent while it is still sending. */
   onCompose?: (mode: CardAction) => void;
-  /** A reply of the user's that did not go out: opens the composer with what was written. */
-  onEditResend?: () => void;
+  /** A reply of the user's that did not go out: opens the composer with what was written, and says whether it did. */
+  onEditResend?: () => boolean;
 }): JSX.Element {
   const theme = useTheme();
   const [asked, setAsked] = useState(false);
@@ -782,7 +801,7 @@ function useInlineImages(attachments: readonly Attachment[]): Readonly<Record<st
  * Where an email that has not landed stands, and what to do with one that did not go out: Retry, Edit and resend, or
  * Discard. An unknown outcome is never offered for a Retry; it may have gone.
  */
-function SendState({ clientKey, state, onEdit }: { clientKey: string; state: NonNullable<Email["sendState"]>; onEdit?: () => void }): JSX.Element {
+function SendState({ clientKey, state, onEdit }: { clientKey: string; state: NonNullable<Email["sendState"]>; onEdit?: () => boolean }): JSX.Element {
   const theme = useTheme();
   const stranded = state === "failed" || state === "notSent";
   const [row] = useQuery(commaApi.outboxStatusFor, stranded ? { clientKeys: [clientKey] } : "skip") ?? [];
@@ -795,7 +814,7 @@ function SendState({ clientKey, state, onEdit }: { clientKey: string; state: Non
   const discard = () => run((client) => mailSendActionsVia(client).cancel(clientKey), "Couldn't discard it.");
   const actions = !stranded ? [] : [
     ...(row?.status === "unknown" ? [] : [{ label: "Retry", onPress: () => run((client) => mailSendActionsVia(client).retry(clientKey, `send-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`), "Couldn't send it again.") }]),
-    ...(onEdit ? [{ label: "Edit and resend", onPress: () => { onEdit(); discard(); } }] : []),
+    ...(onEdit ? [{ label: "Edit and resend", onPress: () => { if (onEdit()) discard(); } }] : []),
     { label: "Discard", onPress: discard },
   ];
   return (

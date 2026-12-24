@@ -30,6 +30,7 @@ import { INPUT_BORDER_W, INPUT_PADDING_H, MIRROR_INSET_H } from "@/lib/composer-
 import { uploadAndSendAttachment } from "@/lib/attachment-upload";
 import { setTyping as sendTyping } from "@/lib/presence-api";
 import { messagingCommandError } from "@/lib/messaging-api";
+import { UnknownCommandError } from "@/lib/command-results";
 import { sendWithSuggestionFeedback } from "@/lib/ai-api";
 import { getDraft, setDraft } from "@/lib/drafts";
 import { draftBubble, pendingSends, SendCancelledError } from "@/lib/pending-sends";
@@ -272,7 +273,7 @@ export function Composer({
   chat,
   isGroup,
   participants,
-  replyTo,
+  replyTo: threadReplyTo,
   editing,
   onClearReply,
   onClearEditing,
@@ -317,6 +318,14 @@ export function Composer({
   }
   const textRef = useRef(text);
   textRef.current = text;
+  // The target of a reply whose files are still uploading. The thread holds it in case they fail; until then the composer
+  // stands as if it were cleared, so what is typed meanwhile is no reply to it.
+  const [uploadingReplyTo, setUploadingReplyTo] = useState<Message | null>(null);
+  const replyTo = threadReplyTo === uploadingReplyTo ? null : threadReplyTo;
+  const threadReplyToRef = useRef(threadReplyTo);
+  threadReplyToRef.current = threadReplyTo;
+  /** The thread outlives this composer when the user opens another conversation in it. */
+  const leftRef = useRef(false);
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const pendingRef = useRef<PendingAttachment[]>([]);
   const suggestionAttribution = useRef<SuggestionAttribution | null>(null);
@@ -454,6 +463,7 @@ export function Composer({
 
   useEffect(
     () => () => {
+      leftRef.current = true;
       for (const attachment of pendingRef.current) cleanupPendingAttachment(attachment);
       if (sentTimerRef.current) clearTimeout(sentTimerRef.current);
       if (typingIdle.current) clearTimeout(typingIdle.current);
@@ -629,7 +639,13 @@ export function Composer({
       replacePending([]);
       clearText();
       setDraft(conversationId, "");
-      onClearReply();
+      if (activeReplyTo) setUploadingReplyTo(activeReplyTo);
+      /** Shows the target again, or clears it once the reply has gone, unless another was chosen meanwhile. */
+      const endUpload = (gone: boolean) => {
+        if (!activeReplyTo) return;
+        setUploadingReplyTo((current) => (current === activeReplyTo ? null : current));
+        if (gone && !leftRef.current && threadReplyToRef.current === activeReplyTo) onClearReply();
+      };
       setBusy(true);
       // Confirm on touch-up, not on upload completion — Apple plays the whoosh
       // when you commit, and a confirmation that waits on the network reads as lag.
@@ -638,8 +654,9 @@ export function Composer({
       setStatus("sending");
       let sent = 0;
       let textSent = false;
+      const together = chat.route.platform === "slack" && attachments.every((a) => !a.contact);
       try {
-        if (chat.route.platform === "slack" && attachments.every((a) => !a.contact)) {
+        if (together) {
           await uploadAssetsTogether(attachments, caption);
           sent = attachments.length;
         } else {
@@ -654,11 +671,14 @@ export function Composer({
           onSending();
           textSent = true;
         }
+        endUpload(true);
         setStatus("sent");
         // No playSend() here — confirmation already fired on touch-up above.
       } catch (error) {
         setStatus("idle");
         hapticFailure();
+        // A file may have gone even though nothing confirmed it. It stays out, with its caption: sent again, it could arrive twice.
+        if (error instanceof UnknownCommandError) sent += together ? attachments.length : 1;
         // What did not go out comes back: the files still to send, and the text unless it already went.
         stage(attachments.slice(sent));
         const textLeft = (caption !== undefined && sent === 0) || (textApart && !textSent);
@@ -668,6 +688,8 @@ export function Composer({
           setMentions(outgoing.mentions);
           setSelection({ start: trimmed.length, end: trimmed.length });
         }
+        if (textLeft && !getDraft(conversationId)) setDraft(conversationId, trimmed);
+        endUpload(!textLeft && sent === attachments.length);
         showToast(messagingCommandError(error, `Couldn't send the attachment. ${checkExecutor}`));
       } finally {
         for (const attachment of attachments.slice(0, sent)) cleanupPendingAttachment(attachment);
@@ -680,7 +702,7 @@ export function Composer({
     const landed = pendingSends.send({ ...chat, isGroup }, { text: trimmed, replyTo, mentions: outgoingMentions });
     clearText();
     setDraft(conversationId, "");
-    onClearReply();
+    if (replyTo) onClearReply();
     onSending();
     playSend();
     hapticSend();
@@ -945,17 +967,20 @@ ${url}` : url;
     startingRecording.current = true;
     try {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
+      // Leaving stops a take under way; one still starting has to notice for itself, or the microphone stays on.
+      if (leftRef.current) return;
       if (!perm.granted) {
         showToast("Microphone access is off. Allow it in Settings.");
         return;
       }
       await recorder.prepareToRecordAsync();
+      if (leftRef.current) return;
       recorder.record();
       recordStartedAt.current = Date.now();
       // The hold ended while the permission prompt or prepare was in flight.
       if (Platform.OS !== "web" && !micHeld.current) void finishRecording("cancel");
     } catch {
-      showToast("Couldn't start recording. Check microphone access.");
+      if (!leftRef.current) showToast("Couldn't start recording. Check microphone access.");
     } finally {
       startingRecording.current = false;
     }
@@ -995,7 +1020,8 @@ ${url}` : url;
     } catch (error) {
       if (temp) {
         onWithdraw(temp.guid);
-        if (uri) stage([{ uri, name: filename, mime: "audio/mp4", isImage: false, voice: true, cleanup: Platform.OS === "web" ? "object-url" : null }]);
+        if (uri && error instanceof UnknownCommandError) revokeVoice(uri);
+        else if (uri) stage([{ uri, name: filename, mime: "audio/mp4", isImage: false, voice: true, cleanup: Platform.OS === "web" ? "object-url" : null }]);
       }
       hapticFailure();
       showToast(messagingCommandError(error, `Couldn't send the voice message. ${checkExecutor}`));
@@ -1042,7 +1068,7 @@ ${url}` : url;
           });
           clearText();
           setDraft(conversationId, "");
-          onClearReply();
+          if (replyTo) onClearReply();
           showToast(`Scheduled ${option.label.toLowerCase()}`);
         },
       })),
@@ -1297,7 +1323,7 @@ ${url}` : url;
           setCustomScheduleOpen(false);
           clearText();
           setDraft(conversationId, "");
-          onClearReply();
+          if (replyTo) onClearReply();
           showToast("Message scheduled");
           void scheduleLater(sendAt).catch((error: unknown) => {
             textRef.current = restore.text;
