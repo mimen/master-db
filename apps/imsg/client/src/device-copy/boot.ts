@@ -1,3 +1,4 @@
+import { isCaughtUp } from "@/lib/live-socket";
 import type { CopyLink } from "./link";
 import type { Answer, CopyStatus, Question } from "./port";
 import type { CompareInput, SideBySide } from "./side-by-side";
@@ -37,7 +38,11 @@ function sideBySideKeyOf(followKey: string): string | null {
   }
 }
 
-export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null): CopyRuntime {
+/** How long a connected page waits for a copy that is behind before it shows the server's answers instead. */
+const BEHIND_MS = 10_000;
+
+export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null, connected: () => boolean = () => false,
+  after = (ms: number, run: () => void) => { const id = setTimeout(run, ms); return () => clearTimeout(id); }): CopyRuntime {
   let status: CopyStatus = link.status();
   const stateListeners = new Set<() => void>();
   const follows = new Map<string, Slot>();
@@ -45,7 +50,21 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null)
   const emit = (set: Set<() => void>) => {
     for (const fn of set) fn();
   };
-  const isFallenBack = () => sideBySide?.isFallenBack() ?? false;
+  let stuck = false;
+  let stopLooking: (() => void) | null = null;
+  const isFallenBack = () => stuck || (sideBySide?.isFallenBack() ?? false);
+  /** Connected at two looks in a row and still behind: the copy can't catch up, or not soon, and it may be old. */
+  const lookBehind = (wasConnected = false) => {
+    stopLooking?.();
+    stopLooking = null;
+    const was = stuck;
+    if (!status.filled || status.caughtUp) stuck = false;
+    else {
+      stuck = wasConnected && connected();
+      stopLooking = after(BEHIND_MS, () => lookBehind(connected()));
+    }
+    if (stuck !== was) for (const set of [stateListeners, ...[...follows.values()].map((slot) => slot.listeners)]) emit(set);
+  };
 
   const attach = (key: string, slot: Slot) => {
     slot.stop = link.follow(JSON.parse(key) as Question, (answer) => {
@@ -63,10 +82,14 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null)
   };
 
   const stopStatus = link.onStatus(() => {
+    const { filled, caughtUp } = status;
     status = link.status();
+    if (filled !== status.filled || caughtUp !== status.caughtUp) lookBehind();
     emit(stateListeners);
     for (const slot of follows.values()) emit(slot.listeners);
   });
+
+  lookBehind();
 
   const stopSideBySide = sideBySide?.subscribe(() => {
     if (sideBySide.isFallenBack()) detachFollows();
@@ -88,7 +111,7 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null)
       if (!slot) {
         slot = { answer: null, listeners: new Set(), stop: null };
         follows.set(key, slot);
-        if (!isFallenBack()) attach(key, slot);
+        if (!sideBySide?.isFallenBack()) attach(key, slot);
       }
       slot.listeners.add(listener);
       return () => {
@@ -117,6 +140,7 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null)
     dispose() {
       stopStatus();
       stopSideBySide?.();
+      stopLooking?.();
       detachFollows();
       follows.clear();
       stateListeners.clear();
@@ -139,5 +163,5 @@ export async function bootCopy(): Promise<CopyRuntime | null> {
   if (!link) return null;
   const sideBySide = sharedSideBySide();
   hearServerTerms(convexClient, sideBySide);
-  return createCopyRuntime(link, sideBySide);
+  return createCopyRuntime(link, sideBySide, () => isCaughtUp(convexClient.connectionState()) && navigator.onLine !== false);
 }

@@ -136,4 +136,35 @@ describe("copy-start reactive singleton", () => {
     expect(fake.followerCount()).toBe(0);
     runtime.dispose();
   });
+
+  test("a connected page stops showing a copy that stays behind, and shows it again once it has caught up", () => {
+    let online = false;
+    let due: (() => void) | null = null;
+    const look = () => { const run = due; due = null; run?.(); };
+    const fake = makeFakeLink();
+    fake.emitStatus({ loaded: true, filled: true, caughtUp: false });
+    const runtime = createCopyRuntime(fake.link, createSideBySide({ store: null, flushAfterMs: 0 }), () => online,
+      (_ms, run) => { due = run; return () => { due = null; }; });
+    const question: Question = { ask: "conversations" };
+    const key = JSON.stringify(question);
+    let told = 0;
+    runtime.subscribeFollow(key, () => { told++; });
+    fake.emitAnswer(question, { value: ["old"], complete: true });
+    for (let i = 0; i < 5; i++) look();
+    expect(runtime.isFallenBack(), "offline, the copy is all there is").toBe(false);
+
+    online = true;
+    look();
+    look();
+    expect(runtime.isFallenBack()).toBe(true);
+    expect(runtime.getFollow(key)).toBeNull();
+    expect(told).toBeGreaterThan(1);
+
+    fake.emitAnswer(question, { value: ["new"], complete: true });
+    fake.emitStatus({ loaded: true, filled: true, caughtUp: true });
+    expect(runtime.isFallenBack()).toBe(false);
+    expect(runtime.getFollow(key)).toEqual({ value: ["new"], complete: true });
+    expect(due).toBeNull();
+    runtime.dispose();
+  });
 });
