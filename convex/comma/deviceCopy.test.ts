@@ -854,6 +854,34 @@ describe("the device copy ends where the server is", () => {
     slow.stop();
   }, 30_000);
 
+  test("the saved lists are shown at once, but not when other view code drew them, as after an update", async () => {
+    const w = world(rng(41));
+    const { does } = life(w, rng(41));
+    for (let i = 0; i < 4; i++) await does.chat();
+    const stored = disk();
+    const net = w.connect();
+    const first = await start(w, stored.open().storage, net.server);
+    await net.push();
+    await quiet(first);
+    const place = "meta\nviews";
+    for (let i = 0; i < 2_000 && !stored.data.has(place); i++) await tick(1);
+    first.stop();
+    const saved = JSON.parse(new TextDecoder().decode(stored.data.get(place))) as { conversations: { displayName: string }[] };
+    for (const row of saved.conversations) row.displayName = "As it was drawn";
+    /** What a cold start without a network lists, with this on the disk. */
+    const listed = async (entry: object) => {
+      stored.data.set(place, new TextEncoder().encode(JSON.stringify(entry)));
+      const cold = w.connect();
+      cold.up = false;
+      const copy = await start(w, stored.open().storage, cold.server);
+      const answer = await copy.ask({ ask: "conversations" });
+      copy.stop();
+      return seen(answer.value);
+    };
+    expect(await listed(saved)).toEqual(seen(saved.conversations));
+    expect(await listed({ ...saved, code: "older" })).toEqual(seen(await serverSays(w, { ask: "conversations" })));
+  }, 30_000);
+
   test("revocation still erases the device copy when another window wrote meta last", async () => {
     const w = world(rng(12));
     const { does } = life(w, rng(12));

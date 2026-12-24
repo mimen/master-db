@@ -14,6 +14,7 @@ import type { PaginationOptions } from "convex/server";
 
 import { FOLLOWED } from "../../../../../convex/comma/followed";
 import * as views from "../../../../../convex/comma/views";
+import { VIEWS_VERSION } from "../../../shared/views-version";
 import { rowAfter } from "../lib/row-after";
 
 import { localContext, Table, type LocalTable, type Row, type RowSource } from "./local-db";
@@ -184,9 +185,10 @@ class Copy implements DeviceCopy {
         if (!this.meta) break;
         if (first && this.meta.filled) {
           const views = await this.deps.storage.get("meta", "views");
-          const saved = views && await this.decode(views).then((value) => value as { place: Place; conversations: unknown[]; emailThreads: unknown[] }, () => null);
-          // Saved after a commit, so a crash in between leaves an older one, which must not be shown.
-          if (saved && JSON.stringify(saved.place) === JSON.stringify(this.meta.place)) {
+          const saved = views && await this.decode(views).then((value) => value as { place: Place; code?: string; conversations: unknown[]; emailThreads: unknown[] }, () => null);
+          // Saved after a commit, so a crash in between leaves an older one, which must not be shown. Nor may one that other
+          // view code drew: after an update it would stay on screen until the next change arrives.
+          if (saved && saved.code === VIEWS_VERSION && JSON.stringify(saved.place) === JSON.stringify(this.meta.place)) {
             this.saved = saved;
             ready();
           }
@@ -864,7 +866,7 @@ class Copy implements DeviceCopy {
     if (!this.meta?.filled || this.unsaved.size > 0 || this.saved) return;
     const all: PaginationOptions = { numItems: Number.MAX_SAFE_INTEGER - 1, cursor: null };
     const [conversations, emailThreads] = [await views.conversationsPage(this.listCtx, all), await views.emailThreadsPage(this.listCtx, all)];
-    const write = await this.write("meta", "views", { place: this.meta.place, conversations: conversations.page, emailThreads: emailThreads.page });
+    const write = await this.write("meta", "views", { place: this.meta.place, code: VIEWS_VERSION, conversations: conversations.page, emailThreads: emailThreads.page });
     await this.deps.storage.commit([write], { store: "meta", key: "meta", value: this.metaBytes }).catch(() => false);
   }
 
