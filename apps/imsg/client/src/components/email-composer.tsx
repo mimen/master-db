@@ -74,6 +74,7 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [pickInitialSendAt, setPickInitialSendAt] = useState<number>(() => Date.now() + 3_600_000);
   const showSheet = useActionSheet();
   const replying = mode === "reply" || mode === "replyAll";
   const listed = files.filter((file) => mode !== "reply" || !file.offered);
@@ -121,7 +122,12 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
     setError(null);
     if (replying && conversationId) {
       // Refused at enqueue, the composer is still open and says why. After it closes, the card shows the outcome.
-      runCommand(conversationId, reply(text), { onQueued: onClose }).catch(refused);
+      runCommand(conversationId, reply(text), {
+        onQueued: () => {
+          if (hasDraft) void clearDraft().catch(() => undefined);
+          onClose();
+        },
+      }).catch(refused);
       return;
     }
     // A new email or forward has no card to show its outcome, so the composer holds what was written until Gmail has it.
@@ -156,7 +162,7 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
       anchor: pressAnchor(event),
       actions: [
         ...scheduleOptions().map((option) => ({ label: option.label, onPress: () => later(option.at) })),
-        { label: "Choose Date & Time…", onPress: () => setPicking(true) },
+        { label: "Choose Date & Time…", onPress: () => { setPickInitialSendAt(Date.now() + 3_600_000); setPicking(true); } },
       ],
     });
   };
@@ -301,7 +307,7 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
           visible={picking}
           title="Send Email Later"
           initialText={text}
-          initialSendAt={Date.now() + 3_600_000}
+          initialSendAt={pickInitialSendAt}
           textEditable={false}
           onClose={() => setPicking(false)}
           onSubmit={(body, sendAt) => schedule(body, sendAt)}

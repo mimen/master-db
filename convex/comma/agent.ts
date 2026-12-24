@@ -456,17 +456,18 @@ export const agentRequestSend = internalMutation({
   handler: async (ctx, { chatId, conversationId, itemKey, text }) => {
     const chat = await requireChat(ctx, chatId);
     if (chat.conversationId !== conversationId) throw new Error("The agent chat belongs to another conversation");
-    if (!text.trim()) throw new Error("A send needs text");
+    const trimmed = text.trim();
+    if (!trimmed) throw new Error("A send needs text");
     if (await itemFor(ctx, chatId, itemKey)) return null;
     const conversation = await ctx.db.get(conversationId);
     if (!conversation) throw new Error("Conversation not found");
     // Approve enqueues this exact payload, so a route that would refuse it is refused here, before the card.
-    const unsupported = unsupportedReason(sendRoute(conversation), conversation.isGroup, { kind: "send", text });
+    const unsupported = unsupportedReason(sendRoute(conversation), conversation.isGroup, { kind: "send", text: trimmed });
     if (unsupported) throw new ConvexError(unsupported);
     const people = (await conversationPeople(ctx, conversation)).map(({ person }) => person);
     const recipient = resolveConversationNames(conversation, people).displayName;
     const now = Date.now();
-    await upsertItems(ctx, chatId, [{ key: itemKey, entry: { kind: "send_request", text, recipient, status: "pending" } }], now);
+    await upsertItems(ctx, chatId, [{ key: itemKey, entry: { kind: "send_request", text: trimmed, recipient, status: "pending" } }], now);
     await ctx.db.patch(chatId, { awaitingApproval: true, updatedAt: now, ...REOPENED });
     return null;
   },

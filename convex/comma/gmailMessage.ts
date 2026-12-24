@@ -19,6 +19,7 @@ export type GmailMessage = {
   from: EmailAddress;
   to: EmailAddress[];
   cc: EmailAddress[];
+  replyTo?: EmailAddress[];
   subject: string;
   snippet: string;
   bulk: boolean;
@@ -37,7 +38,7 @@ export type GmailMessage = {
 export type GmailAttachment = { partId: string; filename: string; mimeType: string; size: number; contentId?: string; inline: boolean };
 
 /** The headers bulk screening and the reader need; a metadata read asks for exactly these. */
-export const METADATA_HEADERS = ["From", "To", "Cc", "Subject", "List-Unsubscribe", "List-Id", "Precedence", "Auto-Submitted"] as const;
+export const METADATA_HEADERS = ["From", "To", "Cc", "Reply-To", "Subject", "List-Unsubscribe", "List-Id", "Precedence", "Auto-Submitted"] as const;
 
 const TEXT_LIMIT = 20_000;
 /** Above this the reader shows the plain text; a Convex document holds at most 1 MiB. */
@@ -64,10 +65,25 @@ export function parseAddresses(header: string | undefined): EmailAddress[] {
   const entries: string[] = [""];
   let quoted = false;
   let angled = false;
+  let escaped = false;
   for (const char of header) {
-    if (char === "\"" ) quoted = !quoted;
+    if (escaped) {
+      escaped = false;
+      entries[entries.length - 1] += char;
+      continue;
+    }
+    if (char === "\\" && quoted) {
+      escaped = true;
+      entries[entries.length - 1] += char;
+      continue;
+    }
+    if (char === "\"") quoted = !quoted;
     else if (char === "<" && !quoted) angled = true;
-    else if (char === ">" && !quoted) angled = false;
+    else if (char === ">") {
+      // An unbalanced quote in a display name (e.g. `O"Brien <a@b.c>, Sam <s@b.c>`) must not swallow later recipients.
+      angled = false;
+      quoted = false;
+    }
     if (char === "," && !quoted && !angled) entries.push("");
     else entries[entries.length - 1] += char;
   }
@@ -94,15 +110,34 @@ export function isBulk(headers: Map<string, string>, labelIds: readonly string[]
 
 type Found = { text?: string; html?: string; files: Part[] };
 
-/** The first plain and HTML bodies, and every part with a filename, which Gmail serves as an attachment. */
+const dispositionOf = (part: Part) => part.headers?.find((header) => header.name.toLowerCase() === "content-disposition")?.value.toLowerCase() ?? "";
+
+/**
+ * Collects plain and HTML bodies (joining consecutive text parts around inline attachments, as Apple Mail emits)
+ * and attachment parts. Never recurses into `message/rfc822` so an attached email cannot replace this message's body.
+ */
 function bodies(part: Part | undefined, found: Found = { files: [] }): Found {
   if (!part) return found;
-  if (part.filename && part.partId !== undefined && (part.body?.attachmentId || part.body?.data)) {
-    found.files.push(part);
+  const mime = (part.mimeType ?? "").toLowerCase();
+  const hasPayload = Boolean(part.body?.attachmentId || part.body?.data);
+  if (mime === "message/rfc822") {
+    if (part.partId !== undefined && hasPayload) {
+      found.files.push(part.filename ? part : { ...part, filename: "attached-message.eml" });
+    }
     return found;
   }
-  if (part.body?.data && part.mimeType === "text/plain" && found.text === undefined) found.text = decodeBody(part.body.data);
-  if (part.body?.data && part.mimeType === "text/html" && found.html === undefined) found.html = decodeBody(part.body.data);
+  if (part.partId !== undefined && hasPayload && (part.filename || (part.body?.attachmentId && (dispositionOf(part).startsWith("attachment") || (!mime.startsWith("text/") && !mime.startsWith("multipart/")))))) {
+    found.files.push(part.filename ? part : { ...part, filename: "attachment" });
+    return found;
+  }
+  if (part.body?.data && mime === "text/plain") {
+    const decoded = decodeBody(part.body.data);
+    found.text = found.text === undefined ? decoded : `${found.text}\n${decoded}`;
+  }
+  if (part.body?.data && mime === "text/html") {
+    const decoded = decodeBody(part.body.data);
+    found.html = found.html === undefined ? decoded : `${found.html}${decoded}`;
+  }
   for (const child of part.parts ?? []) bodies(child, found);
   return found;
 }
@@ -149,9 +184,11 @@ export function parseGmailMessage(raw: RawGmailMessage): GmailMessage {
     const cleaned = found.html !== undefined ? cleanEmailHtml(found.html) : undefined;
     const text = clip(found.text ?? (found.html !== undefined ? htmlToText(found.html) : raw.snippet ?? ""));
     const body = bulk ? decodeEntities(text) : text;
+    const replyTo = parseAddresses(headers.get("reply-to"));
     return {
       id: raw.id, threadId: raw.threadId, internalDate: Number(raw.internalDate ?? 0), labelIds, from,
-      to: parseAddresses(headers.get("to")), cc: parseAddresses(headers.get("cc")), subject,
+      to: parseAddresses(headers.get("to")), cc: parseAddresses(headers.get("cc")),
+      ...(replyTo.length ? { replyTo } : {}), subject,
       snippet: decodeEntities(raw.snippet ?? ""), bulk, text: body,
       ...(cleaned && cleaned.html.length <= HTML_LIMIT ? { html: cleaned.html, blockedImages: cleaned.blockedImages } : {}),
       model: gmailModelText({ text: body, html: found.html, subject, threadId: raw.threadId }),

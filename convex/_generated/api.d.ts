@@ -575,6 +575,7 @@ export declare const api: {
             bulk: boolean;
             cc: Array<{ address: string; name: string | null }>;
             from: { address: string; name: string | null };
+            replyTo?: Array<{ address: string; name: string | null }>;
             html?: string;
             to: Array<{ address: string; name: string | null }>;
           };
@@ -691,6 +692,7 @@ export declare const api: {
             hasAttachments?: true;
             isFromMe?: true;
             mentionsMe?: true;
+            sendState?: "queued" | "sending" | "notSent" | "failed";
             senderName?: string;
             text: string;
           };
@@ -804,6 +806,7 @@ export declare const api: {
         "public",
         {
           clientKey: string;
+          clientSentAt?: number;
           conversationId?: Id<"comma_conversations">;
           payload:
             | {
@@ -1055,6 +1058,7 @@ export declare const api: {
                   bulk: boolean;
                   cc: Array<{ address: string; name: string | null }>;
                   from: { address: string; name: string | null };
+                  replyTo?: Array<{ address: string; name: string | null }>;
                   html?: string;
                   id: string;
                   internalDate: number;
@@ -1088,6 +1092,7 @@ export declare const api: {
                   bulk: boolean;
                   cc: Array<{ address: string; name: string | null }>;
                   from: { address: string; name: string | null };
+                  replyTo?: Array<{ address: string; name: string | null }>;
                   html?: string;
                   id: string;
                   internalDate: number;
@@ -1753,6 +1758,7 @@ export declare const api: {
                   bulk: boolean;
                   cc: Array<{ address: string; name: string | null }>;
                   from: { address: string; name: string | null };
+                  replyTo?: Array<{ address: string; name: string | null }>;
                   html?: string;
                   id: string;
                   internalDate: number;
@@ -1786,6 +1792,7 @@ export declare const api: {
                   bulk: boolean;
                   cc: Array<{ address: string; name: string | null }>;
                   from: { address: string; name: string | null };
+                  replyTo?: Array<{ address: string; name: string | null }>;
                   html?: string;
                   id: string;
                   internalDate: number;
@@ -2295,6 +2302,7 @@ export declare const api: {
             hasAttachments?: true;
             isFromMe?: true;
             mentionsMe?: true;
+            sendState?: "queued" | "sending" | "notSent" | "failed";
             senderName?: string;
             text: string;
           };
@@ -2440,6 +2448,7 @@ export declare const api: {
               hasAttachments?: true;
               isFromMe?: true;
               mentionsMe?: true;
+              sendState?: "queued" | "sending" | "notSent" | "failed";
               senderName?: string;
               text: string;
             };
@@ -2544,6 +2553,7 @@ export declare const api: {
               hasAttachments?: true;
               isFromMe?: true;
               mentionsMe?: true;
+              sendState?: "queued" | "sending" | "notSent" | "failed";
               senderName?: string;
               text: string;
             };
@@ -2660,6 +2670,7 @@ export declare const api: {
               bulk: boolean;
               cc: Array<{ address: string; name: string | null }>;
               from: { address: string; name: string | null };
+              replyTo?: Array<{ address: string; name: string | null }>;
               html?: string;
               to: Array<{ address: string; name: string | null }>;
             };
@@ -2818,6 +2829,7 @@ export declare const api: {
             hasAttachments?: true;
             isFromMe?: true;
             mentionsMe?: true;
+            sendState?: "queued" | "sending" | "notSent" | "failed";
             senderName?: string;
             text: string;
           };
@@ -2879,6 +2891,7 @@ export declare const api: {
             bulk: boolean;
             cc: Array<{ address: string; name: string | null }>;
             from: { address: string; name: string | null };
+            replyTo?: Array<{ address: string; name: string | null }>;
             html?: string;
             to: Array<{ address: string; name: string | null }>;
           };
@@ -5119,6 +5132,7 @@ export declare const internal: {
             bulk: boolean;
             cc: Array<{ address: string; name: string | null }>;
             from: { address: string; name: string | null };
+            replyTo?: Array<{ address: string; name: string | null }>;
             html?: string;
             id: string;
             internalDate: number;
@@ -5223,6 +5237,7 @@ export declare const internal: {
             bulk: boolean;
             cc: Array<{ address: string; name: string | null }>;
             from: { address: string; name: string | null };
+            replyTo?: Array<{ address: string; name: string | null }>;
             html?: string;
             id: string;
             internalDate: number;
@@ -5587,6 +5602,7 @@ export declare const internal: {
               hasAttachments: boolean;
               isFromMe: boolean;
               mentionsMe?: boolean;
+              sendState?: "queued" | "sending" | "notSent" | "failed";
               senderName: string | null;
               text: string;
             };
@@ -6128,6 +6144,7 @@ export declare const internal: {
                   bulk: boolean;
                   cc: Array<{ address: string; name: string | null }>;
                   from: { address: string; name: string | null };
+                  replyTo?: Array<{ address: string; name: string | null }>;
                   html?: string;
                   id: string;
                   internalDate: number;
@@ -6161,6 +6178,7 @@ export declare const internal: {
                   bulk: boolean;
                   cc: Array<{ address: string; name: string | null }>;
                   from: { address: string; name: string | null };
+                  replyTo?: Array<{ address: string; name: string | null }>;
                   html?: string;
                   id: string;
                   internalDate: number;
@@ -6679,6 +6697,7 @@ export declare const internal: {
                   bulk: boolean;
                   cc: Array<{ address: string; name: string | null }>;
                   from: { address: string; name: string | null };
+                  replyTo?: Array<{ address: string; name: string | null }>;
                   html?: string;
                   id: string;
                   internalDate: number;
@@ -6712,6 +6731,7 @@ export declare const internal: {
                   bulk: boolean;
                   cc: Array<{ address: string; name: string | null }>;
                   from: { address: string; name: string | null };
+                  replyTo?: Array<{ address: string; name: string | null }>;
                   html?: string;
                   id: string;
                   internalDate: number;
@@ -7371,6 +7391,7 @@ export declare const internal: {
                   bulk: boolean;
                   cc: Array<{ address: string; name: string | null }>;
                   from: { address: string; name: string | null };
+                  replyTo?: Array<{ address: string; name: string | null }>;
                   html?: string;
                   id: string;
                   internalDate: number;
@@ -7404,6 +7425,7 @@ export declare const internal: {
                   bulk: boolean;
                   cc: Array<{ address: string; name: string | null }>;
                   from: { address: string; name: string | null };
+                  replyTo?: Array<{ address: string; name: string | null }>;
                   html?: string;
                   id: string;
                   internalDate: number;

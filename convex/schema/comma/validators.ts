@@ -105,6 +105,9 @@ export const specialContent = v.union(
 export const conversationKind = v.union(v.literal("dm"), v.literal("group"), v.literal("channel"), v.literal("thread"), v.literal("emailThread"));
 export type CommaConversationKind = Infer<typeof conversationKind>;
 
+export const pendingSendState = v.union(v.literal("queued"), v.literal("sending"), v.literal("notSent"), v.literal("failed"));
+export type CommaPendingSendState = Infer<typeof pendingSendState>;
+
 export const lastMessageSummary = v.object({
   guid: v.string(),
   text: v.string(),
@@ -114,6 +117,8 @@ export const lastMessageSummary = v.object({
   hasAttachments: v.boolean(),
   /** The message names the user; a Slack channel needs the user only then. */
   mentionsMe: v.optional(v.boolean()),
+  /** Present when the preview is a pending or failed send. */
+  sendState: v.optional(pendingSendState),
 });
 
 /** What a tapback the bridge posts does. Ingest writes it to comma_reactions and stores no message row. */
@@ -277,14 +282,12 @@ export const messageInput = v.object({
 export const legacyMessageInput = v.object({ ...messageCoreFields, ...flatImessageMessageFields });
 
 /** Where a pending send stands; see apps/imsg/shared/pending-send.ts. */
-export const pendingSendState = v.union(v.literal("queued"), v.literal("sending"), v.literal("notSent"), v.literal("failed"));
-export type CommaPendingSendState = Infer<typeof pendingSendState>;
-
 /** Gmail's own message fields: its addresses, whether it is bulk, and its HTML cleaned for the reader (emailHtml.ts). */
 export const gmailMessageFields = v.object({
   from: participant,
   to: v.array(participant),
   cc: v.array(participant),
+  replyTo: v.optional(v.array(participant)),
   bulk: v.boolean(),
   html: v.optional(v.string()),
   /** Remote images the cleaned HTML holds back until the reader asks for them. */
@@ -682,7 +685,7 @@ export const slackMessage = v.object({
 /** One Gmail message as ingest writes it: gmailMessage.ts's parse of what Gmail returned or what Comma sent. */
 export const gmailMessageValue = v.object({
   id: v.string(), threadId: v.string(), internalDate: v.number(), labelIds: v.array(v.string()), from: participant,
-  to: v.array(participant), cc: v.array(participant), subject: v.string(), snippet: v.string(), bulk: v.boolean(), text: v.string(),
+  to: v.array(participant), cc: v.array(participant), replyTo: v.optional(v.array(participant)), subject: v.string(), snippet: v.string(), bulk: v.boolean(), text: v.string(),
   html: v.optional(v.string()), blockedImages: v.optional(v.number()), model: v.object(modelTextFields),
   /** Its attachment parts, from a full read. A sent one names the stored file it was built from. Absent on results stored before attachments. */
   attachments: v.optional(v.array(v.object({
@@ -727,6 +730,8 @@ export const outboxFields = {
   error: v.optional(v.string()),
   resultGuid: v.optional(v.string()),
   result: v.optional(commandResult),
+  /** Client key of the retry command created from this failed/unknown send, to stop duplicate retries across devices. */
+  retriedAs: v.optional(v.string()),
   createdAt: v.number(),
   updatedAt: v.number(),
 };

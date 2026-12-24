@@ -24,22 +24,28 @@ export interface ResultCommandClient extends CommandClient {
 export interface RunCommandOptions {
   /** Reuse only for retries of the same logical command. */
   clientKey?: string;
+  /** Epoch ms when the user asked to send; lets Convex refuse a stale replay after a dropped connection. */
+  clientSentAt?: number;
   /** Cancels observation, not the queued operation. */
   signal?: AbortSignal;
   /** Runs once the command is queued, before the bridge executes it. */
   onQueued?: () => void;
 }
 
+const TIMED_KINDS = new Set<CommandPayload["kind"]>(["send", "sendAttachment", "sendContact", "createChat", "createFaceTimeLink", "sendScheduledNow", "sendEmail"]);
+
 function newClientKey(): string {
   return `command-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
-async function enqueueCommandVia(client: CommandClient, conversationId: ConversationId | null, payload: CommandPayload, clientKey = newClientKey()): Promise<GenericId<"comma_outbox">> {
+async function enqueueCommandVia(client: CommandClient, conversationId: ConversationId | null, payload: CommandPayload, clientKey = newClientKey(), clientSentAt?: number): Promise<GenericId<"comma_outbox">> {
   // A new email names its mailbox, not a conversation (convex/comma/enqueue.ts GLOBAL_KINDS).
   const global = payload.kind === "createChat" || payload.kind === "clearSuggestionLearning" || payload.kind === "sendEmail";
   if (!conversationId && !global) throw new Error("This command requires a conversation");
+  const sentAt = clientSentAt ?? (TIMED_KINDS.has(payload.kind) ? Date.now() : undefined);
   const id = await client.mutation(commaOutbox.enqueue, {
     clientKey,
     ...(conversationId ? { conversationId } : {}),
+    ...(sentAt !== undefined ? { clientSentAt: sentAt } : {}),
     payload,
   });
   if (typeof id !== "string") throw new Error("Enqueue did not return a command ID");
@@ -53,7 +59,7 @@ export async function enqueueVia(client: CommandClient, conversationId: Conversa
 
 export async function runCommandVia<P extends CommandPayload>(client: ResultCommandClient, conversationId: ConversationId | null, payload: P, options: RunCommandOptions = {}): Promise<ResultFor<P["kind"]>> {
   options.signal?.throwIfAborted();
-  const commandId = await enqueueCommandVia(client, conversationId, payload, options.clientKey);
+  const commandId = await enqueueCommandVia(client, conversationId, payload, options.clientKey, options.clientSentAt);
   options.onQueued?.();
   options.signal?.throwIfAborted();
   return watchCommandVia<P["kind"]>(client, commandId, payload.kind, options.signal);

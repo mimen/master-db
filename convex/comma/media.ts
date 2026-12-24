@@ -126,7 +126,12 @@ export const bridgeMedia = internalMutation({
       const upload = await ctx.db.query("comma_uploads").withIndex("by_storageId", (q) => q.eq("storageId", request.storageId)).unique();
       if (!upload || !command || command.payload.kind !== "sendAttachment" || command.payload.storageId !== request.storageId) throw new Error("Finalized upload not found for command");
       if (command.payload.filename !== upload.filename || command.payload.mimeType !== upload.mimeType) throw new Error("Upload metadata does not match command");
-      if (upload.commandId && upload.commandId !== command._id) throw new Error("Upload is already linked to another command");
+      if (upload.commandId && upload.commandId !== command._id) {
+        const previous = await ctx.db.get(upload.commandId);
+        if (previous && previous.status !== "failed" && previous.status !== "unknown") {
+          throw new Error("Upload is already linked to another command");
+        }
+      }
       const url = await ctx.storage.getUrl(request.storageId);
       if (!url) throw new Error("Uploaded file not found");
       await ctx.db.patch(upload._id, { commandId: command._id });

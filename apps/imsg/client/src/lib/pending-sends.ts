@@ -307,7 +307,9 @@ async function deliver(conversationId: ConversationId, bubble: Message, client: 
     return landed;
   } catch (error) {
     if (cancelled.has(clientKey)) throw new SendCancelledError();
-    strand(conversationId, bubble, error instanceof Error && error.message === NOT_SENT_ERROR ? "notSent" : "failed", error);
+    const isNotSent = (error instanceof Error && error.message === NOT_SENT_ERROR)
+      || (typeof error === "object" && error !== null && "data" in error && (error as { data: unknown }).data === NOT_SENT_ERROR);
+    strand(conversationId, bubble, isNotSent ? "notSent" : "failed", error);
     throw error;
   } finally {
     forget(clientKey);
@@ -322,7 +324,11 @@ const queueSend = (client: SendClient, conversationId: ConversationId, bubble: M
   const clientKey = bubble.clientKey!;
   let queued = false;
   try {
-    return await runCommandVia(client, conversationId, payloadOf(bubble), { clientKey, onQueued: () => { queued = true; forget(clientKey); } });
+    return await runCommandVia(client, conversationId, payloadOf(bubble), {
+      clientKey,
+      clientSentAt: bubble.dateCreated,
+      onQueued: () => { queued = true; forget(clientKey); },
+    });
   } catch (error) {
     if (!queued) neverQueued.add(clientKey);
     throw error;

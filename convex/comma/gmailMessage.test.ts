@@ -11,6 +11,14 @@ describe("parseAddresses", () => {
     ]);
     expect(parseAddresses("undisclosed-recipients:;")).toEqual([]);
   });
+
+  test("an unbalanced quote in a display name does not swallow later recipients", () => {
+    expect(parseAddresses(`O"Brien <obrien@x.co>, Sam Lee <sam@x.co>, pat@y.co`)).toEqual([
+      { address: "obrien@x.co", name: 'O"Brien' },
+      { address: "sam@x.co", name: "Sam Lee" },
+      { address: "pat@y.co", name: null },
+    ]);
+  });
 });
 
 describe("isBulk", () => {
@@ -96,5 +104,38 @@ describe("an odd email still arrives", () => {
     expect(message.text).toBe("a".repeat(19_999));
     expect((message.model.modelText ?? "").length).toBeLessThanOrEqual(20_000);
     expect(new TextEncoder().encode(JSON.stringify(message)).length).toBeLessThan(1024 * 1024);
+  });
+
+  test("Reply-To is parsed, Apple Mail parts around an attachment are joined, and an attached email never replaces the body", () => {
+    const apple: RawGmailMessage = {
+      id: "m2", threadId: "t2", internalDate: "2", labelIds: ["INBOX"], snippet: "Before",
+      payload: {
+        mimeType: "multipart/mixed",
+        headers: [
+          { name: "From", value: "Form <bookings@venue.co>" },
+          { name: "Reply-To", value: "Sam Lee <sam@venue.co>" },
+        ],
+        parts: [
+          { partId: "0", mimeType: "text/html", body: { data: b64("<p>Before photo</p>") } },
+          { partId: "1", mimeType: "image/jpeg", filename: "stage.jpg", body: { attachmentId: "a1", size: 500 } },
+          { partId: "2", mimeType: "text/html", body: { data: b64("<p>After photo</p>") } },
+          {
+            partId: "3", mimeType: "message/rfc822", body: { attachmentId: "a2", size: 800 },
+            parts: [{ partId: "3.0", mimeType: "text/html", body: { data: b64("<p>Attached email words</p>") } }],
+          },
+          { partId: "4", mimeType: "application/pdf", body: { attachmentId: "a3", size: 900 } },
+        ],
+      },
+    };
+    const parsed = parseGmailMessage(apple);
+    expect(parsed.replyTo).toEqual([{ address: "sam@venue.co", name: "Sam Lee" }]);
+    expect(parsed.html).toContain("Before photo");
+    expect(parsed.html).toContain("After photo");
+    expect(parsed.html).not.toContain("Attached email words");
+    expect(parsed.attachments.map((file) => [file.partId, file.filename])).toEqual([
+      ["1", "stage.jpg"],
+      ["3", "attached-message.eml"],
+      ["4", "attachment"],
+    ]);
   });
 });

@@ -1,4 +1,5 @@
 import { WANTS_YOU } from "./agent-attention";
+import type { PendingSendState } from "./pending-send";
 import { attentionOf, screeningOf, type AttentionConversation, type LastForAttention } from "./platform-profile";
 import type { ChatFlags, ChatLater, ChatSummary, Platform, SnoozeReturnReason, StateCounts, StateFilter, TypeFilter } from "./types";
 
@@ -37,6 +38,7 @@ interface LastMessageLike {
   guid: string;
   dateCreated: number;
   isFromMe: boolean;
+  sendState?: PendingSendState;
 }
 
 /** What core logic knows of a conversation to ask its platform's rules. Participants decide an automated sender. */
@@ -66,7 +68,8 @@ export function computeFlags(
   const resurfaced = state?.snoozeReturn !== undefined || state?.followUp?.due === true;
   const owed = subject !== null && attention === "needsYou" && state?.dismissedUnrespondedGuid !== subject.guid;
   const muted = state?.mutedUnresponded === true;
-  const waiting = !resurfaced && subject !== null && attention === "waiting" && state?.dismissedWaitingGuid !== subject.guid;
+  const failedSend = subject !== null && (last?.sendState === "failed" || last?.sendState === "notSent");
+  const waiting = !resurfaced && !failedSend && subject !== null && attention === "waiting" && state?.dismissedWaitingGuid !== subject.guid;
   return {
     unresponded: resurfaced || (owed && !muted),
     waiting,

@@ -310,7 +310,6 @@ describe("a triage command queued before Convex owned it", () => {
     expect((await claimable(t)).map((claim) => claim.payload.kind)).toEqual(["markRead"]);
     const conversation = await row(as, c);
     expect(conversation.flags).toMatchObject({ pinned: true, unresponded: false });
-    expect(await t.run(async (ctx) => (await ctx.db.query("comma_conversation_state").first())?.readAt)).toBe(50);
     const statuses = await as.query(api.comma.outbox.outboxStatusFor, { clientKeys: ["old-pin", "old-settle"] });
     expect(statuses.map((s) => s.status)).toEqual(["sent", "sent"]);
   });

@@ -83,7 +83,7 @@ async function applyTriage(ctx: MutationCtx, clientKey: string, conversationId: 
 }
 
 export const enqueue = mutation({
-  args: { clientKey: v.string(), conversationId: v.optional(v.id("comma_conversations")), payload: outboxPayload },
+  args: { clientKey: v.string(), conversationId: v.optional(v.id("comma_conversations")), payload: outboxPayload, clientSentAt: v.optional(v.number()) },
   returns: v.id("comma_outbox"),
   handler: async (ctx, args) => {
     await assertAllowed(ctx);
@@ -94,11 +94,12 @@ export const enqueue = mutation({
     if (payload.kind === "markRead") await readConversation(ctx, conversationId, Date.now());
     if (payload.kind === "send" || payload.kind === "sendAttachment") {
       // The composer's own send takes its draft with it, and sending a drafted attachment sends the whole draft.
-      // A send that waited out an offline spell finds whatever was typed since, which is not what it sent, so that stays.
+      // Email composer does not autosave edits back to comma_drafts, so any email reply takes the thread's draft.
+      // A chat send that waited out an offline spell finds whatever was typed since, which is not what it sent, so that stays.
       // An agent send goes through enqueueCommand and leaves the user's draft alone.
       const draft = await ctx.db.query("comma_drafts").withIndex("by_conversationId", (q) => q.eq("conversationId", conversationId)).unique();
       const sentIt = payload.kind === "send"
-        ? draft?.text.trim() === payload.text.trim()
+        ? (payload.email !== undefined ? draft !== null : draft?.text.trim() === payload.text.trim())
         : draft?.attachments?.some((a) => a.storageId === payload.storageId || payload.extraFiles?.some((extra) => extra.storageId === a.storageId));
       if (draft && sentIt) {
         await settleDraftChat(ctx, draft);
@@ -196,7 +197,6 @@ export const claimOutbox = internalMutation({
       }
       if (await expireIfStale(ctx, row, now)) continue;
       if (row.payload.kind === "send") await claimPendingSend(ctx, row.clientKey);
-      if (row.conversationId && row.payload.kind === "markRead") await readConversation(ctx, row.conversationId, row.createdAt);
       const patch = { claimToken: `${row._id}:${row.attempts + 1}`, error: undefined, status: "claimed" as const, leaseUntil: now + leaseMs, attempts: row.attempts + 1, updatedAt: now };
       await ctx.db.patch(row._id, patch);
       // If the action holding this claim dies, its lease's expiry starts the next drive.

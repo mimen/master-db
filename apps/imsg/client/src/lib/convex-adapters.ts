@@ -31,6 +31,7 @@ export function conversationToChat(row: ConvexConversation): ChatSummary {
         senderName: lm.senderName ?? (!lm.isFromMe && isSingleDm ? row.displayName : null),
         hasAttachments: lm.hasAttachments ?? false,
         ...(lm.mentionsMe ? { mentionsMe: true } : {}),
+        ...(lm.sendState ? { sendState: lm.sendState } : {}),
       }
     : null;
   const unreadCount = row.unreadCount ?? 0;
