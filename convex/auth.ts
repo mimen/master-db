@@ -17,7 +17,7 @@ import { constantTimeEqual } from "./_lib/constantTimeEqual";
  */
 export function rejectIfNotAllowed(profile: Record<string, unknown>) {
   const email = typeof profile.email === "string" ? profile.email : null;
-  if (email !== ALLOWED_EMAIL) {
+  if (email !== ALLOWED_EMAIL || profile.email_verified !== true) {
     throw new Error("Unauthorized: this app is restricted to a single user.");
   }
   return {

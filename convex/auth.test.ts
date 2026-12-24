@@ -115,8 +115,8 @@ describe("authorizeTailnet", () => {
 });
 
 describe("rejectIfNotAllowed", () => {
-  test("returns profile when email matches", () => {
-    const profile = { email: ALLOWED_EMAIL, name: "Milad", sub: "abc" };
+  test("returns profile when email matches and is verified", () => {
+    const profile = { email: ALLOWED_EMAIL, email_verified: true, name: "Milad", sub: "abc" };
     expect(rejectIfNotAllowed(profile)).toEqual({
       id: "abc",
       email: ALLOWED_EMAIL,
@@ -124,13 +124,18 @@ describe("rejectIfNotAllowed", () => {
     });
   });
 
+  test("throws when email_verified is false or missing", () => {
+    expect(() => rejectIfNotAllowed({ email: ALLOWED_EMAIL, email_verified: false, sub: "abc" })).toThrow(/Unauthorized/);
+    expect(() => rejectIfNotAllowed({ email: ALLOWED_EMAIL, sub: "abc" })).toThrow(/Unauthorized/);
+  });
+
   test("throws when email is missing", () => {
-    expect(() => rejectIfNotAllowed({ sub: "abc" })).toThrow(/Unauthorized/);
+    expect(() => rejectIfNotAllowed({ email_verified: true, sub: "abc" })).toThrow(/Unauthorized/);
   });
 
   test("throws when email is wrong", () => {
     expect(() =>
-      rejectIfNotAllowed({ email: "intruder@example.com", sub: "abc" }),
+      rejectIfNotAllowed({ email: "intruder@example.com", email_verified: true, sub: "abc" }),
     ).toThrow(/Unauthorized/);
   });
 });

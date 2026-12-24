@@ -1,3 +1,5 @@
+import { constantTimeEqual } from "../../_lib/constantTimeEqual";
+
 /**
  * Shared bearer-secret check for /identity/* HTTP routes. Same shape as
  * convex/beeper/sync/auth.ts — kept as its own copy rather than a shared
@@ -17,7 +19,7 @@ export function checkContactsIngestAuth(req: Request): Response | null {
   }
   const authHeader = req.headers.get("authorization") ?? "";
   const provided = authHeader.startsWith("Bearer ") ? authHeader.slice("Bearer ".length) : "";
-  if (provided !== expectedSecret) {
+  if (!constantTimeEqual(provided, expectedSecret)) {
     return new Response(JSON.stringify({ ok: false, error: "unauthorized" }), {
       status: 401,
       headers: { "Content-Type": "application/json" },
