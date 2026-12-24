@@ -10,8 +10,8 @@ import { useTheme } from "@/hooks/use-theme";
 import { useTypeRamp } from "@/hooks/use-type";
 import { webStore } from "@/lib/chat-snapshot";
 import { talkItemsApi } from "@/lib/convex-api";
-import { convexClient } from "@/lib/identity";
 import { talkDue } from "@/lib/inbox-model";
+import { markTalkItemsDone } from "@/lib/talk-actions";
 
 const foldKey = (conversationId: ConversationId) => `imsg.talkStrip.${conversationId}`;
 
@@ -35,7 +35,7 @@ export function TalkStrip({ conversationId, name }: { readonly conversationId: C
     webStore()?.setItem(foldKey(conversationId), next);
   };
   const due = items[0]!.due;
-  const done = (ids: (typeof items)[number]["_id"][]) => void convexClient.mutation(talkItemsApi.markDone, { ids });
+  const done = (ids: (typeof items)[number]["_id"][]) => void markTalkItemsDone(ids).catch(() => undefined);
   const small = { fontSize: type.secondary, color: theme.textSecondary };
 
   return (

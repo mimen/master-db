@@ -12,11 +12,9 @@ import { Radius, Space } from "@/constants/tokens";
 import { TriageGeometry } from "@/constants/triage-theme";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
 import { useTheme } from "@/hooks/use-theme";
-import { talkItemsApi } from "@/lib/convex-api";
 import { headerFace } from "@/lib/header-font";
-import { convexClient } from "@/lib/identity";
 import { talkDue, type OpenTalkPerson } from "@/lib/inbox-model";
-import { showToast } from "@/lib/toast";
+import { markTalkPersonItemsDone } from "@/lib/talk-person-actions";
 
 export { TalkPersonRow } from "./talk-person-row";
 
@@ -41,7 +39,6 @@ export function TalkPersonDetail({
 }): JSX.Element {
   const theme = useTheme();
   const { wide } = useLayoutMode();
-  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const [composingEmail, setComposingEmail] = useState(false);
   const today = todayWindow(Date.now()).day;
   const isOverdue = (due: string | undefined) => due !== undefined && due < today;
@@ -51,27 +48,10 @@ export function TalkPersonDetail({
     router.push({ pathname: "/new-chat", params: { address: person.phone } });
   };
 
-  const markDone = async (ids: TalkItemId[]) => {
+  const markDone = (ids: TalkItemId[]) => {
     if (ids.length === 0) return;
-    setBusyIds((current) => {
-      const next = new Set(current);
-      for (const id of ids) next.add(id);
-      return next;
-    });
-    try {
-      await convexClient.mutation(talkItemsApi.markDone, { ids });
-    } catch {
-      showToast("Couldn't mark done. Try again.");
-    } finally {
-      setBusyIds((current) => {
-        const next = new Set(current);
-        for (const id of ids) next.delete(id);
-        return next;
-      });
-    }
+    void markTalkPersonItemsDone(ids).catch(() => undefined);
   };
-
-  const allBusy = person.items.every((item) => busyIds.has(item._id));
 
   return (
     <View testID="talk-person-detail" style={[styles.root, { backgroundColor: theme.thread }]}>
@@ -174,7 +154,7 @@ export function TalkPersonDetail({
             {person.items.length > 1 ? (
               <DoneButton
                 label="Done all"
-                disabled={allBusy}
+                disabled={false}
                 onPress={() => void markDone(person.items.map((item) => item._id))}
               />
             ) : null}
@@ -183,7 +163,6 @@ export function TalkPersonDetail({
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.divider }]}>
             {person.items.map((item, index) => {
               const late = isOverdue(item.due);
-              const busy = busyIds.has(item._id);
               return (
                 <View
                   key={item._id}
@@ -198,8 +177,8 @@ export function TalkPersonDetail({
                     <DoneButton
                       testID="talk-item-done"
                       label="Done"
-                      disabled={busy}
-                      onPress={() => void markDone([item._id])}
+                      disabled={false}
+                      onPress={() => markDone([item._id])}
                     />
                   </View>
 
