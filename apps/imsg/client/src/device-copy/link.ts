@@ -26,8 +26,8 @@ const IDLE: CopyStatus = { loaded: false, filled: false, caughtUp: false };
 export async function startCopy(client: ConvexReactClient, WorkerClass = typeof Worker === "undefined" ? undefined : Worker): Promise<CopyLink | null> {
   const url = typeof document === "undefined" ? null : document.querySelector<HTMLMetaElement>('meta[name="comma-copy-worker"]')?.content;
   if (!url || !WorkerClass) return null;
+  clearPlaintextSnapshots();
   const key = await messageCopyKey();
-  if (key !== "none") clearPlaintextSnapshots();
   if (typeof key === "string") return null;
   // Asked once; without it a browser short of space may drop the copy, which would then fill again.
   void navigator.storage?.persist?.().catch(() => false);

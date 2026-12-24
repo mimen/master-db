@@ -40,12 +40,13 @@ test("under the shell nothing is ever written where it can be read, even if seal
   expect(plain.data.size).toBe(0);
 });
 
-test("a browser and an older shell keep their login across page loads, as before", async () => {
+test("without a shell key (browser or older shell), private items stay in memory and never write to plaintext storage", async () => {
   const plain = memory({ session: "login" });
-  const load = () => sealedItems(plain, async () => "none");
-  expect(await load().getItem("session")).toBe("login");
-  await load().setItem("session", "renewed");
-  expect(await load().getItem("session")).toBe("renewed");
+  const items = sealedItems(plain, async () => "none");
+  expect(await items.getItem("session")).toBeNull();
+  await items.setItem("session", "renewed");
+  expect(await items.getItem("session")).toBe("renewed");
+  expect([...plain.data]).toEqual([["session", "login"]]);
 });
 
 test("while the keychain won't answer, the stored login is left alone and nothing new is written", async () => {

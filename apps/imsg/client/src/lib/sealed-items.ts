@@ -48,23 +48,15 @@ function movedFrom(plain: Items, sealed: Items): SealedStore {
   };
 }
 
-function asSealed(plain: Items): SealedStore {
-  return {
-    getItem: (name) => plain.getItem(name),
-    setItem: (name, value) => plain.setItem(name, value),
-    removeItem: (name) => plain.removeItem(name),
-    getAllKeys: () => keysOf(plain),
-  };
-}
-
 /**
- * Web storage for private items (login, drafts, waiting sends): sealed under the Mac shell's key. A browser has
- * nowhere safe to keep a key, so there items stay in `plain`.
+ * Web storage for private items (login, drafts, waiting sends): sealed under the Mac shell's key. Without a shell key
+ * ("none" in a browser/older shell, or "failed" when the keychain won't answer), private items stay in memory so
+ * nothing readable is ever written to disk.
  */
 export function sealedItems(plain: Items, keyOf: () => ReturnType<typeof messageCopyKey> = messageCopyKey,
   open: (key: Uint8Array) => Promise<Items> = async (key) => webSecrets(await openDatabase(), await webCipher(key))): SealedStore {
   let opened: Promise<SealedStore> | null = null;
-  const items = () => opened ??= keyOf().then(async (key) => key === "none" ? asSealed(plain) : key === "failed" ? memoryItems() : movedFrom(plain, await open(key)));
+  const items = () => opened ??= keyOf().then(async (key) => typeof key === "string" ? memoryItems() : movedFrom(plain, await open(key)));
   return {
     getItem: async (name) => await (await items()).getItem(name),
     setItem: async (name, value) => await (await items()).setItem(name, value),

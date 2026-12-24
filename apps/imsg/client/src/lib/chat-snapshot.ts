@@ -1,15 +1,12 @@
 import type { ChatSummary } from "@shared/types";
-import { isDesktopShell, messageCopyKey } from "./desktop-shell";
 
 /**
- * The last conversation list this device saw, so a cold start paints real rows and
- * names before Convex answers (about 1.3 s on the tailnet). The live query replaces it.
+ * Legacy plaintext snapshot helpers. On web, plaintext conversation previews are no longer persisted to
+ * localStorage (the encrypted device copy replaces them); `saveChatSnapshot` only scrubs retired keys.
  */
 const KEY = "imsg.chatSnapshot.v1";
 /** Whole opened conversations, saved by a cache removed in October. Nothing reads them. */
 const RETIRED_KEYS = ["imsg.threadCache.v1"];
-/** Each save rewrites about half a megabyte, and the list changes with every message. */
-const SAVE_EVERY_MS = 60_000;
 /** Bump on any ChatSummary shape change: a cold start renders these rows with the new code before Convex answers. */
 const VERSION = 3;
 export const SNAPSHOT_MAX = 300;
@@ -58,49 +55,13 @@ export function writeChatSnapshot(store: Store | undefined, chats: readonly Chat
   }
 }
 
-let latest: readonly ChatSummary[] | null = null;
-let timer: ReturnType<typeof setTimeout> | null = null;
-let savedOnce = false;
-/** Under a shell that supports `message_copy_key`, plaintext snapshots in localStorage are forbidden. */
-let plainAllowed: boolean | null = null;
-let checkingPlain: Promise<boolean> | null = null;
+let scrubbed = false;
 
-function allowPlainSnapshot(): Promise<boolean> {
-  if (plainAllowed !== null) return Promise.resolve(plainAllowed);
-  if (!isDesktopShell()) return Promise.resolve(plainAllowed = true);
-  return checkingPlain ??= messageCopyKey().then((key) => {
-    plainAllowed = key === "none";
-    if (!plainAllowed) clearPlaintextSnapshots();
-    return plainAllowed;
-  });
-}
-
-function saveLatest(): void {
-  if (timer !== null) clearTimeout(timer);
-  timer = null;
-  const chats = latest;
-  latest = null;
-  if (!chats) return;
-  if (plainAllowed === true) return writeChatSnapshot(webStore(), chats);
-  if (plainAllowed === false) return clearPlaintextSnapshots();
-  void allowPlainSnapshot().then((allowed) => {
-    if (allowed) writeChatSnapshot(webStore(), chats);
-  });
-}
-
-/** Saves the first complete list at once, then at most once a minute and when the page is hidden. */
-export function saveChatSnapshot(chats: readonly ChatSummary[]): void {
-  latest = chats;
-  if (!savedOnce) {
-    savedOnce = true;
-    for (const key of RETIRED_KEYS) webStore()?.removeItem(key);
-    return saveLatest();
-  }
-  timer ??= setTimeout(saveLatest, SAVE_EVERY_MS);
-}
-
-if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveLatest(); });
+/** Scrubs any legacy plaintext list or thread cache; never writes plaintext message previews to localStorage. */
+export function saveChatSnapshot(_chats: readonly ChatSummary[]): void {
+  if (scrubbed) return;
+  scrubbed = true;
+  clearPlaintextSnapshots();
 }
 
 /**
