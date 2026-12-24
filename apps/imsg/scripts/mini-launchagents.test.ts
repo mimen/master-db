@@ -10,7 +10,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-describe("Mini LaunchAgent installation", () => {
+const describeMac = describe.skipIf(process.platform !== "darwin");
+
+describeMac("Mini LaunchAgent installation", () => {
   test("renders stable server and Expo identities for the selected checkout", () => {
     const root = mkdtempSync(join(tmpdir(), "comma-launchagents-"));
     roots.push(root);

@@ -69,13 +69,20 @@ export function parseShellReleaseState(
 export interface IosBuildRelease {
   readonly runtime: string;
   readonly buildUrl: string;
+  readonly expiresAt?: string;
 }
 
-export function parseIosBuildRelease(value: unknown): IosBuildRelease | null {
+export function parseIosBuildRelease(value: unknown, nowMs = Date.now()): IosBuildRelease | null {
   if (typeof value !== "object" || value === null) return null;
-  const { runtime, buildUrl } = value as Record<string, unknown>;
+  const { runtime, buildUrl, expiresAt } = value as Record<string, unknown>;
   if (typeof runtime !== "string" || !runtime) return null;
   if (typeof buildUrl !== "string" || !buildUrl.startsWith("https://expo.dev/")) return null;
+  if (expiresAt !== undefined && expiresAt !== null) {
+    if (typeof expiresAt !== "string") return null;
+    const parsed = Date.parse(expiresAt);
+    if (!Number.isFinite(parsed) || parsed <= nowMs) return null;
+    return { runtime, buildUrl, expiresAt };
+  }
   return { runtime, buildUrl };
 }
 

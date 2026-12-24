@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +7,8 @@ import { userContent, type UserContent } from "./attachments";
 
 const root = mkdtempSync(join(tmpdir(), "comma-attachments-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const describeMac = describe.skipIf(process.platform !== "darwin");
 
 const file = (url: string | null, filename: string, mimeType: string, size = 0) => ({ url, filename, mimeType, size });
 
@@ -17,8 +19,6 @@ const sips = (...args: string[]) => {
 };
 const fixture = (name: string) => readFileSync(join(root, name));
 writeFileSync(join(root, "dot.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
-sips("-z", "1500", "3000", join(root, "dot.png"), "--out", join(root, "wide.png"));
-sips("-s", "format", "jpeg", join(root, "dot.png"), "--out", join(root, "dot.jpg"));
 const padded = (bytes: Uint8Array) => Buffer.concat([bytes, new Uint8Array(4 * 1024 * 1024)]);
 // Random pixels do not compress, so this PNG stays over 3.75 MB at 2000px wide.
 function noiseBmp(width: number, height: number): Buffer {
@@ -33,8 +33,6 @@ function noiseBmp(width: number, height: number): Buffer {
   header.writeUInt16LE(24, 28);
   return Buffer.concat([header, randomBytes(width * height * 3)]);
 }
-writeFileSync(join(root, "noise.bmp"), noiseBmp(2000, 800));
-sips("-s", "format", "png", join(root, "noise.bmp"), "--out", join(root, "noise.png"));
 
 type Block = Exclude<UserContent, string>[number];
 const images = (content: UserContent) => (typeof content === "string" ? [] : content).flatMap((block: Block) =>
@@ -68,6 +66,34 @@ describe("userContent", () => {
     expect([await Bun.file(join(dir, "notes.txt")).text(), await Bun.file(join(dir, "2-notes.txt")).text()]).toEqual(["first", "second"]);
   });
 
+  test("an image that cannot be processed goes by path, never as a block", async () => {
+    const dir = join(root, "m5");
+    const broken = padded(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]));
+    const content = await userContent("", [file("x", "broken.png", "image/png")], { fetch: serve({ x: broken }), dir });
+    expect(content).toEqual([{ type: "text", text: `[Attached file "broken.png" is saved at: ${dir}/broken.png]` }]);
+  });
+
+  test("a file over 100 MB is skipped with a note and never downloaded", async () => {
+    const content = await userContent("see", [file("huge", "video.mov", "video/quicktime", 100 * 1024 * 1024 + 1)], {
+      fetch: async () => { throw new Error("downloaded"); }, dir: join(root, "m7"),
+    });
+    expect(content).toEqual([{ type: "text", text: `see\n\n[Attached file "video.mov" is over the 100 MB limit and was not downloaded]` }]);
+  });
+
+  test("a failed download fails the message instead of sending it without the file", async () => {
+    await expect(userContent("look", [file("x", "a.png", "image/png")], { fetch: async () => new Response("", { status: 403 }), dir: join(root, "m2") }))
+      .rejects.toThrow("Downloading a.png failed: HTTP 403");
+  });
+});
+
+describeMac("userContent image fitting (macOS sips)", () => {
+  beforeAll(() => {
+    sips("-z", "1500", "3000", join(root, "dot.png"), "--out", join(root, "wide.png"));
+    sips("-s", "format", "jpeg", join(root, "dot.png"), "--out", join(root, "dot.jpg"));
+    writeFileSync(join(root, "noise.bmp"), noiseBmp(2000, 800));
+    sips("-s", "format", "png", join(root, "noise.bmp"), "--out", join(root, "noise.png"));
+  });
+
   test("an image over a 2000px edge reaches the model fitted, and the full-size original stays on disk", async () => {
     const dir = join(root, "m3");
     const content = await userContent("look", [file("w", "wide.png", "image/png")], { fetch: serve({ w: fixture("wide.png") }), dir });
@@ -94,13 +120,6 @@ describe("userContent", () => {
     expect(dims(image!.bytes)).toEqual([2000, 800]);
   });
 
-  test("an image that cannot be processed goes by path, never as a block", async () => {
-    const dir = join(root, "m5");
-    const broken = padded(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]));
-    const content = await userContent("", [file("x", "broken.png", "image/png")], { fetch: serve({ x: broken }), dir });
-    expect(content).toEqual([{ type: "text", text: `[Attached file "broken.png" is saved at: ${dir}/broken.png]` }]);
-  });
-
   test("the block carries the sniffed type, and content that is not one of the four image types goes by path", async () => {
     const dir = join(root, "m6");
     const content = await userContent("", [
@@ -114,17 +133,5 @@ describe("userContent", () => {
         `[Attached file "data.bin" is saved at: ${dir}/data.bin]`,
       ].join("\n\n"),
     }]);
-  });
-
-  test("a file over 100 MB is skipped with a note and never downloaded", async () => {
-    const content = await userContent("see", [file("huge", "video.mov", "video/quicktime", 100 * 1024 * 1024 + 1)], {
-      fetch: async () => { throw new Error("downloaded"); }, dir: join(root, "m7"),
-    });
-    expect(content).toEqual([{ type: "text", text: `see\n\n[Attached file "video.mov" is over the 100 MB limit and was not downloaded]` }]);
-  });
-
-  test("a failed download fails the message instead of sending it without the file", async () => {
-    await expect(userContent("look", [file("x", "a.png", "image/png")], { fetch: async () => new Response("", { status: 403 }), dir: join(root, "m2") }))
-      .rejects.toThrow("Downloading a.png failed: HTTP 403");
   });
 });

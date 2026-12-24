@@ -92,7 +92,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-describe("desktop release change detection", () => {
+const describeMac = describe.skipIf(process.platform !== "darwin");
+
+describeMac("desktop release change detection", () => {
   test("compares against the recorded successful deploy rather than reflog history", () => {
     const root = scratch();
     git(root, "init", "-b", "test/deployment");
@@ -145,7 +147,7 @@ describe("desktop release change detection", () => {
   });
 });
 
-describe("desktop release publication", () => {
+describeMac("desktop release publication", () => {
   test("builds immutable bytes without publishing current, then publishes only on command", async () => {
     const root = scratch();
     const bin = makeFakeTools(root);
@@ -236,7 +238,7 @@ describe("desktop release publication", () => {
   });
 });
 
-describe("desktop shell staging", () => {
+describeMac("desktop shell staging", () => {
   test("downloads and verifies a Mini artifact while leaving the running app untouched", async () => {
     const root = scratch();
     const bin = makeFakeTools(root);
@@ -468,7 +470,7 @@ describe("desktop shell staging", () => {
   });
 });
 
-describe("detached desktop activation", () => {
+describeMac("detached desktop activation", () => {
   test("swaps after exit, retains the prior app, relaunches, and records activation", () => {
     const root = scratch();
     const bin = makeFakeTools(root);
@@ -545,7 +547,7 @@ printf '4242\\n'
   });
 });
 
-describe("desktop activation bootstrap", () => {
+describeMac("desktop activation bootstrap", () => {
   test("activates the first staged shell without relying on installed Tauri commands", async () => {
     const root = scratch();
     const bin = makeFakeTools(root);
@@ -620,7 +622,7 @@ printf quit >"$COMMA_BOOTSTRAP_QUIT_MARKER"
   });
 });
 
-describe("manual desktop rollback", () => {
+describeMac("manual desktop rollback", () => {
   function makeProcessSequence(root: string): { open: string; probe: string } {
     const open = join(root, "bin/process-open");
     const probe = join(root, "bin/process-sequence");
@@ -712,7 +714,7 @@ printf '5252\\n'
   });
 });
 
-describe("desktop deployment status", () => {
+describeMac("desktop deployment status", () => {
   test("reports the persisted activation result", () => {
     const root = scratch();
     const bin = makeFakeTools(root);
@@ -752,7 +754,7 @@ esac
   });
 });
 
-describe("desktop deployment lock", () => {
+describeMac("desktop deployment lock", () => {
   test("does not let a contender take over while the owner file is being used", async () => {
     const root = scratch();
     const lock = join(root, "activation.lock");
