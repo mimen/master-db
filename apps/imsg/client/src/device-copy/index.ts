@@ -578,17 +578,20 @@ class Copy implements DeviceCopy {
 
   /** Writes the records and the new place together, unless another window got there first. */
   private async commit(writes: readonly StoredWrite[], meta: Meta): Promise<void> {
-    for (const write of writes) this.unsaved.set(`${write.store}\n${write.key}`, write);
+    // Kept apart until the disk has answered: `unsaved` is read as what memory is at, and memory hasn't moved yet.
+    const all = new Map(this.unsaved);
+    for (const write of writes) all.set(`${write.store}\n${write.key}`, write);
     const bytes = await this.encode(meta);
     for (;;) {
       let done: boolean;
       try {
-        done = await this.deps.storage.commit([...this.unsaved.values(), { store: "meta", key: "meta", value: bytes }],
+        done = await this.deps.storage.commit([...all.values(), { store: "meta", key: "meta", value: bytes }],
           { store: "meta", key: "meta", value: this.metaBytes });
       } catch (error) {
         // A first fill can wait for room. A change can't: it is shown from memory, and the disk keeps the older,
         // whole copy until a commit goes through with everything it missed.
         if (!meta.filled) throw error;
+        for (const [key, write] of all) this.unsaved.set(key, write);
         return;
       }
       if (done) {

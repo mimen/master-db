@@ -538,6 +538,41 @@ describe("the device copy ends where the server is", () => {
     copy.stop();
   }, 30_000);
 
+  test("a conversation opened while a change is being written shows one moment, not two mixed", async () => {
+    const w = world(rng(23));
+    const { does, chats } = life(w, rng(23));
+    await does.chat();
+    const stored = disk();
+    const { storage } = stored.open();
+    let hold: Promise<void> | null = null;
+    let writing = false;
+    const net = w.connect();
+    const copy = await start(w, { ...storage, commit: async (...args) => { if (hold) { writing = true; await hold; } return await storage.commit(...args); } }, net.server);
+    await net.push();
+    await quiet(copy);
+    // A reaction and then an edit, both told in one answer. No moment had the edit without the reaction.
+    await net.set(false);
+    const question: Question = { ask: "messages", conversationId: chats[0]!.id, count: 5 };
+    const before = seen(await serverSays(w, question));
+    await does.react();
+    await does.edit();
+    const now = seen(await serverSays(w, question));
+    expect(now).not.toEqual(before);
+    let land = () => {};
+    hold = new Promise<void>((resolve) => { land = resolve; });
+    await net.set(true);
+    for (let i = 0; i < 500 && !writing; i++) await tick(1);
+    expect(writing).toBe(true);
+    const during = await copy.ask(question);
+    expect({ ...during, value: seen(during.value) }).toEqual({ complete: true, value: before });
+    hold = null;
+    land();
+    await quiet(copy);
+    const later = await copy.ask(question);
+    expect({ ...later, value: seen(later.value) }).toEqual({ complete: true, value: now });
+    copy.stop();
+  }, 30_000);
+
   test("revocation still erases the device copy when another window wrote meta last", async () => {
     const w = world(rng(12));
     const { does } = life(w, rng(12));
