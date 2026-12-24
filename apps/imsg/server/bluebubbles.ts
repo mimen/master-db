@@ -16,7 +16,7 @@ import {
 } from "./message-verification";
 import { scheduledMessageRequest } from "./scheduled";
 
-export type Result<T, E = string> = { ok: true; value: T } | { ok: false; error: E };
+export type Result<T, E = string> = { ok: true; value: T } | { ok: false; error: E; unknown?: true };
 
 /** Strip BlueBubbles credentials from URLs, error text, and server replies before logging. */
 export function redactBlueBubblesSecret(text: string, password = ""): string {
@@ -149,7 +149,7 @@ export class BlueBubblesClient implements BlueBubbles {
   private privateApi = false;
   private emojiReactions = false;
   private socket: Socket | null = null;
-  private socketConnected = true;
+  private socketConnected = false;
   private listeners = new Set<(event: BBEvent) => void>();
 
   get isSocketConnected(): boolean {
@@ -168,15 +168,31 @@ export class BlueBubblesClient implements BlueBubbles {
     if (!this.socket) this.startEvents();
     return () => {
       this.listeners.delete(cb);
+      if (this.listeners.size === 0 && this.socket) {
+        this.socket.disconnect();
+        this.socket = null;
+        this.socketConnected = false;
+      }
     };
   }
 
   private emit(event: BBEvent): void {
-    for (const listener of this.listeners) listener(event);
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(event);
+      } catch (error) {
+        console.error("socket.io listener error:", redactBlueBubblesSecret(error instanceof Error ? error.message : String(error), this.password));
+      }
+    }
+  }
+
+  private static isValidMessage(payload: unknown): payload is BBMessage {
+    return typeof payload === "object" && payload !== null && typeof (payload as { guid?: unknown }).guid === "string";
   }
 
   /** Opens the socket.io connection and translates raw events into BBEvent. */
   private startEvents(): void {
+    this.socketConnected = false;
     const socket = io(this.baseUrl, {
       query: { guid: this.password, password: this.password },
       transports: ["websocket"],
@@ -194,20 +210,31 @@ export class BlueBubblesClient implements BlueBubbles {
       this.socketConnected = false;
       console.log(`socket.io disconnected: ${reason}`);
     });
-    socket.on("connect_error", (err: Error) =>
-      console.error("socket.io error:", redactBlueBubblesSecret(err.message, this.password)),
-    );
-    socket.on("new-message", (payload: BBMessage) => this.emit({ kind: "new-message", message: payload }));
-    socket.on("updated-message", (payload: BBMessage) =>
-      this.emit({ kind: "updated-message", message: payload }),
-    );
-    socket.on("message-send-error", (payload: BBMessage) =>
-      this.emit({ kind: "message-send-error", message: payload }),
-    );
+    socket.on("connect_error", (err: Error) => {
+      this.socketConnected = false;
+      console.error("socket.io error:", redactBlueBubblesSecret(err.message, this.password));
+    });
+    socket.on("new-message", (payload: unknown) => {
+      if (BlueBubblesClient.isValidMessage(payload)) this.emit({ kind: "new-message", message: payload });
+    });
+    socket.on("updated-message", (payload: unknown) => {
+      if (BlueBubblesClient.isValidMessage(payload)) this.emit({ kind: "updated-message", message: payload });
+    });
+    socket.on("message-send-error", (payload: unknown) => {
+      if (BlueBubblesClient.isValidMessage(payload)) this.emit({ kind: "message-send-error", message: payload });
+    });
     socket.on("chat-read-status-changed", () => this.emit({ kind: "chat-read-status-changed" }));
-    socket.on("typing-indicator", (payload: { display: boolean; guid: string }) =>
-      this.emit({ kind: "typing", chatGuid: payload.guid, display: payload.display }),
-    );
+    socket.on("typing-indicator", (payload: unknown) => {
+      if (
+        typeof payload === "object" &&
+        payload !== null &&
+        typeof (payload as { guid?: unknown }).guid === "string" &&
+        typeof (payload as { display?: unknown }).display === "boolean"
+      ) {
+        const typing = payload as { display: boolean; guid: string };
+        this.emit({ kind: "typing", chatGuid: typing.guid, display: typing.display });
+      }
+    });
     for (const event of ["group-name-change", "participant-added", "participant-removed", "participant-left", "group-icon-changed", "group-icon-removed"]) {
       socket.on(event, () => this.emit({ kind: "group-changed" }));
     }
@@ -260,30 +287,35 @@ export class BlueBubblesClient implements BlueBubbles {
     init: RequestInit = {},
     params: Record<string, string> = {},
     retryTransport = false,
+    timeoutMs = 30_000,
   ): Promise<Response> {
     const url = this.url(path, params);
+    const attemptSignal = () => {
+      const timeout = AbortSignal.timeout(timeoutMs);
+      return init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+    };
     try {
-      return await fetch(url, init);
+      return await fetch(url, { ...init, signal: attemptSignal() });
     } catch (error) {
-      if (!retryTransport) throw this.sanitizeError(error, path);
+      if (!retryTransport || init.signal?.aborted) throw this.sanitizeError(error, path);
       const headers = new Headers(init.headers);
       // Bun can retain a poisoned pooled connection after BlueBubbles restarts.
       // Retry idempotent reads once on a fresh connection instead of requiring
       // the long-lived Comma server itself to be restarted.
       headers.set("Connection", "close");
       try {
-        return await fetch(url, { ...init, headers });
+        return await fetch(url, { ...init, headers, signal: attemptSignal() });
       } catch (retryError) {
         throw this.sanitizeError(retryError, path);
       }
     }
   }
 
-  private async get<T>(path: string, params: Record<string, string> = {}): Promise<Result<T>> {
-    return this.unwrap<T>(await this.request(path, {}, params, true), false, path);
+  private async get<T>(path: string, params: Record<string, string> = {}, timeoutMs = 30_000): Promise<Result<T>> {
+    return this.unwrap<T>(await this.request(path, {}, params, true, timeoutMs), false, path);
   }
 
-  private async post<T>(path: string, body: unknown, retryTransport = false, signal?: AbortSignal): Promise<Result<T>> {
+  private async post<T>(path: string, body: unknown, retryTransport = false, signal?: AbortSignal, timeoutMs = 30_000): Promise<Result<T>> {
     const res = await this.request(
       path,
       {
@@ -294,21 +326,29 @@ export class BlueBubblesClient implements BlueBubbles {
       },
       {},
       retryTransport,
+      timeoutMs,
     );
-    return this.unwrap<T>(res, signal !== undefined, path);
+    // Non-idempotent writes must propagate post-200 read errors so callers classify them as unknown instead of failed.
+    return this.unwrap<T>(res, !retryTransport, path);
   }
 
-  private async put<T>(path: string, body: unknown): Promise<Result<T>> {
-    const res = await this.request(path, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    return this.unwrap<T>(res, false, path);
+  private async put<T>(path: string, body: unknown, timeoutMs = 30_000): Promise<Result<T>> {
+    const res = await this.request(
+      path,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+      {},
+      false,
+      timeoutMs,
+    );
+    return this.unwrap<T>(res, true, path);
   }
 
-  private async delete<T>(path: string): Promise<Result<T>> {
-    return this.unwrap<T>(await this.request(path, { method: "DELETE" }), false, path);
+  private async delete<T>(path: string, timeoutMs = 30_000): Promise<Result<T>> {
+    return this.unwrap<T>(await this.request(path, { method: "DELETE" }, {}, false, timeoutMs), true, path);
   }
 
   private async unwrap<T>(res: Response, propagateReadError = false, safePath = ""): Promise<Result<T>> {
@@ -318,6 +358,10 @@ export class BlueBubblesClient implements BlueBubbles {
     } catch (error) {
       if (propagateReadError && res.ok) throw this.sanitizeError(error, safePath);
       return { ok: false, error: `non-JSON response (${res.status})` };
+    }
+    if (!envelope || typeof envelope !== "object") {
+      if (propagateReadError && res.ok) throw this.sanitizeError(new Error(`invalid JSON envelope (${res.status})`), safePath);
+      return { ok: false, error: `invalid JSON response (${res.status})` };
     }
     if (envelope.status !== 200) {
       const detail =
@@ -332,7 +376,7 @@ export class BlueBubblesClient implements BlueBubbles {
   async connect(): Promise<Result<BBServerInfo>> {
     let info: Result<BBServerInfo>;
     try {
-      info = await this.get<BBServerInfo>("/api/v1/server/info");
+      info = await this.get<BBServerInfo>("/api/v1/server/info", {}, 10_000);
     } catch (error) {
       return {
         ok: false,
@@ -524,9 +568,10 @@ export class BlueBubblesClient implements BlueBubbles {
     });
     if (!result.ok) return result;
     const sent = selectCreatedChatMessage(result.value, clientGuid, message);
-    if (!sent) return { ok: false, error: "create-chat response did not include the exact sent message" };
+    // BlueBubbles returned 200, so the message may already have gone out; flag unknown so callers never retry blindly.
+    if (!sent) return { ok: false, error: "create-chat response did not include the exact sent message", unknown: true };
     const validationError = createdChatError(result.value, addresses, sent, service);
-    if (validationError) return { ok: false, error: validationError };
+    if (validationError) return { ok: false, error: validationError, unknown: true };
     return { ok: true, value: { ...result.value, lastMessage: sent } };
   }
 
@@ -543,8 +588,8 @@ export class BlueBubblesClient implements BlueBubbles {
     form.append("method", this.sendMethod());
     for (const [k, v] of Object.entries(extra)) form.append(k, v);
     form.append("attachment", new Blob([bytes.slice().buffer]), filename);
-    const res = await this.request("/api/v1/message/attachment", { method: "POST", body: form });
-    return this.unwrap<BBMessage>(res, false, "/api/v1/message/attachment");
+    const res = await this.request("/api/v1/message/attachment", { method: "POST", body: form }, {}, false, 120_000);
+    return this.unwrap<BBMessage>(res, true, "/api/v1/message/attachment");
   }
 
   sendAudio(chatGuid: string, filename: string, bytes: Uint8Array): Promise<Result<BBMessage>> {
@@ -607,7 +652,7 @@ export class BlueBubblesClient implements BlueBubbles {
   }
 
   downloadAttachment(guid: string): Promise<Response> {
-    return this.request(`/api/v1/attachment/${guid}/download`, { signal: AbortSignal.timeout(30_000) });
+    return this.request(`/api/v1/attachment/${guid}/download`, {}, {}, false, 30_000);
   }
 
   listScheduledMessages(): Promise<Result<BBScheduledMessage[]>> {
@@ -638,8 +683,10 @@ export class BlueBubblesClient implements BlueBubbles {
     if (!updated.ok) return updated;
     // BlueBubbles 1.9.9's PUT response is a sparse update object without
     // status/error/sentAt. Re-read the row so the normalized client contract
-    // always receives the persisted scheduler state.
-    return this.get<BBScheduledMessage>(`/api/v1/message/schedule/${id}`);
+    // always receives the persisted scheduler state. If this read fails after
+    // PUT succeeded, the update already ran, so mark the outcome unknown.
+    const reread = await this.get<BBScheduledMessage>(`/api/v1/message/schedule/${id}`);
+    return reread.ok ? reread : { ok: false, error: reread.error, unknown: true };
   }
 
   deleteScheduledMessage(id: number): Promise<Result<void>> {

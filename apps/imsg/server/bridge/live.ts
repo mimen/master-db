@@ -23,12 +23,32 @@ export function batches<T>(rows: T[]): T[][] {
   return parts;
 }
 
+export function mergeMessage(base: BBMessage | undefined, overlay: BBMessage): BBMessage {
+  if (!base) return overlay;
+  const merged = { ...base } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(overlay) as [keyof BBMessage, unknown][]) {
+    if (value === undefined || value === null) continue;
+    if ((key === "attachments" || key === "chats") && Array.isArray(value) && value.length === 0) {
+      const prior = base[key];
+      if (Array.isArray(prior) && prior.length > 0) continue;
+    }
+    if (key === "text" && value === "" && !overlay.dateEdited && !overlay.dateRetracted && base.text) {
+      continue;
+    }
+    merged[key] = value;
+  }
+  return merged as unknown as BBMessage;
+}
+
+const CONFIRMED_404 = /^(?:404:|non-JSON response \(404\))/;
+
 export class MessageWriter {
   readonly conversationIds = new Map<string, MessageRow["conversationId"]>();
   private chats = new Map<string, BBChat>();
   private outboxClientKeys = new Set<string>();
-  private unreadableChats = new Map<string, number>();
   private latestInboundAt = new Map<string, number>();
+  private chatsWarmed = false;
+  private warming: Promise<void> | null = null;
 
   /** True when any sibling chat has observed an inbound message newer than `at` (C7). */
   hasInboundAfter(chatGuids: readonly string[], at: number): boolean {
@@ -99,6 +119,20 @@ export class MessageWriter {
     }
     this.chats = chats;
     await this.upsertChats();
+    this.chatsWarmed = true;
+  }
+
+  /** Ensures the initial chat directory and inbound timestamps have loaded at least once before outbox commands use them. */
+  async ensureChatsWarmed(): Promise<void> {
+    if (this.chatsWarmed) return;
+    if (!this.warming) {
+      this.warming = this.exclusive(async () => {
+        if (!this.chatsWarmed) await this.refreshChats();
+      }).finally(() => {
+        this.warming = null;
+      });
+    }
+    await this.warming;
   }
 
   /**
@@ -155,19 +189,18 @@ export class MessageWriter {
         console.warn(`comma bridge: skipping orphan ${message.guid}`);
         continue;
       }
-      try {
-        await this.ensureChat(chatGuid);
-        this.unreadableChats.delete(chatGuid);
-      } catch (error) {
-        const tries = (this.unreadableChats.get(chatGuid) ?? 0) + 1;
-        this.unreadableChats.set(chatGuid, tries);
-        const text = String(error);
-        // A chat BlueBubbles refuses with 404 (e.g. a chat with no participants) must not halt all ingest.
-        if (text.includes("404") || tries >= 3) {
-          console.warn(`comma bridge: skipping ${message.guid} for unreadable chat ${chatGuid} (${tries} tries): ${text}`);
-          continue;
+      if (!this.conversationIds.has(chatGuid)) {
+        const fetched = await this.deps.bb.getChat(chatGuid);
+        if (!fetched.ok) {
+          // Only skip on a confirmed BlueBubbles 404 (e.g. a deleted or participant-less chat); transient errors must retry.
+          if (CONFIRMED_404.test(fetched.error)) {
+            console.warn(`comma bridge: skipping ${message.guid} for missing chat ${chatGuid}: ${fetched.error}`);
+            continue;
+          }
+          throw new Error(`BlueBubbles: ${fetched.error}`);
         }
-        throw error;
+        this.chats.set(chatGuid, fetched.value);
+        await this.upsertChats();
       }
       const id = this.conversationIds.get(chatGuid);
       if (!id) throw new Error(`Unresolved conversation ${chatGuid}`);
@@ -228,7 +261,7 @@ export class LiveBridge {
         if (fetched) {
           this.unreadable.delete(message.guid);
           read.push(message);
-          hydrated.push({ ...fetched, ...message });
+          hydrated.push(mergeMessage(fetched, message));
           continue;
         }
         // A message BlueBubbles can't read yet is read again, but never holds up the rest. Reconcile picks up one dropped here.
@@ -257,7 +290,7 @@ export class LiveBridge {
           ? { ...event.message, error: event.message.error || 1 } : event.message;
         if (event.kind === "message-send-error") console.error(`comma bridge send error: ${message.guid}, ${message.error}`);
         this.lastEventAt = this.now();
-        this.messages.set(message.guid, { ...this.messages.get(message.guid), ...message });
+        this.messages.set(message.guid, mergeMessage(this.messages.get(message.guid), message));
         this.work.request(100);
       } else if (event.kind === "group-changed" || event.kind === "stream-connected") {
         this.lastEventAt = this.now();

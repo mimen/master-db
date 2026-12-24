@@ -330,7 +330,7 @@ test("permanent HTTP 400 on complete fails the command and unblocks the lane", a
     await bridge.flush();
     expect(badAttempts).toBe(1);
     expect(completions(h.ingest)).toEqual([
-      expect.objectContaining({ clientKey: "bad-result", status: "failed", error: expect.stringContaining("HTTP 400") }),
+      expect.objectContaining({ clientKey: "bad-result", status: "unknown", error: expect.stringContaining("HTTP 400") }),
       expect.objectContaining({ clientKey: "after", status: "sent" }),
     ]);
   } finally { bridge.stop(); }

@@ -85,12 +85,13 @@ class LaneDrain {
         if (!/\bHTTP 400\b/.test(message)) throw error;
         console.error(`outbox:${this.lane} permanent complete rejection for ${row.clientKey}: ${message}`);
         if (this.completion.status === "sent") {
+          // The side effect already ran before Convex rejected the completion payload; mark unknown rather than failed so clients never retry blindly.
           await ingest.post("complete", {
             clientKey: row.clientKey,
             claimToken: row.claimToken ?? "",
-            status: "failed",
+            status: "unknown",
             error: `Completion rejected by Convex: ${message}`,
-          }).catch((fallbackError) => console.error(`outbox:${this.lane} failed-fallback error: ${String(fallbackError)}`));
+          }).catch((fallbackError) => console.error(`outbox:${this.lane} unknown-fallback error: ${String(fallbackError)}`));
         }
       }
       this.lease?.stop();
@@ -120,6 +121,9 @@ export function imessageLane(deps: { writer: MessageWriter; commands: ChatComman
       if (row.route && row.route.platform !== "imessage") throw new Error(`The iMessage lane can't run a ${row.route.platform} command`);
       const chatGuid = row.route?.chatGuid ?? null;
       if (row.payload.kind === "send") writer.rememberOutboxSend(row.clientKey);
+      if (row.payload.kind !== "createChat" && row.payload.kind !== "send" && row.payload.kind !== "sendAttachment") {
+        await writer.ensureChatsWarmed();
+      }
       base.signal.throwIfAborted();
       return dispatchCommand<IMessageContext>(handlers as HandlerMap, { ...base, chatGuid, commands, writer }, row.payload);
     },

@@ -1,5 +1,6 @@
 import type { BBScheduledMessage } from "./bb-types";
 import type { Result } from "./bluebubbles";
+import { UnknownSendError } from "./commands";
 
 export interface ScheduledSendNowSeam {
   listScheduledMessages(): Promise<Result<BBScheduledMessage[]>>;
@@ -53,7 +54,11 @@ export class ScheduledSendNow {
 
       // A tiny future offset gives the scheduler time to persist and observe the
       // update without introducing a second outbound send path.
-      return await this.seam.updateScheduledMessage(id, chatGuid, text, this.now() + 250);
+      try {
+        return await this.seam.updateScheduledMessage(id, chatGuid, text, this.now() + 250);
+      } catch (error) {
+        throw new UnknownSendError(String(error));
+      }
     } finally {
       this.claims.delete(id);
     }

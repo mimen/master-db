@@ -37,7 +37,11 @@ export class UnreadMirror {
   constructor(writer: MessageWriter, options: { chatDbPath?: string } = {}) {
     try {
       this.chatDb = new Database(options.chatDbPath ?? Bun.env.CHATDB_PATH ?? `${Bun.env.HOME}/Library/Messages/chat.db`, { readonly: true });
+      this.chatDb.exec("PRAGMA busy_timeout = 5000");
+      this.chatDb.query("SELECT ROWID FROM message LIMIT 1").get();
     } catch (error) {
+      this.chatDb?.close();
+      this.chatDb = null;
       console.warn(`comma bridge unread: chat.db unavailable, unread stays empty. ${String(error)}`);
     }
     this.work = new RetryWork("unread", () => writer.exclusive(async () => {

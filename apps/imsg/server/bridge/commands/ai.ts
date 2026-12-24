@@ -95,6 +95,7 @@ export function createAiHandlers(deps: AiCommandDeps) {
           const found = await post(context.ingest, { kind: "transcript", attachmentGuid: payload.attachmentGuid, conversationId, transcript });
           if (!found) throw new Error("Attachment is not mirrored yet");
         };
+        context.signal.throwIfAborted();
         await publish({ state: "working" });
         let transcript: TranscriptState;
         try {
@@ -102,8 +103,10 @@ export function createAiHandlers(deps: AiCommandDeps) {
             ? await deps.whisper.transcribe(payload.attachmentGuid, conversationId, context.signal)
             : { state: "unavailable", detail: "Whisper service is unavailable" };
         } catch (error) {
+          if (context.signal.aborted) throw error;
           transcript = { state: "failed", error: error instanceof Error ? error.message : String(error) };
         }
+        context.signal.throwIfAborted();
         await publish(transcript);
         return { kind: "transcribe", transcript };
       },

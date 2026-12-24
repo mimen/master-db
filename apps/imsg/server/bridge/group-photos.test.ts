@@ -87,3 +87,28 @@ test("startup and group-change events mirror photos after conversations are inge
     expect(ingest.calls.at(-1)).toMatchObject({ body: { guid: "p2" } });
   } finally { live.stop(); mirror.stop(); download.mockRestore(); chats.mockRestore(); }
 });
+
+test("one failing group photo does not block mirroring subsequent group photos", async () => {
+  const { db, ingest, mirror } = fixture();
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const err = spyOn(console, "error").mockImplementation(() => {});
+  const bad = { guid: "iMessage;+;bad", displayName: "Bad", participants: [{ address: "+15550001111" }, { address: "+15550002222" }], properties: [{ groupPhotoGuid: "bad-photo" }] };
+  const good = { guid: "iMessage;+;good", displayName: "Good", participants: [{ address: "+15550003333" }, { address: "+15550004444" }], properties: [{ groupPhotoGuid: "good-photo" }] };
+  const isolated = new GroupPhotoMirror(
+    {
+      downloadAttachment: async (guid) => guid === "bad-photo" ? new Response("missing", { status: 404 }) : new Response(bytes),
+    },
+    db,
+    ingest,
+  );
+  try {
+    isolated.observe([bad, good]);
+    await isolated.flush();
+    expect(ingest.calls.some((call) => call.kind === "groupPhoto" && (call.body as { chatGuid: string }).chatGuid === "iMessage;+;good")).toBe(true);
+  } finally {
+    mirror.stop();
+    isolated.stop();
+    warn.mockRestore();
+    err.mockRestore();
+  }
+});

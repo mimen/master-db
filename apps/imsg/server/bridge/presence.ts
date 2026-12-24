@@ -90,14 +90,20 @@ export class OutboundTyping {
 
   constructor(private bb: BlueBubbles, private now = Date.now, private timers: PresenceTimers = { setTimeout, clearTimeout }) {
     this.work = new RetryWork("typing clear", async () => {
+      let failure: unknown;
       for (const chatGuid of [...this.clearing]) {
-        await this.exclusive(chatGuid, async () => {
-          if (!this.clearing.has(chatGuid)) return;
-          const result = await bb.setTyping(chatGuid, false);
-          if (!result.ok) throw new Error(result.error);
-          this.clearing.delete(chatGuid);
-        });
+        try {
+          await this.exclusive(chatGuid, async () => {
+            if (!this.clearing.has(chatGuid)) return;
+            const result = await bb.setTyping(chatGuid, false);
+            if (!result.ok) throw new Error(result.error);
+            this.clearing.delete(chatGuid);
+          });
+        } catch (error) {
+          failure ??= error;
+        }
       }
+      if (failure) throw failure;
     });
     this.unsubscribe = bb.onEvent((event) => {
       if (event.kind !== "stream-connected") return;

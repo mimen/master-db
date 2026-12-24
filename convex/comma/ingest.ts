@@ -1,3 +1,5 @@
+import { ConvexError } from "convex/values";
+
 import { internal } from "../_generated/api";
 import { httpAction } from "../_generated/server";
 import { jsonResponse } from "../_lib/http";
@@ -79,7 +81,8 @@ export const handleIngest = httpAction(async (ctx, request) => {
     return jsonResponse({ ok: true, result }, 200);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return jsonResponse({ ok: false, error: message }, 400);
+    const clientError = error instanceof ConvexError || /ArgumentValidationError|Validator error:/.test(message);
+    return jsonResponse({ ok: false, error: message }, clientError ? 400 : 500);
   }
 });
 

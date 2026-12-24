@@ -31,7 +31,7 @@ export interface WhisperRuntime {
   write(path: string, bytes: Uint8Array): void;
   readText(path: string): string;
   remove(path: string): void;
-  run(command: string[], timeoutMs: number): Promise<ProcessResult>;
+  run(command: string[], timeoutMs: number, signal?: AbortSignal): Promise<ProcessResult>;
 }
 
 export const whisperRuntime: WhisperRuntime = {
@@ -57,22 +57,42 @@ export const whisperRuntime: WhisperRuntime = {
       // Missing cleanup files are harmless.
     }
   },
-  run: async (command: string[], timeoutMs: number): Promise<ProcessResult> => {
+  run: async (command: string[], timeoutMs: number, signal?: AbortSignal): Promise<ProcessResult> => {
+    signal?.throwIfAborted();
     const process = Bun.spawn(command, { stdout: "ignore", stderr: "pipe" });
     let timedOut = false;
+    let aborted = false;
+    const killSafe = () => {
+      try {
+        process.kill(9);
+      } catch {
+        // Process already exited.
+      }
+    };
+    const onAbort = () => {
+      aborted = true;
+      killSafe();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => {
       timedOut = true;
-      process.kill(9);
+      killSafe();
     }, timeoutMs);
-    const [stderr, exitCode] = await Promise.all([
-      new Response(process.stderr).text(),
-      process.exited,
-    ]);
-    clearTimeout(timer);
-    return {
-      exitCode: timedOut ? 124 : exitCode,
-      stderr: timedOut ? `Process timed out after ${timeoutMs}ms` : stderr,
-    };
+    timer.unref();
+    try {
+      const [stderr, exitCode] = await Promise.all([
+        new Response(process.stderr).text(),
+        process.exited,
+      ]);
+      if (aborted) throw signal?.reason ?? new DOMException("Aborted", "AbortError");
+      return {
+        exitCode: timedOut ? 124 : exitCode,
+        stderr: timedOut ? `Process timed out after ${timeoutMs}ms` : stderr,
+      };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
   },
 };
 
@@ -139,10 +159,13 @@ export class WhisperService {
     const existing = this.inFlight.get(attachmentGuid);
     if (existing) return existing;
     const task = this.enqueue(() => this.performTranscription(attachmentGuid, conversationId, signal))
-      .catch((error) => ({
-        state: "failed" as const,
-        error: errorMessage(error instanceof Error ? error : "Unexpected transcription failure"),
-      }))
+      .catch((error) => {
+        if (signal?.aborted) throw error;
+        return {
+          state: "failed" as const,
+          error: errorMessage(error instanceof Error ? error : "Unexpected transcription failure"),
+        };
+      })
       .finally(() => {
         this.inFlight.delete(attachmentGuid);
       });
@@ -188,6 +211,7 @@ export class WhisperService {
     this.runtime.mkdir(this.config.workDir);
 
     try {
+      signal?.throwIfAborted();
       this.runtime.write(sourcePath, audio.bytes);
       const converted = await this.runtime.run([
         this.availabilityValue.afconvertPath,
@@ -199,9 +223,10 @@ export class WhisperService {
         "1",
         sourcePath,
         wavPath,
-      ], AUDIO_CONVERSION_TIMEOUT_MS);
+      ], AUDIO_CONVERSION_TIMEOUT_MS, signal);
       if (converted.exitCode !== 0) return processFailure("Audio conversion failed", converted);
 
+      signal?.throwIfAborted();
       const whispered = await this.runtime.run([
         this.config.binaryPath,
         "-m",
@@ -213,16 +238,18 @@ export class WhisperService {
         "-otxt",
         "-of",
         outputPrefix,
-      ], WHISPER_PROCESS_TIMEOUT_MS);
+      ], WHISPER_PROCESS_TIMEOUT_MS, signal);
       if (whispered.exitCode !== 0) return processFailure("Transcription failed", whispered);
       if (!this.runtime.exists(outputPath)) {
         return { state: "failed", error: "Whisper did not produce a transcript file" };
       }
       const text = this.runtime.readText(outputPath).trim();
       if (!text) return { state: "failed", error: "Whisper produced an empty transcript" };
+      signal?.throwIfAborted();
       this.cache.setAttachmentTranscript(attachmentGuid, text);
       return { state: "ready", text };
     } catch (error) {
+      if (signal?.aborted) throw error;
       return {
         state: "failed",
         error: errorMessage(error instanceof Error ? error : "Unexpected transcription failure"),

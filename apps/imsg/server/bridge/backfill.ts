@@ -75,6 +75,7 @@ export async function runBackfill(options: Options = {}) {
   let chatDb: Database | undefined;
   try {
     chatDb = new Database(chatDbPath, { readonly: true, strict: true });
+    chatDb.exec("PRAGMA busy_timeout = 5000");
     inventory = chatDb.query<InventoryRow, []>("SELECT ROWID AS originalROWID, guid FROM message ORDER BY ROWID").all();
     console.log(`chat.db readable, ${inventory.length} messages`);
   } catch (error) {
