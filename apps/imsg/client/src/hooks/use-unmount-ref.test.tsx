@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+
 import { expect, mock, test } from "bun:test";
 import type { ConversationId } from "@shared/types";
 import type { ReactNode, Ref } from "react";
@@ -14,8 +16,8 @@ if (process.env.COMMA_UNMOUNT_REF_CHILD !== "1") {
   const { JSDOM } = await import("jsdom");
   const { act, createElement, useState } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  // @ts-expect-error react-native-web ships no types for its own modules.
-  const { default: useMergeRefs } = (await import("react-native-web/dist/cjs/modules/useMergeRefs")) as unknown as { default: (...refs: unknown[]) => Ref<HTMLElement> };
+  // Loaded with require: react-native-web ships no types for its own modules.
+  const useMergeRefs = createRequire(import.meta.url)("react-native-web/dist/cjs/modules/useMergeRefs") as (...refs: unknown[]) => Ref<HTMLElement>;
   const dom = new JSDOM("<div id='root'></div>");
   Object.assign(globalThis, { window: dom.window, document: dom.window.document });
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
