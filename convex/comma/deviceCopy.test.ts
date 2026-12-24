@@ -428,6 +428,32 @@ describe("the device copy ends where the server is", () => {
     copy.stop();
   }, 30_000);
 
+  test("access taken away during the first fill leaves nothing on the disk", async () => {
+    const w = world(rng(31));
+    const { step } = life(w, rng(31));
+    for (let i = 0; i < 20; i++) await step();
+    const stored = disk();
+    const net = w.connect();
+    let follows = 0;
+    // The first tells the fill where it starts. The second comes once every row is stored, and is refused.
+    const server: DeviceServer = { ...net.server, query: (name, args) => {
+      if (name === "comma/copy:follow" && ++follows === 2) net.denied = true;
+      return net.server.query(name, args);
+    } };
+    const copy = await start(w, stored.open().storage, server);
+    for (let i = 0; i < 500 && !net.denied; i++) await tick(1);
+    expect(net.denied).toBe(true);
+    expect(stored.data.size).toBeGreaterThan(5);
+    await tick(900);
+    expect(stored.data.size).toBe(0);
+    expect(await copy.ask({ ask: "conversations" })).toEqual({ value: [], complete: false });
+
+    net.denied = false;
+    await quiet(copy);
+    await expectSame(w, copy);
+    copy.stop();
+  }, 30_000);
+
   test("a sign-in refused a few times in a moment, as while it renews, erases nothing", async () => {
     const w = world(rng(5));
     const { step } = life(w, rng(5));

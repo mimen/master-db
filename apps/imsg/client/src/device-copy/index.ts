@@ -338,24 +338,39 @@ class Copy implements DeviceCopy {
       cancel();
       this.stopWatching();
       this.setCaughtUp(false);
-      if (!isRefusal(error)) this.refusals = 0;
-      else if (this.mayCountRefusal) {
-        this.mayCountRefusal = false;
-        this.cleanups.push(this.deps.after(DENIED_EVERY_MS, () => { this.mayCountRefusal = true; }));
-        this.refusals++;
-      }
-      if (this.refusals >= DENIED_AFTER) {
-        // This device may no longer read these messages, so it keeps none. Unsent drafts live elsewhere and stay.
-        this.refusals = 0;
-        void this.enqueue(() => this.startOver(true));
-        // Access may come back, and then it fills again.
-        void this.enqueue(() => this.fillAndWatch());
-        return;
-      }
+      if (isRefusal(error)) this.refused();
+      else this.refusals = 0;
       this.stopWatch = this.deps.after(RETRY_MS, () => this.watch());
     });
     if (failed) cancel();
     else this.stopWatch = cancel;
+  }
+
+  /** One read. Refused, it counts like a refused live read: during a first fill there is no other. */
+  private async read<T>(name: string, args: Record<string, unknown>): Promise<T> {
+    try {
+      const value = await this.deps.server.query(name, args) as T;
+      this.refusals = 0;
+      return value;
+    } catch (error) {
+      if (isRefusal(error)) this.refused();
+      throw error;
+    }
+  }
+
+  /** Refused often enough, this device may no longer read these messages, so it keeps none. */
+  private refused(): void {
+    if (!this.mayCountRefusal) return;
+    this.mayCountRefusal = false;
+    this.cleanups.push(this.deps.after(DENIED_EVERY_MS, () => { this.mayCountRefusal = true; }));
+    if (++this.refusals < DENIED_AFTER) return;
+    this.refusals = 0;
+    // With nothing kept there is nothing to erase, and a fill is already waiting to try again.
+    if (!this.meta) return;
+    // Unsent drafts live elsewhere and stay.
+    void this.enqueue(() => this.startOver(true));
+    // Access may come back, and then it fills again.
+    void this.enqueue(() => this.fillAndWatch());
   }
 
   private stopWatching(): void {
@@ -376,7 +391,7 @@ class Copy implements DeviceCopy {
     const all = await this.gather(first, meta.version);
     if (!all) {
       // Ask again before throwing anything away: the answer may have been an old one.
-      const now = await this.deps.server.query(FOLLOW, { after: meta.place }) as Followed;
+      const now = await this.read<Followed>(FOLLOW, { after: meta.place });
       if (now.version === meta.version && !now.refill) return await this.receive(now, meta.place);
       await this.startOver();
       return await this.fillAndWatch();
@@ -396,14 +411,14 @@ class Copy implements DeviceCopy {
       for (const change of answer.rows) changes.set(change.id, change);
       Object.assign(urls, answer.urls);
       if (!answer.more) return { changes: [...changes.values()], urls, place: answer.place };
-      answer = await this.deps.server.query(FOLLOW, { after: answer.place, ...(answer.within ? { within: answer.within } : {}) }) as Followed;
+      answer = await this.read<Followed>(FOLLOW, { after: answer.place, ...(answer.within ? { within: answer.within } : {}) });
     }
   }
 
   /** The first fill: note the place, read every table, then catch up from that place before calling it filled. */
   private async fill(): Promise<void> {
     if (!this.meta) {
-      const start = await this.deps.server.query(FOLLOW, {}) as Followed;
+      const start = await this.read<Followed>(FOLLOW, {});
       const meta: Meta = { format: FORMAT, version: start.version, place: start.place, filled: false, fill: { table: 0, cursor: null }, rows: [], counts: [] };
       await this.commit([], meta);
       this.meta = meta;
@@ -429,7 +444,7 @@ class Copy implements DeviceCopy {
     let { table, cursor } = this.meta.fill ?? { table: 0, cursor: null };
     while (table < FOLLOWED.length) {
       const name = FOLLOWED[table]!;
-      const page = await this.deps.server.query(FILL, { table: name, cursor }) as Filled;
+      const page = await this.read<Filled>(FILL, { table: name, cursor });
       if (this.stopped) return;
       for (const row of page.rows) gathered.push({ table: name, id: row._id, row });
       Object.assign(urls, page.urls);
@@ -442,7 +457,7 @@ class Copy implements DeviceCopy {
     }
     // The pages were read at different moments; this brings all of them to one.
     const { fill: _fill, ...meta } = this.meta;
-    const all = await this.gather(await this.deps.server.query(FOLLOW, { after: meta.place }) as Followed, meta.version);
+    const all = await this.gather(await this.read<Followed>(FOLLOW, { after: meta.place }), meta.version);
     if (!all) throw new Damaged();
     await this.apply(all.changes, all.urls, { ...meta, place: all.place, filled: true });
     this.filling = false;
@@ -865,7 +880,7 @@ class Copy implements DeviceCopy {
     await this.enqueue(async () => {
       if (!this.meta?.filled) return;
       const after = this.meta.place;
-      await this.receive(await this.deps.server.query(FOLLOW, { after }) as Followed, after);
+      await this.receive(await this.read<Followed>(FOLLOW, { after }), after);
     });
   }
 
