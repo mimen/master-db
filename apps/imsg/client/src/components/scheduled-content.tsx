@@ -80,7 +80,10 @@ export function ScheduledContent({ showHeader = false, onClose }: ScheduledConte
         initialSendAt={editing?.sendAt ?? Date.now() + 3_600_000}
         onClose={() => setEditing(null)}
         onSubmit={async (text, sendAt) => {
-          if (editing) await edit(editing, text, sendAt);
+          const target = editing;
+          if (!target) return;
+          setEditing(null);
+          void edit(target, text, sendAt).catch((error: unknown) => showToast(failure(error, "Couldn't save this scheduled message.")));
         }}
       />
       {loading ? (

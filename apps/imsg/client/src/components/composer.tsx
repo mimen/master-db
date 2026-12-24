@@ -1272,11 +1272,19 @@ ${url}` : url;
         anchor={scheduleAnchor}
         onClose={() => setCustomScheduleOpen(false)}
         onSubmit={async (_scheduledText, sendAt) => {
-          await scheduleLater(sendAt);
+          const restore = { text, mentions };
+          setCustomScheduleOpen(false);
           clearText();
           setDraft(conversationId, "");
           onClearReply();
           showToast("Message scheduled");
+          void scheduleLater(sendAt).catch((error: unknown) => {
+            textRef.current = restore.text;
+            setText(restore.text);
+            setMentions(restore.mentions);
+            setDraft(conversationId, restore.text);
+            showToast(messagingCommandError(error, "Couldn't schedule the message. Try again."));
+          });
         }}
       />
       <ContactPicker
