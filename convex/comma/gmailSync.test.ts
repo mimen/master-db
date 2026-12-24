@@ -358,6 +358,36 @@ describe("history sync", () => {
     expect((await thread(t, "t-sam"))!.lastMessage).toBeUndefined();
   });
 
+  test("reconnecting goes on from where the mailbox stopped, so mail trashed while it was disconnected leaves the inbox", async () => {
+    seedMailbox();
+    const { t, as } = await setup();
+    await connect(t, as);
+    expect((await thread(t, "t-sam"))!.gmail).toMatchObject({ inInbox: true });
+    google.relabel("t-sam", { add: ["TRASH"], remove: ["INBOX"] });
+    google.deliver(inbound("m-gap", "t-gap", `Sam Lee <${SAM}>`));
+    await connect(t, as);
+    await t.action(internal.comma.gmailSync.backstop, {});
+    await settle(t);
+    expect((await thread(t, "t-sam"))!.gmail).toMatchObject({ inInbox: false });
+    expect((await thread(t, "t-gap"))?.lastMessage?.guid).toBe("m-gap");
+  });
+
+  test("reconnecting after Gmail forgot the cursor reads 90 days again and clears what left the inbox since", async () => {
+    seedMailbox();
+    const { t, as } = await setup();
+    await connect(t, as);
+    google.relabel("t-sam", { add: ["TRASH"], remove: ["INBOX"] });
+    google.deliver(inbound("m-gap", "t-gap", `Sam Lee <${SAM}>`, { labelIds: [], internalDate: Date.now() - 5 * DAY }));
+    google.forgetBefore = google.historyId + 1;
+    google.historyId += 5;
+    await connect(t, as);
+    await t.action(internal.comma.gmailSync.backstop, {});
+    await settle(t);
+    expect((await thread(t, "t-sam"))!.gmail).toMatchObject({ inInbox: false });
+    // Archived mail from the gap is in the 90 days, which a resync of the inbox alone would miss.
+    expect((await thread(t, "t-gap"))?.lastMessage?.guid).toBe("m-gap");
+  });
+
   test("a cursor Gmail has forgotten resyncs the inbox quietly and moves the cursor on", async () => {
     seedMailbox();
     const { t, as } = await setup();
@@ -368,6 +398,7 @@ describe("history sync", () => {
     await push(t, await google.oidcToken());
     await settle(t);
     expect((await thread(t, "t-late"))?.lastMessage?.guid).toBe("m10");
+    expect((await thread(t, "t-stranger"))!.gmail).toMatchObject({ inInbox: false });
     const cursor = await t.run((ctx) => ctx.db.query("comma_sync_state").withIndex("by_key", (q) => q.eq("key", "gmail:history")).unique());
     expect(Number(cursor!.cursor)).toBe(google.historyId);
   });

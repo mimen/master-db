@@ -5163,7 +5163,7 @@ export declare const internal: {
         {
           accountId: Id<"comma_accounts">;
           historyId: string;
-          steps: Array<"inbox" | "recent">;
+          steps: Array<"inbox" | "recent" | "left">;
         },
         null
       >;
@@ -5196,6 +5196,12 @@ export declare const internal: {
         "internal",
         { accountId: Id<"comma_accounts"> },
         string | null
+      >;
+      inboxThreads: FunctionReference<
+        "query",
+        "internal",
+        { accountId: Id<"comma_accounts"> },
+        Array<string>
       >;
       ingestThread: FunctionReference<
         "mutation",

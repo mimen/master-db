@@ -42,6 +42,8 @@ export const METADATA_HEADERS = ["From", "To", "Cc", "Subject", "List-Unsubscrib
 const TEXT_LIMIT = 20_000;
 /** Above this the reader shows the plain text; a Convex document holds at most 1 MiB. */
 const HTML_LIMIT = 300_000;
+/** The text up to the limit, never ending on half an emoji. */
+const clip = (text: string) => text.slice(0, /[\uD800-\uDBFF]/.test(text[TEXT_LIMIT - 1] ?? "") ? TEXT_LIMIT - 1 : TEXT_LIMIT);
 
 export type Part = {
   partId?: string; mimeType?: string; filename?: string; body?: { data?: string; attachmentId?: string; size?: number };
@@ -133,19 +135,29 @@ export function parseGmailMessage(raw: RawGmailMessage): GmailMessage {
   const labelIds = raw.labelIds ?? [];
   const from = parseAddresses(headers.get("from"))[0] ?? { address: "unknown@unknown.invalid", name: null };
   const bulk = isBulk(headers, labelIds, from.address);
-  const found = bulk ? { files: [] } : bodies(raw.payload);
-  const cleaned = found.html !== undefined ? cleanEmailHtml(found.html) : undefined;
-  const text = (found.text ?? (found.html !== undefined ? htmlToText(found.html) : raw.snippet ?? "")).slice(0, TEXT_LIMIT);
+  const found: Found = bulk ? { files: [] } : bodies(raw.payload);
   const subject = headers.get("subject")?.trim() ?? "";
-  const body = bulk ? decodeEntities(text) : text;
-  return {
-    id: raw.id, threadId: raw.threadId, internalDate: Number(raw.internalDate ?? 0), labelIds, from,
-    to: parseAddresses(headers.get("to")), cc: parseAddresses(headers.get("cc")), subject,
-    snippet: decodeEntities(raw.snippet ?? ""), bulk, text: body,
-    ...(cleaned && cleaned.html.length <= HTML_LIMIT ? { html: cleaned.html, blockedImages: cleaned.blockedImages } : {}),
-    model: gmailModelText({ text: body, html: found.html, subject, threadId: raw.threadId }),
-    attachments: attachmentsOf(found.files, found.html),
-  };
+  try {
+    return build(found);
+  } catch (error) {
+    // HTML nested thousands deep overflows the stack. The message still arrives, as its plain text or its snippet.
+    if (!(error instanceof RangeError)) throw error;
+    return build({ ...found, html: undefined });
+  }
+
+  function build(found: Found): GmailMessage {
+    const cleaned = found.html !== undefined ? cleanEmailHtml(found.html) : undefined;
+    const text = clip(found.text ?? (found.html !== undefined ? htmlToText(found.html) : raw.snippet ?? ""));
+    const body = bulk ? decodeEntities(text) : text;
+    return {
+      id: raw.id, threadId: raw.threadId, internalDate: Number(raw.internalDate ?? 0), labelIds, from,
+      to: parseAddresses(headers.get("to")), cc: parseAddresses(headers.get("cc")), subject,
+      snippet: decodeEntities(raw.snippet ?? ""), bulk, text: body,
+      ...(cleaned && cleaned.html.length <= HTML_LIMIT ? { html: cleaned.html, blockedImages: cleaned.blockedImages } : {}),
+      model: gmailModelText({ text: body, html: found.html, subject, threadId: raw.threadId }),
+      attachments: attachmentsOf(found.files, found.html),
+    };
+  }
 }
 
 /** Gmail's snippet arrives HTML-escaped. */
@@ -175,7 +187,7 @@ export type RawEmail = { text: string; html?: string; subject: string; threadId:
  * is one, since that is where mail clients mark the quote, plus the subject and the thread.
  */
 export const gmailModelText: ToModelText<RawEmail> = (message): ModelText => {
-  const fresh = newContent(message.html !== undefined ? htmlToText(message.html, { newOnly: true }) : message.text);
+  const fresh = clip(newContent(message.html !== undefined ? htmlToText(message.html, { newOnly: true }) : message.text));
   return {
     ...(fresh && fresh !== message.text ? { modelText: fresh } : {}),
     ...(message.subject ? { subject: message.subject } : {}),

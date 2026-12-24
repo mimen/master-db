@@ -435,7 +435,9 @@ const STEP_QUERY = {
   inbox: "in:inbox",
   recent: `newer_than:${BACKFILL_DAYS}d -in:inbox -in:spam -in:trash -in:chats -in:drafts`,
 } as const;
-type Step = keyof typeof STEP_QUERY;
+/** `left` re-reads the threads Comma shows in the inbox that Gmail's no longer lists: archived, trashed or marked spam unseen. */
+type Step = keyof typeof STEP_QUERY | "left";
+const step = v.union(v.literal("inbox"), v.literal("recent"), v.literal("left"));
 /** `failures`: the current page's failures in a row. */
 export type GmailBackfillState = { run: string; steps: Step[]; pageToken?: string; failures?: number };
 /** A page is read this many times in a row. The last passes over the threads that still can't be read, or stops the backfill when Gmail won't list the page. */
@@ -450,9 +452,21 @@ export const backfillState = internalQuery({
   handler: async (ctx, { accountId }) => (await syncRow(ctx, accountId, BACKFILL_KEY))?.cursor ?? null,
 });
 
+/** Whether Gmail can still list what changed since the cursor; it forgets after a week or more. */
+async function remembers(token: string, cursor: string): Promise<boolean> {
+  try {
+    await googleApi(`${GMAIL_API}/history?${new URLSearchParams({ startHistoryId: cursor, maxResults: "1" })}`, { token });
+    return true;
+  } catch (error) {
+    if (error instanceof GoogleApiError && error.status === 404) return false;
+    throw error;
+  }
+}
+
 /**
- * Starts a backfill (the inbox, then 90 days) or a resync (the inbox only), from the mailbox's current historyId, so
- * pushes and the backstop pick up from where it began. Connecting Gmail and a forgotten history cursor call this.
+ * Starts a backfill (the inbox, then 90 days) or a resync (the inbox only). Connecting Gmail and a forgotten history
+ * cursor call this. A mailbox that reconnects keeps its cursor while Gmail remembers it, so the next sync reads all that
+ * changed meanwhile. Otherwise the cursor moves to the mailbox's current historyId, and `left` finds what the inbox lost.
  */
 export const startBackfill = internalAction({
   args: { accountId: v.id("comma_accounts"), resync: v.boolean() },
@@ -460,14 +474,17 @@ export const startBackfill = internalAction({
   handler: async (ctx, { accountId, resync }) => {
     const token = await gmailToken(ctx, accountId);
     if (!token) return null;
-    const { historyId } = await googleApi<{ historyId: string }>(`${GMAIL_API}/profile`, { token });
-    await ctx.runMutation(internal.comma.gmailSync.beginBackfill, { accountId, historyId, steps: resync ? ["inbox"] : ["inbox", "recent"] });
+    const cursor = await ctx.runQuery(internal.comma.gmailSync.historyCursor, { accountId });
+    const kept = !resync && cursor && await remembers(token, cursor) ? cursor : undefined;
+    const historyId = kept ?? (await googleApi<{ historyId: string }>(`${GMAIL_API}/profile`, { token })).historyId;
+    const steps: Step[] = resync ? ["inbox"] : ["inbox", "recent"];
+    await ctx.runMutation(internal.comma.gmailSync.beginBackfill, { accountId, historyId, steps: cursor && !kept ? [...steps, "left"] : steps });
     return null;
   },
 });
 
 export const beginBackfill = internalMutation({
-  args: { accountId: v.id("comma_accounts"), historyId: v.string(), steps: v.array(v.union(v.literal("inbox"), v.literal("recent"))) },
+  args: { accountId: v.id("comma_accounts"), historyId: v.string(), steps: v.array(step) },
   returns: v.null(),
   handler: async (ctx, { accountId, historyId, steps }) => {
     const state: GmailBackfillState = { run: String(Date.now()), steps };
@@ -489,6 +506,30 @@ export const saveBackfill = internalMutation({
   },
 });
 
+export const inboxThreads = internalQuery({
+  args: { accountId: v.id("comma_accounts") },
+  returns: v.array(v.string()),
+  handler: async (ctx, { accountId }) => (await ctx.db.query("comma_conversations")
+    .withIndex("by_gmailInbox_lastMessageAt", (q) => q.eq("gmail.inInbox", true)).collect())
+    .flatMap((row) => row.accountId === accountId && row.gmail ? [row.gmail.threadId] : []),
+});
+
+type ThreadList = { threads?: { id: string }[]; nextPageToken?: string };
+const threadList = (token: string, q: string, maxResults: number, pageToken?: string) =>
+  googleApi<ThreadList>(`${GMAIL_API}/threads?${new URLSearchParams({ q, maxResults: String(maxResults), ...(pageToken ? { pageToken } : {}) })}`, { token });
+
+/** The threads Comma shows in the inbox and Gmail's inbox no longer lists. */
+async function leftInbox(ctx: ActionCtx, token: string, accountId: Id<"comma_accounts">): Promise<string[]> {
+  const listed = new Set<string>();
+  let pageToken: string | undefined;
+  do {
+    const page = await threadList(token, STEP_QUERY.inbox, 500, pageToken);
+    for (const thread of page.threads ?? []) listed.add(thread.id);
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  return (await ctx.runQuery(internal.comma.gmailSync.inboxThreads, { accountId })).filter((threadId) => !listed.has(threadId));
+}
+
 /**
  * Reads one page of threads, writes each quietly, saves where it got to, and schedules the next. A rate limit waits;
  * any other error retries the page, since re-reading it is safe, up to PAGE_TRIES in a row.
@@ -506,8 +547,9 @@ export const backfill = internalAction({
     let next = state;
     let delay = STEP_MS;
     try {
-      const params = new URLSearchParams({ q: STEP_QUERY[step], maxResults: String(PAGE_SIZE), ...(state.pageToken ? { pageToken: state.pageToken } : {}) });
-      const page = await googleApi<{ threads?: { id: string }[]; nextPageToken?: string }>(`${GMAIL_API}/threads?${params}`, { token });
+      const page: ThreadList = step === "left"
+        ? { threads: (await leftInbox(ctx, token, accountId)).map((id) => ({ id })) }
+        : await threadList(token, STEP_QUERY[step], PAGE_SIZE, state.pageToken);
       const self = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
       const threadIds = (page.threads ?? []).map((thread) => thread.id);
       if ((state.failures ?? 0) + 1 < PAGE_TRIES) for (const threadId of threadIds) await readThread(ctx, token, accountId, threadId, true, self);
