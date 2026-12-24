@@ -18,7 +18,14 @@ export function canThumbnail(mimeType: string | null, filename: string | null): 
 const SIPS_TIMEOUT_MS = 30_000;
 
 async function sips(args: string[], timeoutMs = SIPS_TIMEOUT_MS): Promise<{ ok: true; out: string } | { ok: false; timedOut: boolean }> {
-  const proc = Bun.spawn(["sips", ...args], { stdout: "pipe", stderr: "ignore" });
+  const proc = (() => {
+    try {
+      return Bun.spawn(["sips", ...args], { stdout: "pipe", stderr: "ignore" });
+    } catch {
+      return null;
+    }
+  })();
+  if (!proc) return { ok: false, timedOut: false };
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;

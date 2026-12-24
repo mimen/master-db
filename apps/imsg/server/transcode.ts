@@ -23,7 +23,14 @@ function needsAudioTranscode(mimeType: string | null, filename: string | null): 
 }
 
 async function run(cmd: string[], timeoutMs = TRANSCODE_TIMEOUT_MS): Promise<boolean> {
-  const proc = Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore" });
+  const proc = (() => {
+    try {
+      return Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore" });
+    } catch {
+      return null;
+    }
+  })();
+  if (!proc) return false;
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
