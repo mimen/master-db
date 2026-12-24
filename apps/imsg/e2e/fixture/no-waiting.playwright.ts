@@ -289,6 +289,7 @@ test("custom schedule Save and scheduled edit update before a 1 s server and rol
   await readClock(page, "edit-scheduled-save");
   await unroute();
   await editSaved;
+  await expect(editInput).toHaveCount(0, { timeout: 5_000 });
   await expect(page.getByText("Doors at 9", { exact: true })).toBeVisible({ timeout: 5_000 });
 
   // 3. Refused scheduled edit rolls back to "Doors at 9" with error toast.
