@@ -283,8 +283,8 @@ test("custom schedule Save and scheduled edit update before a 1 s server and rol
     const body = response.request().postDataJSON() as { name?: string; args?: { payload?: { kind?: string } } } | null;
     return body?.name === "comma/outbox:enqueue" && body.args?.payload?.kind === "editScheduled";
   });
-  // Wait for the editor textarea to unmount as well so textarea.defaultValue cannot false-positive on body.textContent.
-  await armClock(page, "pointerdown", `() => !document.querySelector('textarea[placeholder="Message"]') && (document.body.textContent?.includes("Doors at 9") ?? false)`);
+  // Check leaf <div> text (RNW <Text>) so <textarea> defaultValue cannot false-positive without waiting for OverlayShell's fade-out unmount.
+  await armClock(page, "pointerdown", `() => [...document.querySelectorAll("div")].some((el) => el.childElementCount === 0 && el.textContent === "Doors at 9")`);
   await page.getByRole("button", { name: "Save schedule" }).click();
   await readClock(page, "edit-scheduled-save");
   await unroute();
@@ -295,7 +295,7 @@ test("custom schedule Save and scheduled edit update before a 1 s server and rol
   unroute = await interceptConvex(page, (name) => (name === "comma/outbox:enqueue" ? "refuse" : "pass"));
   await page.getByText("Doors at 9", { exact: true }).click({ position: { x: 8, y: 12 } });
   await page.getByPlaceholder("Message", { exact: true }).fill("Should roll back");
-  await armClock(page, "pointerdown", `() => !document.querySelector('textarea[placeholder="Message"]') && (document.body.textContent?.includes("Should roll back") ?? false)`);
+  await armClock(page, "pointerdown", `() => [...document.querySelectorAll("div")].some((el) => el.childElementCount === 0 && el.textContent === "Should roll back")`);
   await page.getByRole("button", { name: "Save schedule" }).click();
   await readClock(page, "edit-scheduled-save (before refusal)");
   await expect(page.getByText("Doors at 9")).toBeVisible({ timeout: 5_000 });
