@@ -552,7 +552,8 @@ export class BlueBubblesClient implements BlueBubbles {
     const extra: Record<string, string> = caption && this.hasPrivateApi ? { subject: caption } : {};
     const result = await this.sendAttachmentForm(chatGuid, filename, bytes, extra);
     if (result.ok && caption && !this.hasPrivateApi) {
-      await this.sendText(chatGuid, caption);
+      const captionResult = await this.sendText(chatGuid, caption);
+      if (!captionResult.ok) console.warn(`bluebubbles: attachment sent to ${chatGuid} but caption failed: ${captionResult.error}`);
     }
     return result;
   }
@@ -596,7 +597,7 @@ export class BlueBubblesClient implements BlueBubbles {
   }
 
   downloadAttachment(guid: string): Promise<Response> {
-    return this.request(`/api/v1/attachment/${guid}/download`);
+    return this.request(`/api/v1/attachment/${guid}/download`, { signal: AbortSignal.timeout(30_000) });
   }
 
   listScheduledMessages(): Promise<Result<BBScheduledMessage[]>> {

@@ -57,16 +57,61 @@ test("drains every thumbnail before any original, newest first", async () => {
   worker.stop();
 });
 
-test("a failed download is retried later, then given up after three attempts", async () => {
+test("a failed download backs off, gives up after maxAttempts, and resets when observed on disk", async () => {
+  let clock = 1_000;
+  let available = false;
   const db = new OverlayDb(":memory:");
-  const worker = new MediaWorker({ bb: bb({}), db, ingest: new FakeIngest(), pauseMs: 0 });
+  const ingest = new FakeIngest();
+  const source = {
+    downloadAttachment: () => Promise.resolve(available
+      ? new Response(new Uint8Array(10), { headers: { "Content-Type": "video/mp4" } })
+      : new Response("missing", { status: 500 })),
+  };
+  const worker = new MediaWorker({
+    bb: source, db, ingest, pauseMs: 0, backoffMs: [5_000, 15_000], maxAttempts: 3, now: () => clock,
+  });
   db.enqueueMedia([{ guid: "gone", mimeType: "video/mp4", filename: "gone.mp4", createdAt: 1 }]);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    worker.start();
-    await worker.flush();
-  }
+  worker.start();
+  await worker.flush();
+  // Backing off: not due yet at clock=1000, so mediaCounts does not let it block other work.
   expect(worker.counts().originalsPending).toBe(0);
-  expect(worker.lastError).toContain("404");
+  clock += 5_000;
+  expect(worker.counts().originalsPending).toBe(1);
+  worker.start();
+  await worker.flush();
+  clock += 15_000;
+  worker.start();
+  await worker.flush();
+  clock += 60_000;
+  expect(worker.counts().originalsPending).toBe(0);
+  expect(worker.lastError).toContain("500");
+
+  // Re-observing the attachment on disk resets its attempts so the late iCloud download still uploads.
+  available = true;
+  worker.enqueue([row("gone", "video/mp4", { isOnDisk: true })], 1);
+  await worker.flush();
+  const storage: Record<string, string | undefined>[] = ingest.calls.filter((call) => call.kind === "storage").map((call) => call.body);
+  expect(storage).toEqual([
+    { guid: "gone", originalStorageId: "storage-1" },
+  ]);
+  worker.stop();
+});
+
+test("an original yielded to live traffic wakes on a timer and uploads once idle", async () => {
+  const db = new OverlayDb(":memory:");
+  const ingest = new FakeIngest();
+  let busy = true;
+  const worker = new MediaWorker({
+    bb: bb({ vid: { bytes: 12, type: "video/mp4" } }), db, ingest, pauseMs: 0, isBusy: () => busy,
+  });
+  db.enqueueMedia([{ guid: "vid", mimeType: "video/mp4", filename: "vid.mp4", createdAt: 1 }]);
+  worker.start();
+  await worker.flush();
+  expect(ingest.calls.filter((call) => call.kind === "storage")).toHaveLength(0);
+  busy = false;
+  await Bun.sleep(100);
+  await worker.flush();
+  expect(ingest.calls.filter((call) => call.kind === "storage")).toHaveLength(1);
   worker.stop();
 });
 

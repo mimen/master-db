@@ -51,8 +51,21 @@ export class ReconcileBridge {
       if (latest) sourceVersion(latest);
       // Read inventory and MAX(ROWID) in one SQLite statement so max can never advance past a row missing from inventory.
       const inventory = this.chatDb?.query<InventoryRow, [number]>(CHATDB_SNAPSHOT_SQL).all(this.cursor);
-      const max = inventory ? (inventory.pop()?.originalROWID ?? 0) : latest?.originalROWID ?? 0;
-      if (max < this.cursor) throw new Error("Source ROWID reset, refusing to move cursor backwards");
+      let max = inventory ? (inventory.pop()?.originalROWID ?? 0) : latest?.originalROWID ?? 0;
+      if (max < this.cursor) {
+        // Deleting the newest message or tapback lowers MAX(ROWID) without resetting chat.db; sqlite_sequence keeps the high-water mark.
+        const seq = this.chatDb
+          ? (() => {
+              try {
+                return this.chatDb.query<{ seq: number }, []>("SELECT seq FROM sqlite_sequence WHERE name = 'message'").get()?.seq ?? 0;
+              } catch {
+                return 0;
+              }
+            })()
+          : 0;
+        if (seq >= this.cursor) max = this.cursor;
+        else throw new Error("Source ROWID reset, refusing to move cursor backwards");
+      }
       for (let after = this.cursor; after < max; after += 1000) {
         const through = Math.min(after + 1000, max);
         const unique = new Map<string, BBMessage>();

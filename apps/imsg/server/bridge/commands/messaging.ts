@@ -38,7 +38,7 @@ export const messagingHandlers = {
   createChat: { longRunning: true, execute: async (ctx, payload) => {
     if (ctx.chatGuid) throw new Error("createChat must be global");
     const result = await ctx.commands.createChat(payload);
-    if (!result.ok) throw new Error(result.error);
+    if (!result.ok) throw result.unknown ? new UnknownSendError(result.error) : new Error(result.error);
     const { chat, message } = result.value;
     await mirrorAfterEffect(() => ctx.writer.exclusive(async () => {
       await ctx.writer.ensureChat(chat.guid);
@@ -67,7 +67,9 @@ export const messagingHandlers = {
     if (!ctx.writer.siblingGuids(requireChat(ctx)).includes(payload.chatGuid)) {
       throw new Error("Chat alias is not in this conversation");
     }
-    accept(await ctx.commands.deleteChat(payload.chatGuid));
+    const deleted = await ctx.commands.deleteChat(payload.chatGuid);
+    // An interrupted delete leaves the chat gone in BlueBubbles while still mirrored in Convex; allow finishing the mirror cleanup.
+    if (!deleted.ok && !deleted.error.includes("Failed to delete chat! Chat not found")) accept(deleted);
     await mirrorAfterEffect(() => ctx.writer.exclusive(async () => {
       ctx.writer.deps.db.deleteSuggestionLearningFor([ctx.row.conversationId!, payload.chatGuid]);
       await deleteMirroredChat(ctx.writer.deps.ingest, payload.chatGuid, ctx.signal);

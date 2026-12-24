@@ -132,6 +132,18 @@ describe("mergePeople", () => {
     const id = await seed(t, { name: "Solo", phone: "+15550100009" });
     await expect(t.mutation(mergePeopleRef, { key: TEST_KEY, keepId: id, mergeId: id })).rejects.toThrow();
   });
+
+  test("preserves photoStorageId and photoHash from the merged contact when the kept contact has none", async () => {
+    const t = convexTest(schema, modules);
+    const keep = await seed(t, { name: "Sam Keep", phone: "+15550100010" });
+    const gone = await seed(t, { name: "Sam Photo", phone: "+15550100011" });
+    const photoStorageId = await t.run((ctx) => ctx.storage.store(new Blob(["jpg"], { type: "image/jpeg" })));
+    await t.run((ctx) => ctx.db.patch(gone, { photoStorageId, photoHash: "hash-abc" }));
+    await t.mutation(mergePeopleRef, { key: TEST_KEY, keepId: keep, mergeId: gone });
+    const kept = await t.run((ctx) => ctx.db.get(keep));
+    expect(kept?.photoStorageId).toBe(photoStorageId);
+    expect(kept?.photoHash).toBe("hash-abc");
+  });
 });
 
 describe("markNotDuplicate", () => {

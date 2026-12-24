@@ -183,3 +183,19 @@ test("a message BlueBubbles can never read is dropped after a few reads, and the
   expect(live.pending).toBe(0);
   expect(log.mock.calls.some(([line]) => String(line).includes("dropping ghost"))).toBe(true);
 });
+
+test("rememberOutboxSend persists across a writer restart on the same OverlayDb", async () => {
+  const { bb, ingest } = fixture();
+  const db = new OverlayDb(":memory:");
+  const first = new MessageWriter({ bb, db, ingest });
+  first.rememberOutboxSend("client-key-1");
+
+  const restarted = new MessageWriter({ bb, db, ingest });
+  await restarted.refreshChats();
+  const posted = await restarted.postMessages([
+    { guid: "echo-1", originalROWID: 10, text: "hi", dateCreated: 5_000, tempGuid: "client-key-1", chats: [{ guid: CHAT }] },
+    { guid: "echo-other", originalROWID: 11, text: "other", dateCreated: 5_001, tempGuid: "not-a-send", chats: [{ guid: CHAT }] },
+  ]);
+  expect(posted.find((m) => m.guid === "echo-1")?.clientKey).toBe("client-key-1");
+  expect(posted.find((m) => m.guid === "echo-other")?.clientKey).toBeUndefined();
+});
