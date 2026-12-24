@@ -454,6 +454,25 @@ describe("the device copy ends where the server is", () => {
     copy.stop();
   }, 30_000);
 
+  test("a device refused before it has a copy still erases what lies beside one, and asks no more often for it", async () => {
+    const w = world(rng(36));
+    const { step } = life(w, rng(36));
+    for (let i = 0; i < 20; i++) await step();
+    const window = disk().open();
+    const net = w.connect();
+    net.denied = true;
+    let asked = 0;
+    const copy = await start(w, window.storage, { ...net.server, query: (name, args) => { asked++; return net.server.query(name, args); } });
+    await tick(900);
+    expect(window.cleared).toBeGreaterThan(0);
+    // One try a minute, and a minute here is 120 ms.
+    expect(asked).toBeLessThan(10);
+    net.denied = false;
+    await quiet(copy);
+    await expectSame(w, copy);
+    copy.stop();
+  }, 30_000);
+
   test("access taken away while a change is being read leaves nothing on the disk", async () => {
     for (const told of [false, true]) {
       const w = world(rng(32));

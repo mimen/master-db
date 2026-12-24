@@ -367,12 +367,11 @@ class Copy implements DeviceCopy {
     this.cleanups.push(this.deps.after(DENIED_EVERY_MS, () => { this.mayCountRefusal = true; }));
     if (++this.refusals < DENIED_AFTER) return;
     this.refusals = 0;
-    // With nothing kept there is nothing to erase, and a fill is already waiting to try again.
-    if (!this.meta) return;
-    // Unsent drafts live elsewhere and stay.
+    const kept = this.meta !== null;
+    // Without a copy too: the list saved beside it may still be there. Unsent drafts live elsewhere and stay.
     void this.enqueue(() => this.startOver(true));
-    // Access may come back, and then it fills again.
-    void this.enqueue(() => this.fillAndWatch());
+    // Access may come back, and then it fills again. Without a copy, a fill is already waiting to try.
+    if (kept) void this.enqueue(() => this.fillAndWatch());
   }
 
   private stopWatching(): void {

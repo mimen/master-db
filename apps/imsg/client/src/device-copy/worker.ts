@@ -14,9 +14,17 @@ const follows = new Map<number, () => void>();
 
 async function run(key: Uint8Array): Promise<void> {
   const db = await openDatabase();
+  const storage = webStorage(db);
   const copy = createDeviceCopy({
     server,
-    storage: webStorage(db),
+    storage: {
+      ...storage,
+      // Said first: if the app quits in between, the copy is still there to erase itself again.
+      clear: () => {
+        page.postMessage({ type: "erased" });
+        return storage.clear();
+      },
+    },
     cipher: await webCipher(key),
     now: Date.now,
     after: (ms, step) => {
