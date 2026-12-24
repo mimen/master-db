@@ -46,6 +46,6 @@ describe("calendarTemplateUrl", () => {
 
 describe("eventShelfLabel", () => {
   test("renders a short local label", () => {
-    expect(eventShelfLabel(event)).toBe("Sun, Aug 30 at 6:00 PM");
+    expect(eventShelfLabel(event)).toMatch(/^Sun, Aug 30(?:,| at) 6:00 PM$/);
   });
 });

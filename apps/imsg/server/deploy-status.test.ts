@@ -61,7 +61,7 @@ describe("deployed web release status", () => {
     });
   });
 
-  test("serves the iOS build for the deployed runtime and fails closed when unavailable", async () => {
+  test("serves the iOS build for the deployed runtime and fails closed when unavailable or expired", async () => {
     const iosPath = manifestPath();
     const app = new Hono();
     registerDeployStatusRoute(app, manifestPath(), iosPath);
@@ -72,5 +72,23 @@ describe("deployed web release status", () => {
     const response = await app.request("/api/deploy/ios");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(release);
+
+    const expired = {
+      runtime: "323f70168012",
+      buildUrl: "https://expo.dev/accounts/a/projects/b/builds/9103ca72",
+      expiresAt: "2026-01-01T00:00:00Z",
+    };
+    writeFileSync(iosPath, JSON.stringify(expired));
+    expect((await app.request("/api/deploy/ios")).status).toBe(404);
+
+    const active = {
+      runtime: "323f70168012",
+      buildUrl: "https://expo.dev/accounts/a/projects/b/builds/fresh",
+      expiresAt: "2099-01-01T00:00:00Z",
+    };
+    writeFileSync(iosPath, JSON.stringify(active));
+    const activeRes = await app.request("/api/deploy/ios");
+    expect(activeRes.status).toBe(200);
+    expect(await activeRes.json()).toEqual(active);
   });
 });
