@@ -159,13 +159,6 @@ export function MailWorkspace({ wide, active = false }: {
         .catch(() => undefined);
     }, 250);
   }, [cancelDeepSearch]);
-  const searchInputRef = useCallback((node: TextInput | null) => {
-    searchRef.current = node;
-    return () => {
-      searchRef.current = null;
-      cancelDeepSearch();
-    };
-  }, [cancelDeepSearch]);
   const deepIds = deep?.query === needle ? deep.ids : null;
 
   // ponytail: narrows the loaded pages on the client; a server-side filter when one mailbox's threads sit pages deep.
@@ -332,7 +325,8 @@ export function MailWorkspace({ wide, active = false }: {
       value={query}
       accessibilityLabel="Search mail"
       placeholder="Search mail"
-      inputRef={searchInputRef}
+      inputRef={searchRef}
+      onUnmount={cancelDeepSearch}
       onChangeText={handleQueryChange}
       onClear={() => handleQueryChange("")}
       shortcut={shortcutFor("list.focusSearch")}

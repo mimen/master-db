@@ -5,12 +5,16 @@ import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } fro
 import { useLayoutMode } from "@/hooks/use-layout-mode";
 import { useTheme } from "@/hooks/use-theme";
 import { useType } from "@/hooks/use-type";
+import { useUnmountRef } from "@/hooks/use-unmount-ref";
 
 export interface SidebarSearchFieldProps {
   readonly value: string;
   readonly accessibilityLabel: string;
-  readonly inputRef?: React.Ref<TextInput>;
+  /** Runs on every letter on the iPhone (use-unmount-ref.ts), so it may not return a cleanup; that work goes in `onUnmount`. */
+  readonly inputRef?: React.RefObject<TextInput | null> | ((node: TextInput | null) => undefined);
   readonly onChangeText: (value: string) => void;
+  /** Runs once, when the field goes: a caller that searches the server stops the search still waiting. */
+  readonly onUnmount: () => void;
   readonly onClear: () => void;
   readonly returnKeyType?: TextInputProps["returnKeyType"];
   /** Wide only: the shortcut drawn at the field's trailing edge while it is empty. */
@@ -28,6 +32,7 @@ export function SidebarSearchField({
   accessibilityLabel,
   inputRef,
   onChangeText,
+  onUnmount,
   onClear,
   returnKeyType = "search",
   shortcut,
@@ -39,6 +44,7 @@ export function SidebarSearchField({
   const [clearHovered, setClearHovered] = useState(false);
   return (
     <View
+      ref={useUnmountRef(onUnmount)}
       style={[
         styles.field,
         { backgroundColor: theme.field, height: wide ? 30 : 40, borderRadius: wide ? 8 : 10, gap: wide ? 7 : 8, paddingLeft: wide ? 9 : 12 },
