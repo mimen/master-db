@@ -113,6 +113,9 @@ for _ in $(seq 1 10); do
   [ "$(types_mtime)" != "$BEFORE" ] && break
 done
 
+printf '== Refreshing Convex schema types ==\n'
+/bin/bash scripts/ci-convex-generated.sh
+
 printf '== Typecheck ==\n'
 bun run typecheck:imsg
 
