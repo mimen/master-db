@@ -26,7 +26,6 @@ export function CrmEventsEditor({ events, onLink, onUnlink }: CrmEventsEditorPro
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<AirtableEventRow[]>([]);
   const [searching, setSearching] = useState(false);
-  const [linkingId, setLinkingId] = useState<string | null>(null);
 
   const runSearch = (text: string) => {
     setQuery(text);
@@ -42,17 +41,10 @@ export function CrmEventsEditor({ events, onLink, onUnlink }: CrmEventsEditorPro
       .finally(() => setSearching(false));
   };
 
-  const link = async (record: AirtableEventRow) => {
-    setLinkingId(record.record_id);
-    try {
-      await onLink(record);
-      setQuery("");
-      setResults([]);
-    } catch {
-      showToast("Couldn't link the event. Try again.");
-    } finally {
-      setLinkingId(null);
-    }
+  const link = (record: AirtableEventRow) => {
+    setQuery("");
+    setResults([]);
+    void onLink(record).catch(() => showToast("Couldn't link the event. Try again."));
   };
 
   const alreadyLinked = new Set(events.map((e) => e.id));
@@ -97,18 +89,13 @@ export function CrmEventsEditor({ events, onLink, onUnlink }: CrmEventsEditorPro
                 key={r.record_id}
                 accessibilityRole="button"
                 accessibilityLabel={`Link event ${r.name}`}
-                disabled={linkingId === r.record_id}
                 onPress={() => link(r)}
                 style={({ hovered, pressed }) => [styles.resultRow, hovered && !pressed && { backgroundColor: theme.backgroundSelected }, pressed && { backgroundColor: theme.backgroundSelected, opacity: HOVER_DIM }]}
               >
                 <Text style={{ color: theme.text, fontSize: Type.secondary }} numberOfLines={1}>
                   {r.name}
                 </Text>
-                {linkingId === r.record_id ? (
-                  <ActivityIndicator size="small" />
-                ) : (
-                  <Ionicons name="add-circle-outline" size={16} color={theme.accent} />
-                )}
+                <Ionicons name="add-circle-outline" size={16} color={theme.accent} />
               </Pressable>
             ))}
         </View>
