@@ -77,7 +77,22 @@ class LaneDrain {
         this.deps.executed();
       }
       // Keep the receipt and the batch until acknowledged; never repeat the side effect.
-      await ingest.post("complete", this.completion);
+      // A permanent HTTP 400 validator rejection can never succeed on replay; fail the command cleanly instead of wedging the lane forever.
+      try {
+        await ingest.post("complete", this.completion);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!/\bHTTP 400\b/.test(message)) throw error;
+        console.error(`outbox:${this.lane} permanent complete rejection for ${row.clientKey}: ${message}`);
+        if (this.completion.status === "sent") {
+          await ingest.post("complete", {
+            clientKey: row.clientKey,
+            claimToken: row.claimToken ?? "",
+            status: "failed",
+            error: `Completion rejected by Convex: ${message}`,
+          }).catch((fallbackError) => console.error(`outbox:${this.lane} failed-fallback error: ${String(fallbackError)}`));
+        }
+      }
       this.lease?.stop();
       this.lease = null;
       this.completion = null;

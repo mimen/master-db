@@ -27,6 +27,19 @@ export const SELECT_MS = 10_000;
 
 export class SelectTimedOut extends Error {}
 
+async function raceTimeout<T>(work: Promise<T>, ms: number, makeError: () => Error): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(makeError()), ms);
+    timer.unref();
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const TURN_OUTPUT = new Set<SDKMessage["type"]>(["stream_event", "assistant", "user", "result"]);
 
 const questionsSchema = z.array(z.object({
@@ -112,8 +125,11 @@ export class AgentSession {
       if (next.model !== this.selection.model) await this.runtime.setModel(sdkModel(next.model));
       await this.runtime.applyFlagSettings({ effortLevel: next.effort });
     })();
-    const unanswered = Bun.sleep(SELECT_MS).then(() => { throw new SelectTimedOut(`the CLI did not answer a switch to ${next.model} at ${next.effort} within ${SELECT_MS} ms`); });
-    await Promise.race([switched, unanswered]);
+    await raceTimeout(
+      switched,
+      SELECT_MS,
+      () => new SelectTimedOut(`the CLI did not answer a switch to ${next.model} at ${next.effort} within ${SELECT_MS} ms`),
+    );
     this.selection = next;
   }
 
@@ -157,8 +173,11 @@ export class AgentSession {
     this.cancelQuestions("User cancelled tool execution.");
     this.deps.onTurnEnd?.();
     this.transition({ kind: "ended", outcome: "interrupted" });
-    const unanswered = Bun.sleep(INTERRUPT_MS).then(() => { throw new Error(`the CLI did not answer an interrupt within ${INTERRUPT_MS} ms`); });
-    await Promise.race([this.runtime.interrupt(), unanswered]).catch(this.deps.onError);
+    await raceTimeout(
+      this.runtime.interrupt(),
+      INTERRUPT_MS,
+      () => new Error(`the CLI did not answer an interrupt within ${INTERRUPT_MS} ms`),
+    ).catch(this.deps.onError);
     this.shutdown();
     const now = this.deps.now();
     this.emit([...this.normalizer.flush(now, "failed"), turnEndItem(`${turn.id}:interrupted`, "interrupted", now - turn.startedAt, reason)]);

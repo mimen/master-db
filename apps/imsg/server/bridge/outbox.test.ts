@@ -307,6 +307,35 @@ test("schedule and editScheduled return the persisted scheduler rows", async () 
   } finally { bridge.stop(); }
 });
 
+test("permanent HTTP 400 on complete fails the command and unblocks the lane", async () => {
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("bad-result", { kind: "identify" }), row("after", { kind: "clearSuggestionLearning" }));
+  let badAttempts = 0;
+  const origPost = h.ingest.post.bind(h.ingest);
+  h.ingest.post = (async (kind: Parameters<typeof origPost>[0], body: Parameters<typeof origPost>[1]) => {
+    if (kind === "complete" && (body as { clientKey: string; status: string }).clientKey === "bad-result" && (body as { status: string }).status === "sent") {
+      badAttempts++;
+      throw new Error("Comma ingest complete HTTP 400: ArgumentValidationError");
+    }
+    return origPost(kind, body);
+  }) as typeof h.ingest.post;
+  const bridge = h.start({
+    handlers: {
+      identify: { execute: async () => ({ kind: "identify", contact: { name: "Alex", confidence: "high", reasoning: "ok" } }) },
+      clearSuggestionLearning: { execute: async () => ({ kind: "clearSuggestionLearning", ok: true }) },
+    },
+  });
+  try {
+    await bridge.flush();
+    expect(badAttempts).toBe(1);
+    expect(completions(h.ingest)).toEqual([
+      expect.objectContaining({ clientKey: "bad-result", status: "failed", error: expect.stringContaining("HTTP 400") }),
+      expect.objectContaining({ clientKey: "after", status: "sent" }),
+    ]);
+  } finally { bridge.stop(); }
+});
+
 test("a send completes while a slow AI command is still running on its own lane", async () => {
   const h = harness();
   await h.writer.refreshChats();

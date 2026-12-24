@@ -12,7 +12,11 @@ export interface TranscriptCache {
 
 /** A voice memo's original, as the bridge stored it in Convex. */
 export type StoredAudio = { ok: true; bytes: Uint8Array; filename: string | null } | { ok: false; error: string };
-export type AudioSource = (attachmentGuid: string, conversationId: GenericId<"comma_conversations">) => Promise<StoredAudio>;
+export type AudioSource = (
+  attachmentGuid: string,
+  conversationId: GenericId<"comma_conversations">,
+  signal?: AbortSignal,
+) => Promise<StoredAudio>;
 
 export interface ProcessResult {
   exitCode: number;
@@ -127,10 +131,14 @@ export class WhisperService {
     return this.availabilityValue;
   }
 
-  transcribe(attachmentGuid: string, conversationId: GenericId<"comma_conversations">): Promise<TranscriptState> {
+  transcribe(
+    attachmentGuid: string,
+    conversationId: GenericId<"comma_conversations">,
+    signal?: AbortSignal,
+  ): Promise<TranscriptState> {
     const existing = this.inFlight.get(attachmentGuid);
     if (existing) return existing;
-    const task = this.enqueue(() => this.performTranscription(attachmentGuid, conversationId))
+    const task = this.enqueue(() => this.performTranscription(attachmentGuid, conversationId, signal))
       .catch((error) => ({
         state: "failed" as const,
         error: errorMessage(error instanceof Error ? error : "Unexpected transcription failure"),
@@ -151,7 +159,11 @@ export class WhisperService {
     return task;
   }
 
-  private async performTranscription(attachmentGuid: string, conversationId: GenericId<"comma_conversations">): Promise<TranscriptState> {
+  private async performTranscription(
+    attachmentGuid: string,
+    conversationId: GenericId<"comma_conversations">,
+    signal?: AbortSignal,
+  ): Promise<TranscriptState> {
     const cached = this.cache.getAttachmentTranscript(attachmentGuid);
     if (cached !== null) return { state: "ready", text: cached };
     if (!this.availabilityValue.available || !this.config.binaryPath || !this.config.modelPath) {
@@ -163,7 +175,7 @@ export class WhisperService {
       };
     }
 
-    const audio = await this.audio(attachmentGuid, conversationId);
+    const audio = await this.audio(attachmentGuid, conversationId, signal);
     if (!audio.ok) return { state: "failed", error: audio.error };
 
     const safeGuid = safeAttachmentGuid(attachmentGuid);

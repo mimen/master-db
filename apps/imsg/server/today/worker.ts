@@ -3,6 +3,8 @@ import type { TodayBuild, TodayClaim, TodayPort } from "./build";
 export type PendingBuild = { day: string; attempt: number };
 
 const BUILD_TIMEOUT_MS = 7 * 60_000;
+const BASE_RETRY_MS = 1_000;
+const MAX_RETRY_MS = 60_000;
 
 /**
  * Builds the Today queue whenever Convex shows a requested run. One build at a time, beside the outbox
@@ -19,14 +21,28 @@ export function startTodayWorker(deps: {
   log?: (line: string) => void;
   /** Under Convex's 8-minute building expiry, so a Regenerate after it is claimed instead of waiting on a stuck build. */
   buildTimeoutMs?: number;
+  /** Initial backoff before retrying a transient claim or finish failure. */
+  retryDelayMs?: number;
 }): { stop(): void; idle(): Promise<void> } {
   const log = deps.log ?? ((line: string) => console.log(line));
   const buildTimeoutMs = deps.buildTimeoutMs ?? BUILD_TIMEOUT_MS;
+  const baseRetryMs = deps.retryDelayMs ?? BASE_RETRY_MS;
   let latest: PendingBuild | null = null;
+  let inFlight: Promise<void> | null = null;
   let stopped = false;
-  let running: Promise<void> | null = null;
   let current: AbortController | null = null;
   let compaction: AbortController | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let failures = 0;
+  let claimKey = "";
+  let claimId = "";
+  let pendingFinish: {
+    day: string;
+    attempt: number;
+    mode: TodayClaim["mode"];
+    result: TodayBuild;
+    aborted: boolean;
+  } | null = null;
 
   async function compact(run: NonNullable<TodayBuild["compact"]>): Promise<void> {
     const controller = new AbortController();
@@ -41,10 +57,31 @@ export function startTodayWorker(deps: {
     }
   }
 
+  async function finish(pending: NonNullable<typeof pendingFinish>): Promise<void> {
+    const { day, attempt, mode, result, aborted } = pending;
+    const { outcome } = result;
+    const accepted = await deps.port.post("todayFinish", { day, attempt, outcome });
+    pendingFinish = null;
+    log(`today: ${day} attempt ${attempt} ${mode} ${outcome.ok ? `built, ${outcome.queue.items.length} items` : `failed: ${outcome.error}`}`);
+    if (!accepted || aborted) return;
+    result.accept();
+    if (result.compact) await compact(result.compact);
+  }
+
   async function runOne({ day, attempt }: PendingBuild): Promise<void> {
-    const claim = await deps.port.post("todayClaim", { day, attempt, claimId: crypto.randomUUID() });
+    const key = `${day}:${attempt}`;
+    if (claimKey !== key) {
+      claimKey = key;
+      claimId = crypto.randomUUID();
+    }
+    const claim = await deps.port.post("todayClaim", { day, attempt, claimId });
     if (!claim) {
       log(`today: ${day} attempt ${attempt} belongs to another worker`);
+      return;
+    }
+    if (stopped) {
+      await deps.port.post("todayFinish", { day, attempt, outcome: { ok: false, error: "The Today worker stopped" } })
+        .catch((error) => log(`today: ${day} attempt ${attempt} stop finish failed: ${String(error)}`));
       return;
     }
     const controller = new AbortController();
@@ -65,36 +102,97 @@ export function startTodayWorker(deps: {
       clearTimeout(timer);
       current = null;
     }
-    const { outcome } = result;
-    const accepted = await deps.port.post("todayFinish", { day, attempt, outcome });
-    log(`today: ${day} attempt ${attempt} ${claim.mode} ${outcome.ok ? `built, ${outcome.queue.items.length} items` : `failed: ${outcome.error}`}`);
-    if (!accepted || controller.signal.aborted) return;
-    result.accept();
-    if (result.compact) await compact(result.compact);
+    pendingFinish = { day, attempt, mode: claim.mode, result, aborted: controller.signal.aborted };
+    await finish(pendingFinish);
+  }
+
+  function scheduleRetry(): void {
+    if (stopped || retryTimer) return;
+    failures++;
+    const delay = Math.min(MAX_RETRY_MS, baseRetryMs * 2 ** Math.min(failures - 1, 6));
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      kick();
+    }, delay);
+    retryTimer.unref();
+  }
+
+  function clearRetry(): void {
+    if (!retryTimer) return;
+    clearTimeout(retryTimer);
+    retryTimer = null;
   }
 
   async function drain(): Promise<void> {
+    if (pendingFinish && !stopped) {
+      if (latest && (latest.day !== pendingFinish.day || latest.attempt !== pendingFinish.attempt)) {
+        pendingFinish = null;
+      } else {
+        try {
+          await finish(pendingFinish);
+          failures = 0;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (/\bHTTP 400\b/.test(message)) {
+            log(`today: ${pendingFinish.day} attempt ${pendingFinish.attempt} rejected permanently: ${message}`);
+            pendingFinish = null;
+            failures = 0;
+          } else {
+            log(`today: ${pendingFinish.day} attempt ${pendingFinish.attempt} finish failed: ${message}`);
+            scheduleRetry();
+            return;
+          }
+        }
+      }
+    }
     while (latest && !stopped) {
       const job = latest;
       latest = null;
-      await runOne(job).catch((error) => log(`today: ${job.day} attempt ${job.attempt}: ${String(error)}`));
+      try {
+        await runOne(job);
+        failures = 0;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/\bHTTP 400\b/.test(message)) {
+          log(`today: ${job.day} attempt ${job.attempt} rejected permanently: ${message}`);
+          if (pendingFinish?.day === job.day && pendingFinish.attempt === job.attempt) pendingFinish = null;
+          failures = 0;
+          continue;
+        }
+        log(`today: ${job.day} attempt ${job.attempt} failed: ${message}`);
+        if (!pendingFinish && !latest) latest = job;
+        scheduleRetry();
+        return;
+      }
     }
-    running = null;
+  }
+
+  function kick(): void {
+    if (stopped || inFlight || (!latest && !pendingFinish)) return;
+    clearRetry();
+    inFlight = drain().finally(() => {
+      inFlight = null;
+      if ((latest || pendingFinish) && !stopped && !retryTimer) kick();
+    });
   }
 
   const unsubscribe = deps.subscribe((pending) => {
     latest = pending;
     if (pending) compaction?.abort();
-    if (pending && !running && !stopped) running = drain();
+    if (pending && !stopped) {
+      clearRetry();
+      kick();
+    }
   });
 
   return {
     stop() {
       stopped = true;
+      clearRetry();
       current?.abort(new Error("The Today worker stopped"));
       compaction?.abort();
       unsubscribe();
     },
-    idle: async () => { await running; },
+    idle: () => inFlight ?? Promise.resolve(),
   };
 }

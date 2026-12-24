@@ -19,11 +19,12 @@ function harness(responses: Partial<{ [K in keyof Routes]: Routes[K][1] }> = {})
     post: async (route, body) => { calls.push({ route, body }); return (responses[route] ?? null) as never; },
     upload: async (bytes, mime) => { uploads.push({ size: bytes.length, mime }); return fakeId(`storage-${uploads.length}`); },
   };
-  const png = new Uint8Array([137, 80, 78, 71]);
+  // Valid 1x1 PNG so modelImage verifies magic bytes and dimensions without shelling out to sips.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
   const fetch = async (url: string) => url.endsWith("missing") ? new Response("no", { status: 404 }) : new Response(png, { headers: { "content-type": "image/png" } });
   const tools = commaTools({ port, chatId: fakeId("chat-1"), conversationId: fakeId("conv-1"), scratchDir, timeZone: "UTC", fetch });
   const call = (name: string, args: Record<string, unknown> = {}) => tools.find((t) => t.name === name)!.handler(args as never, {});
-  return { tools, call, calls, uploads, scratchDir };
+  return { tools, call, calls, uploads, scratchDir, png };
 }
 
 describe("comma tools", () => {
@@ -71,8 +72,8 @@ describe("comma tools", () => {
     const h = harness({ agentAttachment: { url: "https://files/flyer", name: "flyer.png", mime: "image/png" } });
     const result = await h.call("get_attachment", { guid: "att-1" });
     expect(h.calls[0]).toEqual({ route: "agentAttachment", body: { conversationId: "conv-1", guid: "att-1" } });
-    expect(result.content[0]).toEqual({ type: "image", data: Buffer.from([137, 80, 78, 71]).toString("base64"), mimeType: "image/png" });
-    expect(await Bun.file(join(h.scratchDir, "flyer.png")).bytes()).toEqual(new Uint8Array([137, 80, 78, 71]));
+    expect(result.content[0]).toEqual({ type: "image", data: h.png.toString("base64"), mimeType: "image/png" });
+    expect(await Bun.file(join(h.scratchDir, "flyer.png")).bytes()).toEqual(new Uint8Array(h.png));
   });
 
   test("get_attachment names unknown files by guid and refuses ones not yet in storage", async () => {
@@ -109,6 +110,65 @@ describe("comma tools", () => {
   test("read_person in a group without a person asks for one", async () => {
     const result = await harness().call("read_person", { limit: 5 });
     expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("pass the person's handle or personId") }] });
+  });
+
+  test("attach_file refuses non-http(s) and loopback URLs without fetching", async () => {
+    const fetched: string[] = [];
+    const scratchDir = mkdtempSync(join(tmpdir(), "comma-agent-tools-"));
+    roots.push(scratchDir);
+    const port: Port = { post: async () => null as never, upload: async () => fakeId("s") };
+    const tools = commaTools({ port, chatId: fakeId("chat-1"), conversationId: fakeId("conv-1"), scratchDir, timeZone: "UTC", fetch: async (u) => { fetched.push(u); return new Response("x"); } });
+    const attach = (args: Record<string, unknown>) => tools.find((t) => t.name === "attach_file")!.handler(args as never, {});
+    expect((await attach({ url: "file:///etc/passwd" })).isError).toBe(true);
+    expect((await attach({ url: "http://127.0.0.1:8317/v1/models" })).isError).toBe(true);
+    expect((await attach({ url: "http://169.254.169.254/latest/meta-data" })).isError).toBe(true);
+    expect(fetched).toEqual([]);
+  });
+
+  test("set_draft preserves staged attachments on error and onTurnEnd clears stale staged files", async () => {
+    const scratchDir = mkdtempSync(join(tmpdir(), "comma-agent-tools-"));
+    roots.push(scratchDir);
+    let failDraft = true;
+    const drafts: unknown[] = [];
+    let endTurn!: () => void;
+    const port: Port = {
+      post: async (route, body) => {
+        if (route === "agentRecordUpload") return { storageId: fakeId("storage-1"), size: 4 } as never;
+        if (route === "agentDraft") {
+          if (failDraft) throw new Error("network down");
+          drafts.push(body);
+          return { placed: "composer" } as never;
+        }
+        return null as never;
+      },
+      upload: async () => fakeId("storage-1"),
+    };
+    const tools = commaTools({ port, chatId: fakeId("chat-1"), conversationId: fakeId("conv-1"), scratchDir, timeZone: "UTC", fetch: async () => new Response(""), onTurnEnd: (cb) => { endTurn = cb; } });
+    const call = (name: string, args: Record<string, unknown>) => tools.find((t) => t.name === name)!.handler(args as never, {});
+    writeFileSync(join(scratchDir, "a.png"), new Uint8Array([1, 2, 3, 4]));
+    await call("attach_file", { path: "a.png" });
+    expect((await call("set_draft", { text: "retry me" })).isError).toBe(true);
+    failDraft = false;
+    expect((await call("set_draft", { text: "retry me" })).isError).toBeUndefined();
+    expect(drafts[0]).toMatchObject({ attachments: ["storage-1"] });
+    await call("attach_file", { path: "a.png" });
+    endTurn();
+    await call("set_draft", { text: "next turn" });
+    expect(drafts[1]).not.toHaveProperty("attachments");
+  });
+
+  test("get_attachment flattens slashes in guid fallback and returns non-image bytes as text only", async () => {
+    const scratchDir = mkdtempSync(join(tmpdir(), "comma-agent-tools-"));
+    roots.push(scratchDir);
+    const port: Port = {
+      post: async () => ({ url: "https://files/x", name: null, mime: "image/heic" }) as never,
+      upload: async () => fakeId("s"),
+    };
+    const tools = commaTools({ port, chatId: fakeId("chat-1"), conversationId: fakeId("conv-1"), scratchDir, timeZone: "UTC", fetch: async () => new Response(new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]), { headers: { "content-type": "image/heic" } }) });
+    const result = await tools.find((t) => t.name === "get_attachment")!.handler({ guid: "p:0/nested/guid" } as never, {});
+    expect(result.isError).toBeUndefined();
+    expect(result.content.every((block) => block.type === "text")).toBe(true);
+    expect(await Bun.file(join(scratchDir, "p_0_nested_guid")).exists()).toBe(true);
   });
 
   test("a Comma tool's step reads in plain words", () => {

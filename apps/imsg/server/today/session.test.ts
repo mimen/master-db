@@ -51,6 +51,12 @@ describe("planUpdate", () => {
     expect(planUpdate(session(), list.slice(0, 100), new Map(), false).freshCut).toBe(false);
   });
 
+  test("a newly appeared candidate older than arrivalsSince is fresh when seenCandidates is tracked", () => {
+    const s = session({ seenCandidates: ["conv1"] });
+    const plan = planUpdate(s, [candidate(1, "needsYou", SNAPSHOT - 500), candidate(2, "needsYou", SNAPSHOT - 1000)], new Map(), false);
+    expect(ids(plan.fresh)).toEqual(["conv2"] as ConversationId[]);
+  });
+
   test("an unknown thread is an arrival by arrivalsSince, not the snapshot", () => {
     const plan = planUpdate(session({ arrivalsSince: SNAPSHOT - 100 }), [candidate(1, "waiting", SNAPSHOT - 50)], new Map(), false);
     expect(ids(plan.fresh)).toEqual(["conv1"] as ConversationId[]);

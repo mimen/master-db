@@ -172,6 +172,16 @@ const TIME_SIGNAL_RE = /\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*(?:am|pm)\b|\b(?:noon|midn
 /** An explicit day somewhere in the thread — a weekday, "tomorrow", a date. */
 const DAY_SIGNAL_RE = /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight|weekend)\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}\/\d{1,2}\b/i;
 
+type SuggestionMessage = BridgeMessage & { modelText?: string; subject?: string };
+
+function messageBody(message: SuggestionMessage): string {
+  return message.modelText ?? message.text;
+}
+
+function messageSearchText(message: SuggestionMessage): string {
+  return message.subject ? `${message.subject} ${messageBody(message)}` : messageBody(message);
+}
+
 /**
  * The model's event claim is only surfaced when the thread itself contains an
  * explicit day and clock time and the start parses to a near-future moment —
@@ -179,7 +189,7 @@ const DAY_SIGNAL_RE = /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|su
  */
 export function extractEventSuggestion(
   value: object,
-  messages: BridgeMessage[],
+  messages: SuggestionMessage[],
   now: Date,
 ): Omit<EventSuggestion, "inviteEmails"> | null {
   if (!isRecord(value) || !isRecord(value.event as object)) return null;
@@ -194,11 +204,18 @@ export function extractEventSuggestion(
   if (!match) return null;
   const [, year, month, day, hour, minute] = match.map(Number);
   const start = new Date(year!, month! - 1, day!, hour!, minute!);
-  if (Number.isNaN(start.getTime())) return null;
+  if (
+    Number.isNaN(start.getTime()) ||
+    start.getFullYear() !== year ||
+    start.getMonth() !== month! - 1 ||
+    start.getDate() !== day ||
+    start.getHours() !== hour ||
+    start.getMinutes() !== minute
+  ) return null;
   if (start.getTime() <= now.getTime()) return null;
   if (start.getTime() > now.getTime() + 370 * 24 * 60 * 60_000) return null;
 
-  const corpus = messages.map((message) => message.text).join(" ");
+  const corpus = messages.map(messageSearchText).join(" ");
   if (!TIME_SIGNAL_RE.test(corpus) || !DAY_SIGNAL_RE.test(corpus)) return null;
 
   const durationMinutes =
@@ -216,7 +233,7 @@ export function extractEventSuggestion(
 }
 
 export interface ValidateSuggestionOptions {
-  messages: BridgeMessage[];
+  messages: SuggestionMessage[];
   renderedGuids: Set<string>;
   /** The reaction keys the thread's route can send now. */
   reactions: readonly string[];
@@ -232,7 +249,7 @@ export function validateSuggestionSet(
   if (!latestInbound) return { ok: false, error: "no inbound message to answer" };
   if (parsedSet.noReply) {
     if (parsedSet.suggestions.length > 0) return { ok: false, error: "no-reply output contained suggestions" };
-    return inboundRequiresReply(latestInbound.text)
+    return inboundRequiresReply(messageBody(latestInbound))
       ? { ok: false, error: "no-reply output conflicts with an open request" }
       : { ok: true, value: { noReply: true, suggestions: [] } };
   }
@@ -260,8 +277,8 @@ export function validateSuggestionSet(
 
 function validateOne(
   raw: RawSuggestion,
-  latestInbound: BridgeMessage,
-  byGuid: Map<string, BridgeMessage>,
+  latestInbound: SuggestionMessage,
+  byGuid: Map<string, SuggestionMessage>,
   options: ValidateSuggestionOptions,
   rejections: Map<string, number>,
 ): ReplySuggestion | null {
@@ -289,17 +306,17 @@ function validateOne(
       text: raw.text.trim(),
       reaction: raw.reaction,
       targetMessageGuid: target.guid,
-      targetMessagePreview: target.text.trim().slice(0, 120) || "Attachment",
+      targetMessagePreview: messageBody(target).trim().slice(0, 120) || "Attachment",
       targetPartIndex: raw.targetPartIndex,
     };
   }
 
   if (raw.kind !== "text" || raw.reaction !== "none") return reject("kind");
-  if (raw.decisionOption && !isDecisionRequest(latestInbound.text)) return reject("decision");
-  if (!passesEchoGate(raw.text, latestInbound.text)) return reject("echo");
+  if (raw.decisionOption && !isDecisionRequest(messageBody(latestInbound))) return reject("decision");
+  if (!passesEchoGate(raw.text, messageBody(latestInbound))) return reject("echo");
   const outboundBasis = raw.basisMessageGuids
     .map((guid) => byGuid.get(guid))
-    .filter((message): message is BridgeMessage => message?.isFromMe === true);
+    .filter((message): message is SuggestionMessage => message?.isFromMe === true);
   if ((raw.introducesCommitment || hasOperationalPromise(raw.text)) && !commitmentIsGrounded(raw.text, outboundBasis)) return reject("commitment");
   if (!protectedTermsAreGrounded(raw.text, options.messages)) return reject("protected-term");
   if (!peopleAreGrounded(raw.text, options.messages)) return reject("person");
@@ -340,16 +357,17 @@ function hasOperationalPromise(text: string): boolean {
   return /\b(?:i|we)(?:'ll| will| can| am going to| are going to| gonna)\s+(?:send|confirm|pay|connect|check|call|book|share|follow|get|grab|coordinate|introduce)\b/i.test(text);
 }
 
-function commitmentIsGrounded(text: string, basis: BridgeMessage[]): boolean {
+function commitmentIsGrounded(text: string, basis: SuggestionMessage[]): boolean {
   if (basis.length === 0) return false;
   const verb = commitmentVerb(text);
   if (!verb) return false;
   const candidateTerms = contentTokens(text).filter((token) => !OPERATIONAL_TOKENS.has(token));
   if (candidateTerms.length === 0) return false;
   return basis.some((message) => {
-    const normalized = normalize(message.text);
+    const content = messageSearchText(message);
+    const normalized = normalize(content);
     if (!normalized.includes(verb)) return false;
-    const source = new Set(contentTokens(message.text));
+    const source = new Set(contentTokens(content));
     const supported = candidateTerms.filter((token) => source.has(token)).length;
     return supported / candidateTerms.length >= 0.5;
   });
@@ -360,8 +378,8 @@ function commitmentVerb(text: string): string | null {
   return match?.[0] ?? null;
 }
 
-function protectedTermsAreGrounded(text: string, messages: BridgeMessage[]): boolean {
-  const corpus = messages.map((message) => message.text.toLowerCase()).join(" ");
+function protectedTermsAreGrounded(text: string, messages: SuggestionMessage[]): boolean {
+  const corpus = messages.map((message) => messageSearchText(message).toLowerCase()).join(" ");
   const numbers = text.toLowerCase().match(/\b\d+(?:[/:.-]\d+)*\b/g) ?? [];
   const dates = text.toLowerCase().match(/\b(?:today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)\b/g) ?? [];
   return [...numbers, ...dates].every((term) => corpus.includes(term));
@@ -375,13 +393,13 @@ function isDecisionRequest(text: string): boolean {
   return /\?|\b(?:need an answer|let me know|confirm whether|confirm if|decide|your call|are you in|do you want|yes or no|should we|can you confirm)\b/i.test(text);
 }
 
-function peopleAreGrounded(text: string, messages: BridgeMessage[]): boolean {
+function peopleAreGrounded(text: string, messages: SuggestionMessage[]): boolean {
   const referenced = [...text.matchAll(/\b(?:ask|tell|connect|introduce|call|check with|send to)\s+([a-z][a-z'-]{1,})\b/gi)]
     .map((match) => match[1]?.toLowerCase())
     .filter((name): name is string => Boolean(name) && !GENERIC_PEOPLE.has(name));
   if (referenced.length === 0) return true;
   const corpus = messages
-    .flatMap((message) => [message.text, message.sender?.name ?? ""])
+    .flatMap((message) => [messageSearchText(message), message.sender?.name ?? ""])
     .join(" ")
     .toLowerCase();
   return referenced.every((name) => corpus.includes(name));
@@ -391,9 +409,9 @@ function claimsCompletedAction(text: string): boolean {
   return /\b(?:sent|confirmed|paid|booked|called|checked|shared|connected|handled|finished|completed)\b/i.test(text);
 }
 
-function completedActionIsGrounded(text: string, basis: BridgeMessage[]): boolean {
+function completedActionIsGrounded(text: string, basis: SuggestionMessage[]): boolean {
   const claimed = text.toLowerCase().match(/\b(?:sent|confirmed|paid|booked|called|checked|shared|connected|handled|finished|completed)\b/g) ?? [];
-  return claimed.every((verb) => basis.some((message) => message.text.toLowerCase().includes(verb)));
+  return claimed.every((verb) => basis.some((message) => messageSearchText(message).toLowerCase().includes(verb)));
 }
 
 function contentTokens(text: string): string[] {

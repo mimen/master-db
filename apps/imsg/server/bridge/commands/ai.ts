@@ -40,7 +40,8 @@ export function createAiHandlers(deps: AiCommandDeps) {
         if (!generated.ok) throw new Error(generated.error);
         context.signal.throwIfAborted();
         const suggestions = generated.value;
-        if (!suggestions.stale && suggestions.basedOnMessageGuid) {
+        const hasShelfContent = suggestions.noReply || suggestions.suggestions.length > 0 || suggestions.event !== null;
+        if (!suggestions.stale && suggestions.basedOnMessageGuid && hasShelfContent) {
           // Convex refuses a shelf whose conversation has moved on or ends with my own message.
           const published = await publishShelf(context.ingest, { kind: "publish", conversationId, model: payload.model, suggestions, startedAt });
           if (!published) return { kind: "suggestions", suggestions: { ...suggestions, stale: true } };
@@ -51,7 +52,7 @@ export function createAiHandlers(deps: AiCommandDeps) {
     identify: {
       longRunning: true,
       execute: async (context) => {
-        const result = await service().identify(requireConversation(context));
+        const result = await service().identify(requireConversation(context), context.signal);
         if (!result.ok) throw new Error(result.error);
         context.signal.throwIfAborted();
         return { kind: "identify", contact: result.value };
@@ -97,7 +98,9 @@ export function createAiHandlers(deps: AiCommandDeps) {
         await publish({ state: "working" });
         let transcript: TranscriptState;
         try {
-          transcript = deps.whisper ? await deps.whisper.transcribe(payload.attachmentGuid, conversationId) : { state: "unavailable", detail: "Whisper service is unavailable" };
+          transcript = deps.whisper
+            ? await deps.whisper.transcribe(payload.attachmentGuid, conversationId, context.signal)
+            : { state: "unavailable", detail: "Whisper service is unavailable" };
         } catch (error) {
           transcript = { state: "failed", error: error instanceof Error ? error.message : String(error) };
         }

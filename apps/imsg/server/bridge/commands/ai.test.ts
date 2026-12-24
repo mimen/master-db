@@ -11,11 +11,15 @@ function fixture(deps: Partial<AiCommandDeps> = {}) {
   const calls: unknown[][] = [];
   let publish = true;
   let stale = false;
+  let empty = false;
   const ai: AiCommandDeps["ai"] = {
     replySuggestions: async (...args) => {
       calls.push(["suggestions", ...args]);
-      const suggestions: ReplySuggestions = { suggestions: [], event: null, recipeVersion: 3, selectedModel: args[2], servedModel: "terra",
-        fallback: args[2] === "opus", noReply: false, basedOnMessageGuid: "m1", stale, generatedAt: 2 };
+      const suggestions: ReplySuggestions = {
+        suggestions: empty ? [] : [{ id: "s1", kind: "text", strategy: "clarify", vibe: "curious", text: "Sounds good", reaction: null, targetMessageGuid: null, targetMessagePreview: null, targetPartIndex: null }],
+        event: null, recipeVersion: 3, selectedModel: args[2], servedModel: "terra",
+        fallback: args[2] === "opus", noReply: false, basedOnMessageGuid: "m1", stale, generatedAt: 2,
+      };
       return { ok: true, value: suggestions };
     },
     identify: async (...args) => { calls.push(["identify", ...args]); return { ok: true, value: { name: "Alex", confidence: "high", reasoning: "Mini vault lookup" } }; },
@@ -34,7 +38,7 @@ function fixture(deps: Partial<AiCommandDeps> = {}) {
     },
   } as unknown as AiContext;
   const handlers = createAiHandlers({ ai, now: () => 1, ...deps });
-  return { handlers, context, publications, calls, setPublished: (value: boolean) => { publish = value; }, setStale: () => { stale = true; } };
+  return { handlers, context, publications, calls, setPublished: (value: boolean) => { publish = value; }, setStale: () => { stale = true; }, setEmpty: () => { empty = true; } };
 }
 
 test("runs the selected model with refresh on the conversation, publishes that shelf, and preserves fallback metadata", async () => {
@@ -76,10 +80,18 @@ test("a precompute that waited out the AI process's downtime is dropped without 
   expect([h.calls.length, spent]).toEqual([0, 0]);
 });
 
+test("an empty shelf that is neither noReply nor an event is not published", async () => {
+  const h = fixture();
+  h.setEmpty();
+  const result = await h.handlers.suggestions.execute(h.context, { kind: "suggestions", model: "terra", refresh: false });
+  expect(result.suggestions.suggestions).toEqual([]);
+  expect(h.publications).toEqual([]);
+});
+
 test("identify asks the service about the conversation", async () => {
   const h = fixture();
   expect(await h.handlers.identify.execute(h.context)).toEqual({ kind: "identify", contact: { name: "Alex", confidence: "high", reasoning: "Mini vault lookup" } });
-  expect(h.calls).toEqual([["identify", "conversation"]]);
+  expect(h.calls).toEqual([["identify", "conversation", h.context.signal]]);
   expect(h.handlers.identify.longRunning).toBe(true);
 });
 
