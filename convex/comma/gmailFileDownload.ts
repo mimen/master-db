@@ -13,6 +13,7 @@ import { findPart, type Part } from "./gmailMessage";
 /** Larger files keep their row and tile, and are never fetched. Matches slackFiles.MAX_FILE_BYTES. */
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const FILE_RETRY_MS = [30_000, 120_000, 300_000];
+const MAX_RATE_LIMIT_RETRIES = 10;
 
 const part = v.object({ attachmentId: v.id("comma_attachments"), partId: v.string(), mimeType: v.string() });
 
@@ -27,9 +28,9 @@ export function decodeGmailAttachment(data: string): Uint8Array<ArrayBuffer> {
 
 /** One message's parts, one at a time. Rate limits and transient errors hand the rest to a later run. */
 export const downloadFiles = internalAction({
-  args: { accountId: v.id("comma_accounts"), messageId: v.string(), parts: v.array(part), attempt: v.optional(v.number()) },
+  args: { accountId: v.id("comma_accounts"), messageId: v.string(), parts: v.array(part), attempt: v.optional(v.number()), rateLimits: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (ctx, { accountId, messageId, parts, attempt = 0 }) => {
+  handler: async (ctx, { accountId, messageId, parts, attempt = 0, rateLimits = 0 }) => {
     const token = await ctx.runAction(internal.comma.gmailFiles.getAccessToken, { accountId }).catch((error: unknown) => {
       console.warn(`gmail files: no token for ${messageId}, its parts stay tiles`, error);
       return null;
@@ -52,10 +53,11 @@ export const downloadFiles = internalAction({
       } catch (error) {
         const rateLimited = error instanceof GoogleApiError && error.rateLimited;
         const transient = rateLimited || !(error instanceof GoogleApiError) || error.status >= 500;
-        const wait = rateLimited ? 30_000 : FILE_RETRY_MS[attempt];
+        const wait = rateLimited ? (rateLimits < MAX_RATE_LIMIT_RETRIES ? 30_000 : undefined) : FILE_RETRY_MS[attempt];
         if (transient && wait !== undefined) {
           await ctx.scheduler.runAfter(wait, internal.comma.gmailFileDownload.downloadFiles, {
             accountId, messageId, parts: parts.slice(index), attempt: rateLimited ? attempt : attempt + 1,
+            rateLimits: rateLimited ? rateLimits + 1 : rateLimits,
           });
           return null;
         }

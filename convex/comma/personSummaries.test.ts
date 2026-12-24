@@ -164,4 +164,21 @@ describe("the agent pane's header", () => {
     const header = await w.as.query(api.comma.personSummaries.get, { conversationId: w.conversationId });
     expect(header?.threads.map((t) => t.conversationId)).toEqual([w.conversationId]);
   });
+
+  test("merged tombstone skips due/context and redirects publish to survivor", async () => {
+    const w = await world();
+    const survivorId = await w.t.run(async (ctx) => {
+      const id = await namePerson(ctx, "+15550002222", "Alex Survivor");
+      await ctx.db.insert("comma_person_summaries", { personId: w.personId, dueAt: Date.now() - 1000, conversationId: w.conversationId });
+      await ctx.db.patch(w.personId, { merged_into: id });
+      return id;
+    });
+    await w.t.mutation(internal.comma.personSummaries.due, { personId: w.personId });
+    expect(await w.summaryCommands()).toEqual([]);
+    expect(await w.t.mutation(internal.comma.personSummaries.personSummaryContext, { personId: w.personId })).toBeNull();
+    const summary = { text: "Merged summary.", points: ["Kept"], model: "claude-haiku-5-5", generatedAt: 1, basedOnAt: 10 };
+    expect(await w.t.mutation(internal.comma.personSummaries.personSummaryPublish, { personId: w.personId, summary })).toBe(true);
+    const survivorRow = await w.t.run((ctx) => ctx.db.query("comma_person_summaries").withIndex("by_personId", (q) => q.eq("personId", survivorId)).unique());
+    expect(survivorRow?.summary).toEqual(summary);
+  });
 });

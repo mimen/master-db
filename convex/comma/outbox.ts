@@ -189,20 +189,29 @@ export const claimOutbox = internalMutation({
     }
     // A convex lane runs one row at a time, like a pull lane's executor; the running drive claims the next.
     if (convexLane && busy) return [];
+    if (limit === 0) return [];
     const claimed: Doc<"comma_outbox">[] = [];
-    for (const row of await laneRows(ctx, lane, "pending", limit)) {
+    const MAX_CLAIM_SCAN = 100;
+    let scanned = 0;
+    // Scan past inline triage and expired rows so a head-of-line backlog cannot starve claimable commands behind it.
+    for await (const row of ctx.db.query("comma_outbox")
+      .withIndex("by_lane_status_createdAt", (q) => q.eq("lane", lane).eq("status", "pending"))
+      .order("asc")) {
+      scanned++;
       if (row.conversationId && isTriage(row.payload)) {
         await applyQueuedTriage(ctx, { ...row, conversationId: row.conversationId }, row.payload, now);
-        continue;
+      } else if (!(await expireIfStale(ctx, row, now))) {
+        if (row.payload.kind === "send") await claimPendingSend(ctx, row.clientKey);
+        const patch = { claimToken: `${row._id}:${row.attempts + 1}`, error: undefined, status: "claimed" as const, leaseUntil: now + leaseMs, attempts: row.attempts + 1, updatedAt: now };
+        await ctx.db.patch(row._id, patch);
+        // If the action holding this claim dies, its lease's expiry starts the next drive.
+        if (convexLane) await wakeLane(ctx, lane, patch.leaseUntil + 1);
+        claimed.push({ ...row, ...patch });
+        if (claimed.length >= limit) break;
       }
-      if (await expireIfStale(ctx, row, now)) continue;
-      if (row.payload.kind === "send") await claimPendingSend(ctx, row.clientKey);
-      const patch = { claimToken: `${row._id}:${row.attempts + 1}`, error: undefined, status: "claimed" as const, leaseUntil: now + leaseMs, attempts: row.attempts + 1, updatedAt: now };
-      await ctx.db.patch(row._id, patch);
-      // If the action holding this claim dies, its lease's expiry starts the next drive.
-      if (convexLane) await wakeLane(ctx, lane, patch.leaseUntil + 1);
-      claimed.push({ ...row, ...patch });
+      if (scanned >= MAX_CLAIM_SCAN) break;
     }
+    if (convexLane && claimed.length === 0 && scanned >= MAX_CLAIM_SCAN) await wakeLane(ctx, lane, now);
     return claimed;
   },
 });

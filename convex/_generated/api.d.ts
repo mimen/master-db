@@ -5010,6 +5010,11 @@ export declare const internal: {
             | "state"
             | "drafts"
             | "presence"
+            | "agentChats"
+            | "talkItems"
+            | "chatCrm"
+            | "tags"
+            | "eventLinks"
             | "finalize";
         },
         {
@@ -5025,6 +5030,11 @@ export declare const internal: {
             | "state"
             | "drafts"
             | "presence"
+            | "agentChats"
+            | "talkItems"
+            | "chatCrm"
+            | "tags"
+            | "eventLinks"
             | "finalize";
         }
       >;
@@ -5104,6 +5114,7 @@ export declare const internal: {
             mimeType: string;
             partId: string;
           }>;
+          rateLimits?: number;
         },
         null
       >;
@@ -5199,7 +5210,7 @@ export declare const internal: {
       filesBackfill: FunctionReference<
         "action",
         "internal",
-        { accountId: Id<"comma_accounts">; cursor: string | null },
+        { accountId: Id<"comma_accounts">; cursor: string | null; rateLimits?: number },
         null
       >;
       forgetThread: FunctionReference<
@@ -8124,6 +8135,7 @@ export declare const internal: {
             thumbUrl?: string;
             url?: string;
           }>;
+          rateLimits?: number;
         },
         null
       >;

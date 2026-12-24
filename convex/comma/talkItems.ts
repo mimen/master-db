@@ -232,8 +232,14 @@ export const listOpen = query({
       return homes.get(personId) ?? null;
     };
     const entries = new Map<Id<"comma_conversations">, { count: number; due?: string; why: string; bots: string[] }>();
+    const existingConversations = new Map<Id<"comma_conversations">, boolean>();
+    const hasConversation = async (id: Id<"comma_conversations">) => {
+      if (!existingConversations.has(id)) existingConversations.set(id, (await ctx.db.get(id)) !== null);
+      return existingConversations.get(id)!;
+    };
     for (const row of rows) {
-      const conversationId = row.conversationId ?? (row.personId ? await homeOf(row.personId) : null) ?? row.writtenTo;
+      const writtenTo = row.writtenTo && (await hasConversation(row.writtenTo)) ? row.writtenTo : null;
+      const conversationId = row.conversationId ?? (row.personId ? await homeOf(row.personId) : null) ?? writtenTo;
       if (!conversationId) continue;
       const entry = entries.get(conversationId);
       if (!entry) entries.set(conversationId, { count: 1, ...row.due ? { due: row.due } : {}, why: row.why, bots: [row.bot] });
@@ -305,8 +311,14 @@ export const listOpenPeople = query({
       items: TalkItemSummary[];
     };
     const entries = new Map<Id<"people">, Entry>();
+    const existingConversations = new Map<Id<"comma_conversations">, boolean>();
+    const hasConversation = async (id: Id<"comma_conversations">) => {
+      if (!existingConversations.has(id)) existingConversations.set(id, (await ctx.db.get(id)) !== null);
+      return existingConversations.get(id)!;
+    };
     for (const row of rows) {
-      if (row.conversationId !== undefined || row.personId === undefined || row.writtenTo !== undefined) continue;
+      if (row.conversationId !== undefined || row.personId === undefined) continue;
+      if (row.writtenTo !== undefined && (await hasConversation(row.writtenTo))) continue;
       const person = await resolvePerson(row.personId);
       if (!person) continue;
       if (await homeOf(person)) continue;

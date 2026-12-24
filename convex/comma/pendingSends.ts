@@ -89,7 +89,7 @@ export async function completePendingSend(ctx: MutationCtx, clientKey: string, s
   if (status !== "sent") return await strandPendingSend(ctx, clientKey, "failed");
   const real = resultGuid ? await findMessage(ctx, scopeOf(pending), resultGuid) : null;
   if (resultGuid && !real) return;
-  if (resultGuid) await retire(ctx, pending, resultGuid);
+  if (resultGuid && real && real.conversationId === pending.conversationId) await retire(ctx, pending, resultGuid);
   else await ctx.db.delete(pending._id);
   // An echo that beat this receipt left the pending row as the newest row and the preview.
   await refreshLastMessage(ctx, pending.conversationId);
@@ -113,7 +113,14 @@ export async function refreshLastMessage(ctx: MutationCtx, conversationId: Id<"c
       }
     }
   }
-  if (!newest) return;
+  if (!newest) {
+    const preview = conversation.lastMessage;
+    if (!preview) return;
+    const stored = await findMessage(ctx, scopeOf(conversation), preview.guid);
+    const stale = isPendingGuid(preview.guid) ? !stored : Boolean(stored && !isPreviewable(stored));
+    if (stale) await ctx.db.patch(conversationId, { lastMessage: undefined });
+    return;
+  }
   await ctx.db.patch(conversationId, {
     lastMessage: {
       guid: newest.guid,
@@ -130,12 +137,18 @@ export async function refreshLastMessage(ctx: MutationCtx, conversationId: Id<"c
 }
 
 /** An ingested message that is a queued send's platform copy, by the clientKey it carries or the send the outbox confirmed. */
-export async function landEcho(ctx: MutationCtx, message: Pick<Doc<"comma_messages">, "guid" | "clientKey">): Promise<void> {
+export async function landEcho(ctx: MutationCtx, message: Pick<Doc<"comma_messages">, "guid" | "clientKey" | "conversationId">): Promise<void> {
   if (isPendingGuid(message.guid)) return;
   const clientKey = message.clientKey ?? (await ctx.db.query("comma_outbox")
     .withIndex("by_resultGuid", (q) => q.eq("resultGuid", message.guid)).first())?.clientKey;
   const pending = clientKey ? await pendingRow(ctx, clientKey) : null;
-  if (pending) await retire(ctx, pending, message.guid);
+  if (!pending) return;
+  if (pending.conversationId === message.conversationId) {
+    await retire(ctx, pending, message.guid);
+    return;
+  }
+  await ctx.db.delete(pending._id);
+  await refreshLastMessage(ctx, pending.conversationId);
 }
 
 /** The pending row of the newest send the executor has not finished. */

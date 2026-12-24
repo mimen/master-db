@@ -173,6 +173,27 @@ describe("mergePeople", () => {
       t.mutation(markNotDuplicateRef, { key: TEST_KEY, personId: mid, otherId: peer }),
     ).rejects.toThrow("Person not found");
   });
+
+  test("preserves a manually locked name from merged contact onto an unnamed keep and migrates person summary", async () => {
+    const t = convexTest(schema, modules);
+    const unnamedKeep = await seed(t, { phone: "+15550100030" });
+    const gone = await seed(t, { name: "Original", phone: "+15550100031" });
+    const summary = { text: "Summary text.", points: ["One"], model: "haiku", generatedAt: 1, basedOnAt: 100 };
+    await t.run(async (ctx) => {
+      await ctx.db.patch(gone, { display_name: "Custom Name", display_name_locked: true });
+      await ctx.db.insert("comma_person_summaries", { personId: gone, summary });
+    });
+    await t.mutation(mergePeopleRef, { key: TEST_KEY, keepId: unnamedKeep, mergeId: gone });
+    const [kept, keptSummary, goneSummary] = await t.run(async (ctx) => [
+      await ctx.db.get(unnamedKeep),
+      await ctx.db.query("comma_person_summaries").withIndex("by_personId", (q) => q.eq("personId", unnamedKeep)).unique(),
+      await ctx.db.query("comma_person_summaries").withIndex("by_personId", (q) => q.eq("personId", gone)).unique(),
+    ] as const);
+    expect(kept?.display_name).toBe("Custom Name");
+    expect(kept?.display_name_locked).toBe(true);
+    expect(keptSummary?.summary).toEqual(summary);
+    expect(goneSummary).toBeNull();
+  });
 });
 
 describe("markNotDuplicate", () => {

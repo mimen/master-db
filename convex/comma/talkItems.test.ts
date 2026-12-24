@@ -387,3 +387,19 @@ test("upsert rejects unknown address, unknown personId, or multiple target field
   await expect(w.upsert("U-2", { personId: deletedId })).rejects.toThrow(`No person for ${deletedId}`);
   await expect(w.upsert("U-3", { address: ALEX, personId: w.personId })).rejects.toThrow("exactly one");
 });
+
+test("deleted writtenTo conversation is ignored in listOpen and resurfaces the person in listOpenPeople", async () => {
+  const w = await world();
+  const SOLO = "+15550006666";
+  const soloPerson = await w.t.run((ctx) => namePerson(ctx, SOLO, "Solo Contact"));
+  const map = await w.t.mutation(internal.comma.internal.upsertConversations, {
+    conversations: [conversation(`dm:${SOLO}`, `iMessage;-;${SOLO}`, [SOLO], 50)],
+  });
+  const soloConv = map[`iMessage;-;${SOLO}`]!;
+  await w.upsert("S-1", { conversationId: soloConv });
+  await w.t.run(async (ctx) => {
+    await ctx.db.delete(soloConv);
+  });
+  expect((await w.as.query(api.comma.talkItems.listOpen, {})).map((e) => e.conversationId)).not.toContain(soloConv);
+  expect((await w.as.query(api.comma.talkItems.listOpenPeople, {})).map((e) => e.personId)).toContain(soloPerson);
+});

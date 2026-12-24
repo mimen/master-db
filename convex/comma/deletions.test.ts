@@ -9,7 +9,13 @@ import { normalizeModules } from "../test-utils.vitest";
 import { messageImessage } from "./messageShape";
 
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
-type Page = { done: boolean; phase?: "messages" | "reactions" | "attachments" | "scheduled" | "suggestions" | "events" | "state" | "drafts" | "presence" | "finalize"; cursor?: string };
+type Page = {
+  done: boolean;
+  phase?:
+    | "messages" | "reactions" | "attachments" | "scheduled" | "suggestions" | "events" | "state" | "drafts" | "presence"
+    | "agentChats" | "talkItems" | "chatCrm" | "tags" | "eventLinks" | "finalize";
+  cursor?: string;
+};
 const deletion = makeFunctionReference<"mutation", { chatGuid: string; phase?: Page["phase"]; cursor?: string }, Page>("comma/deletions:deleteChat") as unknown as FunctionReference<"mutation", "internal", { chatGuid: string; phase?: Page["phase"]; cursor?: string }, Page>;
 async function removeChat(t: TestConvex<typeof schema>, chatGuid: string) {
   let page: Page = { done: false };
@@ -85,11 +91,26 @@ test("delete the last alias and all its mirrored rows while preserving command r
   const { t, conversationId } = await seed([CHAT]);
   const commandId = await t.run((ctx) => ctx.db.insert("comma_outbox", { conversationId, clientKey: "delete",
     payload: { kind: "deleteChat", chatGuid: CHAT }, status: "claimed", claimToken: "token", attempts: 1, createdAt: 1, updatedAt: 1 }));
+  await t.run(async (ctx) => {
+    const chatId = await ctx.db.insert("comma_agent_chats", {
+      conversationId, model: "claude-opus-5-5", effort: "high", state: "pending", createdAt: 1, updatedAt: 1,
+    });
+    await ctx.db.insert("comma_agent_items", { chatId, key: "u1", ordinal: 1, entry: { kind: "user", text: "hi", steer: false }, createdAt: 1, updatedAt: 1 });
+    await ctx.db.insert("comma_agent_commands", { chatId, command: { kind: "stop" }, status: "pending", createdAt: 1 });
+    await ctx.db.insert("comma_talk_items", { bot: "uw27", itemId: "t1", conversationId, why: "follow up", updatedAt: 1 });
+    await ctx.db.insert("chat_crm", { conversation_id: conversationId, chat_guid: CHAT, priority: 2, created_at: "x", updated_at: "x" });
+    await ctx.db.insert("tags", { conversation_id: conversationId, chat_guid: CHAT, tag: "vip", created_at: "x" });
+    await ctx.db.insert("event_links", { conversation_id: conversationId, chat_guid: CHAT, airtable_event_id: "rec1", event_name: "Show", created_at: "x" });
+  });
   await removeChat(t, CHAT);
   await t.run(async (ctx) => {
     expect(await ctx.db.get(conversationId)).toBeNull();
     expect(await ctx.db.get(commandId)).not.toBeNull();
-    for (const table of ["comma_chat_aliases", "comma_messages", "comma_reactions", "comma_attachments", "comma_conversation_state", "comma_drafts", "comma_presence", "comma_scheduled", "comma_suggestions", "comma_triage_events"] as const) {
+    for (const table of [
+      "comma_chat_aliases", "comma_messages", "comma_reactions", "comma_attachments", "comma_conversation_state",
+      "comma_drafts", "comma_presence", "comma_scheduled", "comma_suggestions", "comma_triage_events",
+      "comma_agent_chats", "comma_agent_items", "comma_agent_commands", "comma_talk_items", "chat_crm", "tags", "event_links",
+    ] as const) {
       expect(await ctx.db.query(table).collect()).toEqual([]);
     }
   });

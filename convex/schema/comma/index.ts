@@ -88,6 +88,7 @@ export const comma_outbox = defineTable(outboxFields)
   .index("by_clientKey", ["clientKey"])
   .index("by_status_createdAt", ["status", "createdAt"])
   .index("by_lane_status_createdAt", ["lane", "status", "createdAt"])
+  .index("by_conversation_createdAt", ["conversationId", "createdAt"])
   .index("by_resultGuid", ["resultGuid"]);
 
 export const comma_drafts = defineTable(draftFields).index("by_conversationId", ["conversationId"]).index("by_updatedAt", ["updatedAt"]);
@@ -123,7 +124,9 @@ export const comma_agent_items = defineTable(agentItemFields)
   .index("by_chat_ordinal", ["chatId", "ordinal"])
   .index("by_chat_key", ["chatId", "key"])
   .index("by_key", ["key"]);
-export const comma_agent_commands = defineTable(agentCommandFields).index("by_status_createdAt", ["status", "createdAt"]);
+export const comma_agent_commands = defineTable(agentCommandFields)
+  .index("by_status_createdAt", ["status", "createdAt"])
+  .index("by_chatId", ["chatId"]);
 
 export const comma_today_queue = defineTable(todayQueueFields).index("by_day", ["day"]);
 

@@ -13,6 +13,7 @@ import { resurfaceOnMessages } from "./later";
 import { MODEL_TEXT_UNSET } from "./messageShape";
 import { landEcho, refreshLastMessage } from "./pendingSends";
 import { schedulePersonSummaries } from "./personSummaries";
+import { parseRetryAfterSeconds } from "./retryAfter";
 import { slackApi, SlackApiError, type SlackParams } from "./slackApi";
 import { slackToken } from "./slackAuth";
 import { mentions, parseSlackMessage, parseSlackUser, selfUserId, type SlackMessage, type SlackUser } from "./slackEvents";
@@ -55,22 +56,29 @@ function follows(home: Home, self: string, existing: Conversation | null): boole
 }
 
 async function upsertConversation(ctx: MutationCtx, account: Doc<"comma_accounts">, self: string, home: Home) {
-  const { ref, parent } = home;
+  const { ref } = home;
   const scope = { platform: "slack" as const, accountId: account._id };
+  const parent = home.parent ?? (ref.type === "thread"
+    ? (await Promise.all(slack.parentKeys(ref.channel).map((key) => findByKey(ctx, scope, key)))).find((row) => row !== null) ?? null
+    : undefined);
   const conversationKey = slack.conversationKey(ref);
   const kind = slack.kind(ref);
   const existing = await findByKey(ctx, scope, conversationKey);
   const known = existing?.participants.map((participant) => participant.address.slice("slack:".length)) ?? [];
+  // A thread inside a DM or group DM inherits its parent's members so a solo reply still displays the other person.
+  const parentMembers = ref.type === "thread" && parent && parent.kind !== "channel"
+    ? parent.participants.map((participant) => participant.address.slice("slack:".length))
+    : [];
   // A channel is named by its #name, and every list read resolves each participant, so a busy channel keeps none.
   const ids = ref.type === "channel" ? []
-    : [...new Set(home.members ?? [...known, ...home.messages.map((message) => message.user)])].filter((id) => id !== self);
+    : [...new Set(home.members ?? [...known, ...parentMembers, ...home.messages.map((message) => message.user)])].filter((id) => id !== self);
   const participants = ids.map((id) => ({ address: `slack:${id}`, name: null }));
   // A DM is named by its person at read time; a group DM, and a thread in either, lists its members; a channel or a
   // thread in one carries the channel's name.
   const channelName = home.name ? `#${home.name}` : parent?.kind === "channel" ? parent.rawDisplayName : undefined;
   const rawDisplayName = ref.type === "im" ? undefined : ref.type === "mpim" || (parent && parent.kind !== "channel") ? ""
     : channelName ?? existing?.rawDisplayName ?? "Slack thread";
-  const following = ref.type === "thread" ? follows(home, self, existing) : undefined;
+  const following = ref.type === "thread" ? follows({ ...home, parent }, self, existing) : undefined;
   const fields = {
     platform: "slack" as const, accountId: account._id, conversationKey, kind, isGroup: isGroupKind(kind),
     slack: { channel: ref.channel, ...(ref.type === "thread" ? { threadTs: ref.threadTs, following, inChannel: inChannel(parent) } : {}) },
@@ -280,7 +288,9 @@ export const ingestEvent = internalAction({
     } catch (error) {
       const wait = EVENT_RETRY_MS[attempt];
       if (wait !== undefined) {
-        const asked = error instanceof SlackApiError ? (error.retryAfterSeconds ?? 0) * 1000 : 0;
+        const asked = error instanceof SlackApiError && error.retryAfterSeconds !== undefined
+          ? parseRetryAfterSeconds(String(error.retryAfterSeconds)) * 1000
+          : 0;
         await ctx.scheduler.runAfter(Math.max(wait, asked), internal.comma.slackSync.ingestEvent, { accountId, ref, isNew, message, attempt: attempt + 1 });
         return null;
       }
@@ -331,6 +341,8 @@ export type BackfillState = {
   usersOnly?: boolean;
   /** Consecutive transient errors on the current step, cleared on progress. */
   failures?: number;
+  /** Consecutive rate limits on the current step, cleared on progress. */
+  rateLimits?: number;
 };
 
 async function syncRow(ctx: Pick<QueryCtx, "db">, accountId: Id<"comma_accounts">, key: string) {
@@ -440,14 +452,17 @@ export const backfill = internalAction({
     if (!state || state.run !== run || state.step === "done") return null;
     const token = await slackToken(ctx, accountId);
     if (!token) return null;
-    let next = state;
+    let next: BackfillState;
     let delay = state.step === "search" || state.step === "users" ? TIER2_STEP_MS : STEP_MS;
     try {
       const advanced = await backfillStep(ctx, token, accountId, state);
-      next = { ...advanced, failures: undefined };
+      next = { ...advanced, failures: undefined, rateLimits: undefined };
     } catch (error) {
       if (error instanceof SlackApiError && error.code === "ratelimited") {
-        delay = (error.retryAfterSeconds ?? 30) * 1000;
+        const rateLimits = (state.rateLimits ?? 0) + 1;
+        if (rateLimits >= BACKFILL_RATE_LIMITS) throw error;
+        next = { ...state, rateLimits };
+        delay = parseRetryAfterSeconds(error.retryAfterSeconds !== undefined ? String(error.retryAfterSeconds) : null) * 1000;
       } else {
         const failures = (state.failures ?? 0) + 1;
         if (failures >= BACKFILL_RETRIES) throw error;
@@ -462,6 +477,7 @@ export const backfill = internalAction({
 });
 
 const BACKFILL_RETRIES = 5;
+const BACKFILL_RATE_LIMITS = 20;
 const BACKFILL_RETRY_MS = [15_000, 30_000, 60_000, 120_000, 300_000];
 const TRANSIENT_SLACK_CODES = new Set(["ratelimited", "internal_error", "fatal_error", "request_timeout", "service_unavailable"]);
 

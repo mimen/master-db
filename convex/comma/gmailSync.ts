@@ -444,10 +444,11 @@ const STEP_QUERY = {
 /** `left` re-reads the threads Comma shows in the inbox that Gmail's no longer lists: archived, trashed or marked spam unseen. */
 type Step = keyof typeof STEP_QUERY | "left";
 const step = v.union(v.literal("inbox"), v.literal("recent"), v.literal("left"));
-/** `failures`: the current page's failures in a row. */
-export type GmailBackfillState = { run: string; steps: Step[]; pageToken?: string; failures?: number };
+/** `failures`: the current page's failures in a row. `rateLimits`: consecutive rate limits on the current page. `left`: remaining departed inbox thread ids. */
+export type GmailBackfillState = { run: string; steps: Step[]; pageToken?: string; left?: string[]; failures?: number; rateLimits?: number };
 /** A page is read this many times in a row. The last passes over the threads that still can't be read, or stops the backfill when Gmail won't list the page. */
 const PAGE_TRIES = 5;
+const BACKFILL_RATE_LIMITS = 20;
 
 const connectedGmail = async (ctx: Pick<QueryCtx, "db">) => (await ctx.db.query("comma_accounts")
   .withIndex("by_platform_externalId", (q) => q.eq("platform", "gmail")).collect()).filter((account) => account.credentials !== undefined);
@@ -569,25 +570,42 @@ export const backfill = internalAction({
     if (!state || state.run !== run || !step) return null;
     const token = await gmailToken(ctx, accountId);
     if (!token) return null;
-    let next = state;
+    let next: GmailBackfillState;
     let delay = STEP_MS;
+    let leftPool: string[] | undefined = step === "left" ? state.left : undefined;
     try {
-      const page: ThreadList = step === "left"
-        ? { threads: (await leftInbox(ctx, token, accountId)).map((id) => ({ id })) }
-        : await threadList(token, STEP_QUERY[step], PAGE_SIZE, state.pageToken);
+      let threadIds: string[];
+      let nextPageToken: string | undefined;
+      let remainingLeft: string[] | undefined;
+      if (step === "left") {
+        leftPool ??= await leftInbox(ctx, token, accountId);
+        threadIds = leftPool.slice(0, PAGE_SIZE);
+        remainingLeft = leftPool.slice(PAGE_SIZE);
+      } else {
+        const page = await threadList(token, STEP_QUERY[step], PAGE_SIZE, state.pageToken);
+        threadIds = (page.threads ?? []).map((thread) => thread.id);
+        nextPageToken = page.nextPageToken;
+      }
       const self = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
-      const threadIds = (page.threads ?? []).map((thread) => thread.id);
       if ((state.failures ?? 0) + 1 < PAGE_TRIES) for (const threadId of threadIds) await readThread(ctx, token, accountId, threadId, true, self);
       else await ctx.runMutation(internal.comma.gmailSync.saveUnreadable, { accountId, ...await readThreads(ctx, token, accountId, threadIds, true, self) });
-      next = page.nextPageToken ? { run, steps: state.steps, pageToken: page.nextPageToken } : { run, steps: state.steps.slice(1) };
+      if (step === "left") {
+        next = remainingLeft?.length ? { run, steps: state.steps, left: remainingLeft } : { run, steps: state.steps.slice(1) };
+      } else {
+        next = nextPageToken ? { run, steps: state.steps, pageToken: nextPageToken } : { run, steps: state.steps.slice(1) };
+      }
     } catch (error) {
+      const carried = step === "left" && leftPool ? { left: leftPool } : {};
       if (error instanceof GoogleApiError && error.rateLimited) {
+        const rateLimits = (state.rateLimits ?? 0) + 1;
+        if (rateLimits >= BACKFILL_RATE_LIMITS) throw error;
+        next = { ...state, ...carried, rateLimits };
         delay = 30_000;
       } else {
         const failures = (state.failures ?? 0) + 1;
         if (failures >= PAGE_TRIES) throw error;
         console.warn(`gmail backfill: page failed (${failures}/${PAGE_TRIES}), retrying`, error);
-        next = { ...state, failures };
+        next = { ...state, ...carried, failures };
         delay = 30_000 * failures;
       }
     }
@@ -628,11 +646,11 @@ export const startFilesBackfill = internalAction({
   },
 });
 
-/** One page of held threads per step. A rate limit retries the same page 30 seconds on; any other error stops the run, with its error in the logs. */
+/** One page of held threads per step. A rate limit retries the same page 30 seconds on, up to BACKFILL_RATE_LIMITS times; any other error stops the run, with its error in the logs. */
 export const filesBackfill = internalAction({
-  args: { accountId: v.id("comma_accounts"), cursor: v.union(v.string(), v.null()) },
+  args: { accountId: v.id("comma_accounts"), cursor: v.union(v.string(), v.null()), rateLimits: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (ctx, { accountId, cursor }) => {
+  handler: async (ctx, { accountId, cursor, rateLimits = 0 }) => {
     const token = await gmailToken(ctx, accountId);
     if (!token) return null;
     const page = await ctx.runQuery(internal.comma.gmailSync.heldThreads, { accountId, cursor });
@@ -640,8 +658,8 @@ export const filesBackfill = internalAction({
     try {
       for (const threadId of page.threadIds) await readThread(ctx, token, accountId, threadId, true, self);
     } catch (error) {
-      if (!(error instanceof GoogleApiError && error.rateLimited)) throw error;
-      await ctx.scheduler.runAfter(30_000, internal.comma.gmailSync.filesBackfill, { accountId, cursor });
+      if (!(error instanceof GoogleApiError && error.rateLimited) || rateLimits + 1 >= BACKFILL_RATE_LIMITS) throw error;
+      await ctx.scheduler.runAfter(30_000, internal.comma.gmailSync.filesBackfill, { accountId, cursor, rateLimits: rateLimits + 1 });
       return null;
     }
     if (!page.done) await ctx.scheduler.runAfter(STEP_MS, internal.comma.gmailSync.filesBackfill, { accountId, cursor: page.cursor });
