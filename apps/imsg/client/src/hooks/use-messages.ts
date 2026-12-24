@@ -101,6 +101,12 @@ function useConvexMessages(
     });
   }, [copyPage, conversationId, copyStatus.caughtUp, status, results, count, platform]);
 
+  // A quick scroll back pages the copy further than the server has answered, and only pages of one size are compared.
+  // The server follows, or this conversation would go unchecked for as long as it is open.
+  useEffect(() => {
+    if (copyPage && status === "CanLoadMore" && results.length < copyPage.rows.length) loadMore(PAGE_SIZE);
+  }, [copyPage, status, results.length, loadMore]);
+
   const readyToRender = copyPage !== null || status !== "LoadingFirstPage";
   useEffect(() => {
     if (conversationId && readyToRender) afterPaint(() => markOpenRendered(conversationId, true));

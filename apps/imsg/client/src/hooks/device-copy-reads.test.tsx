@@ -396,4 +396,57 @@ describe("hooks reading from device copy", () => {
       }
     });
   });
+
+  test("useMessages still corrects rows the server has answered after the copy has paged further back", async () => {
+    await withDom(async (rootEl) => {
+      const clock = fakeClock();
+      const sbs = createSideBySide({ store: null, now: clock.now, after: clock.after, flushAfterMs: 0 });
+      const copy = makeFakeCopy({ loaded: true, filled: true, caughtUp: true });
+      const convId = "conv-1" as ConversationId;
+      const rows = Array.from({ length: 200 }, (_, i) => makeRow(200 - i));
+      copy.setAnswer({ ask: "conversation", conversationId: convId }, { value: makeConv(convId, "Alex"), complete: true });
+      for (const count of [50, 100, 150]) copy.setAnswer({ ask: "messages", conversationId: convId, count }, { value: { rows: rows.slice(0, count), done: false }, complete: true });
+      setCopyRuntimeForTests(createCopyRuntime(copy.link, sbs));
+
+      const pages = new Map<string | null, unknown>([[null, { page: rows.slice(0, 50), isDone: false, continueCursor: "50" }]]);
+      const liveListeners = new Set<() => void>();
+      const client = {
+        watchQuery: (ref: FunctionReference<"query">, args: { paginationOpts?: { cursor: string | null } }) => ({
+          onUpdate: (cb: () => void) => { liveListeners.add(cb); return () => { liveListeners.delete(cb); }; },
+          localQueryResult: () => (getFunctionName(ref) === "comma/queries:listMessages" ? pages.get(args.paginationOpts!.cursor) : undefined),
+          journal: () => undefined,
+        }),
+      } as unknown as ConvexReactClient;
+      const tell = () => act(async () => { for (const cb of [...liveListeners]) cb(); });
+
+      let result: ReturnType<typeof useMessages> | undefined;
+      function Probe() {
+        result = useMessages(convId, null);
+        return null;
+      }
+      const root = createRoot(rootEl);
+      try {
+        await act(async () => {
+          root.render(createElement(ConvexProvider, { client },
+            createElement(ChatDirectoryContext.Provider, { value: [] }, createElement(Probe))));
+        });
+        // A quick scroll up: the copy answers both pages before the server's second one lands.
+        await act(async () => { result?.loadOlder(); });
+        await act(async () => { result?.loadOlder(); });
+        expect(result?.messages).toHaveLength(150);
+        pages.set("50", { page: rows.slice(50, 100), isDone: false, continueCursor: "100" });
+        pages.set("100", { page: rows.slice(100, 150), isDone: false, continueCursor: "150" });
+        await tell();
+
+        // The newest message is edited, and the copy misses it.
+        pages.set(null, { page: [makeRow(200, "m-200", "Edited on the server"), ...rows.slice(1, 50)], isDone: false, continueCursor: "50" });
+        await tell();
+        expect(result?.messages.at(-1)?.text).toBe("Edited on the server");
+        await act(async () => { clock.advance(LONG_DIFF_MS + 100); });
+        expect(sbs.isFallenBack()).toBe(true);
+      } finally {
+        await act(async () => { root.unmount(); });
+      }
+    });
+  });
 });
