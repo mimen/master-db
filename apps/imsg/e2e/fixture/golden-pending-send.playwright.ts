@@ -50,7 +50,34 @@ async function deviceSwitch(page: Page) {
   }, online);
 }
 
-const keptKeys = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("imsg.pendingSend.v1:")));
+const keptKeys = (page: Page) => page.evaluate(async () => {
+  const plainKeys = Object.keys(localStorage).filter((key) => key.startsWith("imsg.pendingSend.v1:"));
+  if (plainKeys.length > 0) throw new Error(`plaintext pending sends leaked to localStorage: ${plainKeys.join(",")}`);
+  return await new Promise<string[]>((resolve, reject) => {
+    const req = indexedDB.open("comma-copy", 1);
+    req.onupgradeneeded = () => {
+      for (const store of ["meta", "rows", "messages", "html", "secrets"]) {
+        if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store);
+      }
+    };
+    req.onerror = () => reject(req.error ?? new Error("IndexedDB open failed"));
+    req.onsuccess = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("secrets")) {
+        db.close();
+        resolve([]);
+        return;
+      }
+      const keysReq = db.transaction("secrets").objectStore("secrets").getAllKeys();
+      keysReq.onerror = () => { db.close(); reject(keysReq.error ?? new Error("getAllKeys failed")); };
+      keysReq.onsuccess = () => {
+        const keys = keysReq.result.map(String).filter((key) => key.startsWith("imsg.pendingSend.v1:"));
+        db.close();
+        resolve(keys);
+      };
+    };
+  });
+});
 const sendEnqueues = (calls: Array<{ name: string; args: Record<string, unknown> }>) =>
   calls.filter((call) => call.name === "comma/outbox:enqueue").map((call) => String(call.args.clientKey));
 

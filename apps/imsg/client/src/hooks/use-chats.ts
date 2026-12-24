@@ -1,7 +1,7 @@
 import { useConvexConnectionState, usePaginatedQuery, useQuery } from "convex/react";
-import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Platform } from "react-native";
-import { bridgeSnapshot, readChatSnapshot, saveChatSnapshot, webStore } from "@/lib/chat-snapshot";
+import { bridgeSnapshot, getSealedChatSnapshot, saveChatSnapshot, subscribeSealedChatSnapshot } from "@/lib/chat-snapshot";
 import { agentApi } from "@/lib/agent-api";
 import { conversationToChat, withAgents, withDrafts, withTalk } from "@/lib/convex-adapters";
 import { startCopySoon } from "@/lib/copy-start";
@@ -50,8 +50,8 @@ export function useConvexChats(): { chats: ChatSummary[] | null } {
     if (!chat) summaries.current.set(row, chat = conversationToChat(row));
     return chat;
   }), [results]);
-  // Read once per mount: the snapshot bridges the gap until the live list is complete.
-  const [snapshot] = useState(() => readChatSnapshot(webStore()));
+  // Hydrated from sealed storage: bridges the gap until the live list is complete (never plaintext localStorage).
+  const snapshot = useSyncExternalStore(subscribeSealedChatSnapshot, getSealedChatSnapshot, () => null);
   useEffect(() => {
     if (status !== "Exhausted") return;
     saveChatSnapshot(chats);

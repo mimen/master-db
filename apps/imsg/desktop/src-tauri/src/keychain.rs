@@ -11,6 +11,7 @@
 //! older shell that does not expose `message_copy_key`.
 
 use std::collections::HashMap;
+#[cfg(target_os = "macos")]
 use std::ffi::{c_char, c_void, CString};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -555,11 +556,13 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     struct TempKeychainGuard {
         _dir: TempDirGuard,
         path: PathBuf,
     }
 
+    #[cfg(target_os = "macos")]
     impl TempKeychainGuard {
         fn create(password: &str) -> Self {
             let dir = TempDirGuard::new("comma-kc-test");
@@ -598,6 +601,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     impl Drop for TempKeychainGuard {
         fn drop(&mut self) {
             let _ = Command::new(SECURITY_BIN)
@@ -610,11 +614,13 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     struct LoginItemGuard {
         service: String,
         account: String,
     }
 
+    #[cfg(target_os = "macos")]
     impl Drop for LoginItemGuard {
         fn drop(&mut self) {
             let _ = Command::new(SECURITY_BIN)
@@ -653,6 +659,7 @@ mod tests {
         assert!(!is_valid_key_base64(&non_canonical));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn first_run_creates_key_and_subsequent_runs_return_same_key() {
         let kc = TempKeychainGuard::create("test-pass-1");
@@ -669,6 +676,7 @@ mod tests {
         assert_eq!(first, second);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn concurrent_first_launches_agree_on_single_key() {
         let kc = TempKeychainGuard::create("test-pass-2");
@@ -698,6 +706,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn locked_keychain_returns_error_within_timeout_and_never_overwrites() {
         let kc = TempKeychainGuard::create("test-pass-3");
@@ -742,6 +751,7 @@ mod tests {
         assert_eq!(original, after);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn missing_keychain_returns_error_without_hanging() {
         let dir = TempDirGuard::new("comma-kc-missing");
@@ -790,6 +800,19 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn non_macos_returns_unavailable_error_without_not_found_phrase() {
+        let err = get_or_create_key("Comma message copy test", "acct", None, Duration::from_secs(1))
+            .expect_err("non-macOS keychain must fail");
+        assert!(err.contains("unavailable"), "unexpected error: {err}");
+        assert!(
+            !err.to_ascii_lowercase().contains("not found"),
+            "error text must not contain 'not found': {err}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn invalid_existing_item_errors_without_overwriting() {
         let kc = TempKeychainGuard::create("test-pass-4");
@@ -872,6 +895,7 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn two_ad_hoc_builds_with_different_code_hashes_share_login_keychain_item_without_prompt() {
         let dir = TempDirGuard::new("comma-kc-codesign");

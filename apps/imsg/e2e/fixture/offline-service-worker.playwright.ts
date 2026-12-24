@@ -141,6 +141,25 @@ test("cold offline launch opens Comma with its saved list and every screen never
   const distV1 = buildProductionCopy(SHA_V1);
   const server = await startOrigin(distV1, SHA_V1, fixtureOrigin);
   const context = await browser.newContext({ serviceWorkers: "allow", viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(() => {
+    const target = window as Window & {
+      __TAURI__?: {
+        core: { invoke: (command: string) => Promise<unknown> };
+        event: { listen: () => Promise<() => void> };
+        window: { getCurrentWindow: () => { close: () => Promise<void> } };
+      };
+    };
+    target.__TAURI__ = {
+      core: {
+        invoke: async (command: string): Promise<unknown> => {
+          if (command === "message_copy_key") return "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+          throw new Error(`Command ${command} not found`);
+        },
+      },
+      event: { listen: async () => () => undefined },
+      window: { getCurrentWindow: () => ({ close: async () => undefined }) },
+    };
+  });
 
   try {
     // Online visit: ONLY open the home screen; never open Search, ⌘K, Mail, Contacts, Settings, or Details.
@@ -148,10 +167,22 @@ test("cold offline launch opens Comma with its saved list and every screen never
     await onlinePage.goto(`${server.origin}/`, { waitUntil: "load" });
     await expect(onlinePage.getByTestId("conversation-row").filter({ hasText: "Alex Rivera" }).first()).toBeVisible();
 
-    // Wait for the service worker to finish precaching the entire build.
+    // Wait for the service worker to finish precaching the entire build and for the sealed snapshot to persist.
     await expect.poll(async () => onlinePage.evaluate(async () => {
       const reg = await navigator.serviceWorker.ready;
-      return Boolean(reg.active);
+      if (!reg.active) return false;
+      if (localStorage.getItem("imsg.chatSnapshot.v1") !== null) return false;
+      return await new Promise<boolean>((resolve) => {
+        const req = indexedDB.open("comma-copy", 1);
+        req.onerror = () => resolve(false);
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("secrets")) { db.close(); resolve(false); return; }
+          const getReq = db.transaction("secrets").objectStore("secrets").get("imsg.chatSnapshot.v1");
+          getReq.onerror = () => { db.close(); resolve(false); };
+          getReq.onsuccess = () => { const ok = getReq.result instanceof Uint8Array; db.close(); resolve(ok); };
+        };
+      });
     }), { timeout: 15_000 }).toBe(true);
 
     // Verify zero /api/* entries exist in any cache bucket.
@@ -224,6 +255,25 @@ test("old saved page keeps working until Reload, then switches completely to the
   });
   const server = await startOrigin(distV1, SHA_V1, fixtureOrigin);
   const context = await browser.newContext({ serviceWorkers: "allow", viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(() => {
+    const target = window as Window & {
+      __TAURI__?: {
+        core: { invoke: (command: string) => Promise<unknown> };
+        event: { listen: () => Promise<() => void> };
+        window: { getCurrentWindow: () => { close: () => Promise<void> } };
+      };
+    };
+    target.__TAURI__ = {
+      core: {
+        invoke: async (command: string): Promise<unknown> => {
+          if (command === "message_copy_key") return "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+          throw new Error(`Command ${command} not found`);
+        },
+      },
+      event: { listen: async () => () => undefined },
+      window: { getCurrentWindow: () => ({ close: async () => undefined }) },
+    };
+  });
 
   try {
     // Tell the client its running release identity matches the served HTML meta tag (read lazily after <head> parses).
@@ -293,6 +343,25 @@ test("self-removing replacement worker clears cached shells, unregisters itself,
   const distV1 = buildProductionCopy(SHA_V1);
   const server = await startOrigin(distV1, SHA_V1, fixtureOrigin);
   const context = await browser.newContext({ serviceWorkers: "allow", viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(() => {
+    const target = window as Window & {
+      __TAURI__?: {
+        core: { invoke: (command: string) => Promise<unknown> };
+        event: { listen: () => Promise<() => void> };
+        window: { getCurrentWindow: () => { close: () => Promise<void> } };
+      };
+    };
+    target.__TAURI__ = {
+      core: {
+        invoke: async (command: string): Promise<unknown> => {
+          if (command === "message_copy_key") return "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+          throw new Error(`Command ${command} not found`);
+        },
+      },
+      event: { listen: async () => () => undefined },
+      window: { getCurrentWindow: () => ({ close: async () => undefined }) },
+    };
+  });
 
   try {
     const page = await context.newPage();

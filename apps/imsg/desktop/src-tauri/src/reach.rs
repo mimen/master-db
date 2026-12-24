@@ -30,12 +30,15 @@ pub fn classify(curl_exit: i32, http_status: u16, connected: bool) -> Reach {
 }
 
 /// NSURLErrorCancelled: normal redirects or superseded navigations must never trigger the outage page.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const NS_URL_ERROR_CANCELLED: isize = -999;
 /// WebKitErrorFrameLoadInterruptedByPolicyChange: delivered when decidePolicyForNavigationResponse
 /// cancels a 5xx response before loading comma-offline://, so ignoring it prevents a duplicate fallback.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const WEB_KIT_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE: isize = 102;
 
 /// True when a main-frame provisional navigation failure should show the outage page.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn should_fallback_nav_error(error_code: isize, failing_url: Option<&str>) -> bool {
     if error_code == NS_URL_ERROR_CANCELLED
         || error_code == WEB_KIT_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE
@@ -47,11 +50,13 @@ pub fn should_fallback_nav_error(error_code: isize, failing_url: Option<&str>) -
 
 /// True when a main-frame HTTP response from the Mini's origin indicates the server is down
 /// (e.g. Tailscale Serve 502) and no service worker served a cached shell.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn should_fallback_http_status(status: isize, response_url: Option<&str>, target_origin: &str) -> bool {
     status >= 500 && response_url.is_some_and(|url| url.starts_with(target_origin))
 }
 
 /// Origin prefix (`scheme://host[:port]`) used to scope 5xx fallback strictly to the Mini's host.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn origin_prefix(target: &Url) -> String {
     let mut origin = format!("{}://{}", target.scheme(), target.host_str().unwrap_or_default());
     if let Some(port) = target.port() {
@@ -109,6 +114,7 @@ fn explain(reach: &Reach) -> (&'static str, String) {
 pub const SCHEME: &str = "comma-offline";
 const RETRY_SECONDS: u64 = 5;
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn fallback_url() -> String {
     format!("{SCHEME}://localhost/")
 }
