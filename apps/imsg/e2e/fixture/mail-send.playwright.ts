@@ -40,14 +40,14 @@ function enqueued(page: import("@playwright/test").Page): Payload[] {
 test("mail-send: a half-written reply waits in its thread while another one is read", async ({ desk }) => {
   const page = desk.page;
   const reader = await openThread(desk);
-  await reader.getByRole("button", { name: "Reply all to the message from Sam Lee", exact: true }).or(reader.getByRole("button", { name: "Reply to the message from Sam Lee", exact: true })).first().click();
+  await reader.getByRole("button", { name: "Reply to the message from Sam Lee", exact: true }).click();
   const composer = page.getByTestId("email-composer");
   await composer.getByRole("tab", { name: "Reply all" }).click();
   await expect.poll(() => chips(composer, "Cc")).toEqual(["Dana Ortiz"]);
   await composer.getByLabel("Message").fill("Half of a long answer");
 
-  const others = page.getByRole("button", { name: "Pat Moreno, Booking inquiry" });
-  await others.click();
+  await page.getByRole("button", { name: "2 more in All inbox" }).click();
+  await page.getByRole("button", { name: "Pat Moreno, Booking inquiry" }).click();
   await expect(reader.getByText("Load-in for Saturday")).toHaveCount(0);
   await page.getByRole("button", { name: THREAD }).click();
   await expect(page.getByTestId("email-composer").getByLabel("Message")).toHaveValue("Half of a long answer");
