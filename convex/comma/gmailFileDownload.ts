@@ -31,10 +31,20 @@ export const downloadFiles = internalAction({
   args: { accountId: v.id("comma_accounts"), messageId: v.string(), parts: v.array(part), attempt: v.optional(v.number()), rateLimits: v.optional(v.number()) },
   returns: v.null(),
   handler: async (ctx, { accountId, messageId, parts, attempt = 0, rateLimits = 0 }) => {
-    const token = await ctx.runAction(internal.comma.gmailFiles.getAccessToken, { accountId }).catch((error: unknown) => {
+    let token: string | null;
+    try {
+      token = await ctx.runAction(internal.comma.gmailFiles.getAccessToken, { accountId });
+    } catch (error) {
+      const wait = FILE_RETRY_MS[attempt];
+      if (wait !== undefined) {
+        await ctx.scheduler.runAfter(wait, internal.comma.gmailFileDownload.downloadFiles, {
+          accountId, messageId, parts, attempt: attempt + 1, rateLimits,
+        });
+        return null;
+      }
       console.warn(`gmail files: no token for ${messageId}, its parts stay tiles`, error);
       return null;
-    });
+    }
     if (!token) return null;
     const path = `${GMAIL_API}/messages/${encodeURIComponent(messageId)}`;
     let payload: Part | undefined;
