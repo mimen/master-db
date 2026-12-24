@@ -29,11 +29,12 @@ export function resetGoogleCertsCache(): void {
 
 async function googleKey(kid: string): Promise<Jwk | undefined> {
   const now = Date.now();
-  const fresh = certs && now - certs.fetchedAt < CERTS_TTL_MS ? certs : null;
+  const age = certs ? now - certs.fetchedAt : Infinity;
+  const fresh = certs && age >= 0 && age < CERTS_TTL_MS ? certs : null;
   const cached = fresh?.keys.find((key) => key.kid === kid);
   if (cached) return cached;
   // A kid not in the cache may be a key Google rotated in since; refresh at most once per cooldown window.
-  if (certs && now - certs.fetchedAt < CERTS_REFRESH_COOLDOWN_MS) return undefined;
+  if (certs && age >= 0 && age < CERTS_REFRESH_COOLDOWN_MS) return undefined;
   const response = await fetch(GOOGLE_CERTS);
   if (!response.ok) return undefined;
   certs = { keys: ((await response.json()) as { keys: Jwk[] }).keys, fetchedAt: now };

@@ -11,6 +11,7 @@ import { normalizeModules } from "../test-utils.vitest";
 import { ALIAS, FakeGmail, MAILBOX, PUSH_TOPIC, pushBody, stubGmailEnv, type FakeMail } from "./fakeGmail.vitest";
 import { decodeGmailAttachment } from "./gmailFileDownload";
 import { parseGmailMessage, type RawGmailMessage } from "./gmailMessage";
+import { resetGoogleCertsCache } from "./gmailPush";
 import { GMAIL_SCOPES } from "./googleAuth";
 
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
@@ -24,6 +25,7 @@ beforeEach(() => {
   google = new FakeGmail().install();
 });
 afterEach(() => {
+  resetGoogleCertsCache();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
