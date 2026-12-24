@@ -203,10 +203,13 @@ async function expectSame(w: World, copy: DeviceCopy) {
       { ask: "conversation", conversationId }, { ask: "messages", conversationId, count: 100_000 }, { ask: "messages", conversationId, count: 3 },
       { ask: "window", conversationId, around: NOW + 40_000 },
     ])];
+  // Convex can't tell that a full page was the last one. The copy can, and then already adds a thread's root, which the
+  // server gives with its next, empty page. So of a short page only the rows it was asked for are compared.
+  const page = (question: Question, value: unknown) => question.ask === "messages" && question.count === 3
+    ? (seen(value) as { rows: unknown[] }).rows.slice(0, 3) : seen(value);
   for (const question of questions) {
     const [answer, truth] = [await copy.ask(question), await serverSays(w, question)];
-    expect({ question, complete: answer.complete, value: question.ask === "messages" && question.count === 3 ? (seen(answer.value) as { rows: unknown }).rows : seen(answer.value) })
-      .toEqual({ question, complete: true, value: question.ask === "messages" && question.count === 3 ? (seen(truth) as { rows: unknown }).rows : seen(truth) });
+    expect({ question, complete: answer.complete, value: page(question, answer.value) }).toEqual({ question, complete: true, value: page(question, truth) });
   }
   const texts = await w.t.run(async (ctx) => (await ctx.db.query("comma_messages").collect())
     .filter((row) => !row.retracted && !row.isTapback && !row.imessage?.isAssociatedMessage && /o/i.test(row.text)).map((row) => row._id as string).sort());
@@ -221,6 +224,7 @@ function life({ t, me }: World, random: () => number) {
   const chats: { key: string; guids: string[]; id: Id<"comma_conversations">; people: string[]; group: boolean }[] = [];
   const sent: { guid: string; chat: (typeof chats)[number]; version: number; at: number; fromMe: boolean; text: string }[] = [];
   let clock = 0;
+  let moves = 0;
   const chatInput = (chat: Pick<(typeof chats)[number], "key" | "guids" | "people" | "group">) => ({
     conversationKey: chat.key, chats: chat.guids.map((chatGuid) => ({ chatGuid, lastMessageAt: NOW })), displayName: chat.group ? "Group" : chat.people[0]!, rawDisplayName: "",
     isGroup: chat.group, participants: chat.people.map((address) => ({ address, name: null })), isSpam: false, hasGroupPhoto: false, lastMessageAt: NOW,
@@ -298,6 +302,25 @@ function life({ t, me }: World, random: () => number) {
         }
       }
     },
+    /** Slack reads arrive in any order, so a message can be stored in its channel and belong in a thread, or the other way round. */
+    async slack() {
+      const accountId = await t.run(async (ctx) => (await ctx.db.query("comma_accounts").collect()).find((row) => row.platform === "slack")?._id
+        ?? await ctx.db.insert("comma_accounts", { platform: "slack", externalId: "T1", label: "Slack", selfHandles: ["slack:U0ME"], health: "ok", createdAt: 1 }));
+      const homes = async () => new Map((await t.run(async (ctx) => await ctx.db.query("comma_messages").collect())).filter((row) => row.platform === "slack").map((row) => [row.guid, row.conversationId]));
+      const before = await homes();
+      const at = (n: number) => `${Math.floor(NOW / 1000) + n}.000000`;
+      const said = (ts: string, threadTs?: string) => ({ ts, user: pick(["U0SAM", "U0ME"]), text: `${pick(words)} slack`, ...(threadTs ? { threadTs } : {}),
+        ...(random() < 0.3 ? { editedTs: at(100 + Math.floor(random() * 1_000)) } : {}) });
+      const root = at(Math.floor(random() * 2));
+      const reply = said(at(10 + Math.floor(random() * 4)), random() < 0.6 ? root : undefined);
+      const inThread = random() < 0.5;
+      await t.mutation(internal.comma.slackSync.ingestBatch, { accountId, users: [{ id: "U0SAM", name: "Sam" }], conversations: [{
+        ref: inThread ? { type: "thread", channel: "C0A", threadTs: root } : { type: "channel", channel: "C0A" }, name: "bookings",
+        messages: [...(random() < 0.5 ? [said(root, random() < 0.5 ? root : undefined)] : []), reply],
+      }] });
+      const now = await homes();
+      moves += [...before].filter(([guid, home]) => now.get(guid) !== home).length;
+    },
     async mail() {
       const accountId = await t.run(async (ctx) => (await ctx.db.query("comma_accounts").collect()).find((row) => row.platform === "gmail")?._id
         ?? await ctx.db.insert("comma_accounts", { platform: "gmail", externalId: SELF, label: "Mail", selfHandles: ["me@example.test"], health: "ok", createdAt: 1 }));
@@ -310,10 +333,10 @@ function life({ t, me }: World, random: () => number) {
     },
   };
   const names = Object.keys(does) as (keyof typeof does)[];
-  const weights: Partial<Record<keyof typeof does, number>> = { message: 6, react: 3, edit: 2, mail: 2 };
+  const weights: Partial<Record<keyof typeof does, number>> = { message: 6, react: 3, edit: 2, mail: 2, slack: 4 };
   const bag = names.flatMap((name) => Array.from({ length: weights[name] ?? 1 }, () => name));
   const done: Partial<Record<keyof typeof does, number>> = {};
-  return { done, chats, sent, does, step: async () => { const name = pick(bag); done[name] = (done[name] ?? 0) + 1; await does[name](); } };
+  return { done, chats, sent, does, moved: () => moves, step: async () => { const name = pick(bag); done[name] = (done[name] ?? 0) + 1; await does[name](); } };
 }
 
 /** Everything a window shows as complete must be a moment the server was in, and time in it never runs backwards. */
@@ -350,7 +373,7 @@ describe("the device copy ends where the server is", () => {
     for (let seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
       const random = rng(seed);
       const w = world(random);
-      const { step, done: did, chats } = life(w, random);
+      const { step, done: did, chats, moved } = life(w, random);
       for (let i = 0; i < 6; i++) await step();
       if (!chats.length) { await step(); }
       for (const chat of chats.slice(0, 2)) w.tracked.push({ ask: "messages", conversationId: chat.id, count: 100_000 });
@@ -406,11 +429,12 @@ describe("the device copy ends where the server is", () => {
         throw error;
       }
       done.misfiled = (done.misfiled ?? 0) + w.misfiled.count;
+      done.moved = (done.moved ?? 0) + moved();
       for (const [name, count] of Object.entries(did)) done[name] = (done[name] ?? 0) + count;
     }
     if (process.env.COPY_SAY) console.log(JSON.stringify(done));
     // A history that never did something proves nothing about it.
-    if (HISTORIES >= 25) for (const name of ["message", "edit", "unsend", "react", "attach", "rename", "settle", "merge", "remove", "mail"]) expect(done[name] ?? 0, name).toBeGreaterThan(0);
+    if (HISTORIES >= 25) for (const name of ["message", "edit", "unsend", "react", "attach", "rename", "settle", "merge", "remove", "mail", "slack", "moved"]) expect(done[name] ?? 0, name).toBeGreaterThan(0);
   }, 600_000);
 
   test("a device whose access was taken away keeps nothing, and one that is only offline keeps everything", async () => {
