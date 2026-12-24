@@ -35,6 +35,7 @@ const DENIED_EVERY_MS = 60_000;
 
 const FOLLOW = "comma/copy:follow";
 const FILL = "comma/copy:fill";
+const STORES = ["meta", "rows", "messages", "html"] as const;
 /** Signed file addresses, kept like a table of their own. */
 const URLS = "urls";
 type StoredTable = LocalTable | typeof URLS;
@@ -418,6 +419,7 @@ class Copy implements DeviceCopy {
   /** The first fill: note the place, read every table, then catch up from that place before calling it filled. */
   private async fill(): Promise<void> {
     if (!this.meta) {
+      await this.sweep();
       const start = await this.read<Followed>(FOLLOW, {});
       const meta: Meta = { format: FORMAT, version: start.version, place: start.place, filled: false, fill: { table: 0, cursor: null }, rows: [], counts: [] };
       await this.commit([], meta);
@@ -461,6 +463,18 @@ class Copy implements DeviceCopy {
     if (!all) throw new Damaged();
     await this.apply(all.changes, all.urls, { ...meta, place: all.place, filled: true });
     this.filling = false;
+  }
+
+  /**
+   * Removes what no place accounts for: what an older format stored, or an erase that was cut short. A fill would write
+   * over only some of it, and a device that lost access never fills, so this asks the server nothing.
+   */
+  private async sweep(): Promise<void> {
+    const left = await Promise.all(STORES.map(async (store) => (await this.deps.storage.entries(store)).map(([key]): StoredWrite => ({ store, key, value: null }))));
+    if (left.every((some) => some.length === 0)) return;
+    // Another window may have begun a copy of its own meanwhile, and that one stays.
+    if (!await this.deps.storage.commit(left.flat(), { store: "meta", key: "meta", value: this.metaBytes })) throw new Replaced();
+    this.metaBytes = null;
   }
 
   /** Throws the copy away. Whoever asks next fills it again. */

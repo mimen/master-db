@@ -515,6 +515,80 @@ describe("the device copy ends where the server is", () => {
     other.stop();
   }, 30_000);
 
+  test("records an older format or a lost place left behind are removed, with no connection", async () => {
+    const w = world(rng(34));
+    const { step, does, chats } = life(w, rng(34));
+    for (let i = 0; i < 20; i++) await step();
+    const stored = disk();
+    const net = w.connect();
+    const first = await start(w, stored.open().storage, net.server);
+    await net.push();
+    await quiet(first);
+    first.stop();
+    const whole = new Map(stored.data);
+    const meta = JSON.parse(new TextDecoder().decode(whole.get("meta\nmeta"))) as { format: number };
+    const keep = "secrets\nthe device's own login";
+    const erased = async (what: string) => {
+      stored.data.set(keep, new Uint8Array([1]));
+      const offline = w.connect();
+      offline.up = false;
+      const copy = await start(w, stored.open().storage, offline.server);
+      await tick(50);
+      expect({ what, left: [...stored.data.keys()] }).toEqual({ what, left: [keep] });
+      copy.stop();
+      stored.data.clear();
+      for (const [key, value] of whole) stored.data.set(key, value);
+    };
+    stored.data.set("meta\nmeta", new TextEncoder().encode(JSON.stringify({ ...meta, format: meta.format - 1 })));
+    await erased("an older format");
+    stored.data.delete("meta\nmeta");
+    await erased("a lost place");
+
+    // And a conversation deleted since is not on the disk once the copy has filled again.
+    stored.data.delete("meta\nmeta");
+    while (chats.length < 3) await does.chat();
+    await does.remove();
+    const online = w.connect();
+    const copy = await start(w, stored.open().storage, online.server);
+    await online.push();
+    await quiet(copy);
+    await expectSame(w, copy);
+    const homes = await w.t.run(async (ctx) => (await ctx.db.query("comma_messages").collect()).map((row) => row.conversationId as string));
+    expect([...stored.data.keys()].filter((key) => key.startsWith("messages\n")).map((key) => key.slice("messages\n".length)).sort()).toEqual([...new Set(homes)].sort());
+    copy.stop();
+  }, 30_000);
+
+  test("an erase cut short is finished when Comma starts again", async () => {
+    // The iPhone removes a copy file by file, in whatever order the folder lists them.
+    for (const first of ["meta", "messages"]) {
+      const w = world(rng(35));
+      const { step } = life(w, rng(35));
+      for (let i = 0; i < 20; i++) await step();
+      const stored = disk();
+      const { storage } = stored.open();
+      const net = w.connect();
+      let erasing = false;
+      const copy = await start(w, { ...storage, clear: async () => {
+        erasing = true;
+        for (const key of [...stored.data.keys()]) if (key.startsWith(`${first}\n`)) stored.data.delete(key);
+        await new Promise(() => {});
+      } }, net.server);
+      await net.push();
+      await quiet(copy);
+      net.denied = true;
+      for (let i = 0; i < 20 && !erasing; i++) { await net.push(); await tick(50); }
+      expect(erasing).toBe(true);
+      copy.stop();
+      expect(stored.data.size).toBeGreaterThan(0);
+      const later = w.connect();
+      later.up = false;
+      const again = await start(w, stored.open().storage, later.server);
+      await tick(50);
+      expect({ first, left: stored.data.size }).toEqual({ first, left: 0 });
+      again.stop();
+    }
+  }, 30_000);
+
   test("a sign-in refused a few times in a moment, as while it renews, erases nothing", async () => {
     const w = world(rng(5));
     const { step } = life(w, rng(5));
