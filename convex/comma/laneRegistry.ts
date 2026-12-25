@@ -4,6 +4,7 @@ import type { CommandResult, CommaOutboxLane, CommaPlatform } from "../schema/co
 
 import { applyGmailFailure, applyGmailResult, checkUnknownGmailSend, executeGmail } from "./gmailLane";
 import { applyIMessageResult } from "./imessageResults";
+import { landLostImessage } from "./pendingSends";
 import { applySlackResult, checkUnknownSend, executeSlack } from "./slackLane";
 
 type OutboxRow = Doc<"comma_outbox">;
@@ -30,7 +31,7 @@ export type LaneSpec = {
 } & ({ executor: "pull" } | { executor: "convex"; execute: (ctx: ActionCtx, row: OutboxRow) => Promise<CommandResult> });
 
 export const PLATFORM_LANES: Record<CommaPlatform, LaneSpec> = {
-  imessage: { lane: "imessage", executor: "pull", onResult: applyIMessageResult },
+  imessage: { lane: "imessage", executor: "pull", onResult: applyIMessageResult, onUnknown: landLostImessage },
   slack: { lane: "slack", executor: "convex", execute: executeSlack, onResult: applySlackResult, onUnknown: checkUnknownSend },
   gmail: { lane: "gmail", executor: "convex", execute: executeGmail, onResult: applyGmailResult, onFailed: applyGmailFailure, onUnknown: checkUnknownGmailSend },
 };

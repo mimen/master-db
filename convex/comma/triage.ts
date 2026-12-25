@@ -178,6 +178,24 @@ export async function carryTempAnchor(ctx: MutationCtx, conversationId: Conversa
   for (const event of await eventsFor(ctx, conversationId, tempGuid).collect()) await ctx.db.patch(event._id, { messageGuid: realGuid });
 }
 
+/**
+ * A settle outlives the message it was made on. When that one is unsent or deleted, the older message that becomes the
+ * last one was settled too, so it takes the settle and its clear. Not when the user takes back their own answer: what it
+ * answered is owed again. A channel thread is settled on its mention instead.
+ */
+export async function carryRetractedAnchor(ctx: MutationCtx, conversation: Doc<"comma_conversations">, newest: Doc<"comma_messages">): Promise<void> {
+  const gone = conversation.lastMessage?.guid;
+  if (!gone || gone === newest.guid || newest.sendState || conversation.slack?.inChannel) return;
+  const row = await stateOf(ctx, conversation._id);
+  if (row?.dismissedUnrespondedGuid !== gone && row?.dismissedWaitingGuid !== gone) return;
+  const message = await findMessage(ctx, scopeOf(conversation), gone);
+  if (!message?.retracted || newest.dateCreated > message.dateCreated || (message.isFromMe && !newest.isFromMe)) return;
+  await writeState(ctx, conversation._id, newest.isFromMe ? { dismissedWaitingGuid: newest.guid } : { dismissedUnrespondedGuid: newest.guid });
+  // One clear per message: an older message that already has its own keeps it.
+  if (await eventsFor(ctx, conversation._id, newest.guid).first()) return;
+  for (const event of await eventsFor(ctx, conversation._id, gone).collect()) await ctx.db.patch(event._id, { messageGuid: newest.guid });
+}
+
 type Ingested = Pick<Doc<"comma_messages">, "conversationId" | "guid" | "dateCreated" | "isFromMe">;
 
 /** How many rows a neighbour search reads past tapbacks, group events, unsent messages and temps before it gives up. */

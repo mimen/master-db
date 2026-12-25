@@ -4,13 +4,13 @@ import { NOT_SENT_AFTER_MS, NOT_SENT_ERROR, isPendingGuid, pendingGuid } from ".
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
-import type { CommaPendingSendState } from "../schema/comma/validators";
+import type { CommandResult, CommaPendingSendState } from "../schema/comma/validators";
 
 import { internalMutation, mutation } from "./changeLog";
 import { findMessage } from "./conversationLookup";
 import { beingChecked, enqueueCommand, EXPIRING_KINDS, STILL_CHECKING } from "./enqueue";
 import { FLAT_MESSAGE_UNSET, isPreviewable, messageImessage, scopeOf } from "./messageShape";
-import { carryTempAnchor, refreshMentionAnchor } from "./triage";
+import { carryRetractedAnchor, carryTempAnchor, refreshMentionAnchor } from "./triage";
 
 /**
  * The lifecycle of a message the user sent that has not landed yet, for any platform. Its pending row in
@@ -120,6 +120,7 @@ export async function refreshLastMessage(ctx: MutationCtx, conversationId: Id<"c
     if (stale) await ctx.db.patch(conversationId, { lastMessage: undefined });
     return;
   }
+  await carryRetractedAnchor(ctx, conversation, newest);
   await ctx.db.patch(conversationId, {
     lastMessage: {
       guid: newest.guid,
@@ -148,6 +149,61 @@ export async function landEcho(ctx: MutationCtx, message: Pick<Doc<"comma_messag
   }
   await ctx.db.delete(pending._id);
   await refreshLastMessage(ctx, pending.conversationId);
+}
+
+/** How far before its enqueue a send's copy may be dated, for clock skew between Convex and the Mac. */
+const SKEW_MS = 15_000;
+/** How long after the Mini took a send Messages may date its copy. The same words written later are another message. */
+const LATE_MS = 60_000;
+/** The last moment a send's copy can carry. The Mini takes it before it expires, however long the outcome then stays lost. */
+const copyBy = (row: Doc<"comma_outbox">) => Math.min(row.updatedAt, row.createdAt + NOT_SENT_AFTER_MS) + LATE_MS;
+
+/** The Mini's receipt for a send, from the copy it reported. The app that sent it is waiting for one and calls anything less a failure. */
+function receiptOf(copy: Doc<"comma_messages">, clientKey: string): CommandResult | undefined {
+  const imessage = messageImessage(copy);
+  if (!imessage) return undefined;
+  return { kind: "send", message: {
+    guid: copy.guid, chatGuid: imessage.chatGuid, text: copy.text, dateCreated: copy.dateCreated, dateRead: null, dateDelivered: copy.dateDelivered ?? null,
+    isFromMe: true, service: imessage.service, sender: null, attachments: [], mentions: copy.mentions, special: null, sendEffect: imessage.sendEffect ?? null, reactions: [],
+    replyToGuid: copy.replyToGuid ?? null, replyToPreview: null, replyToFromMe: null, isGroupEvent: false, error: 0, edited: copy.edited, retracted: false, clientKey,
+  } };
+}
+
+/**
+ * An iMessage send whose outcome is unknown lands on the copy the Mac reports. That copy carries the send's key only
+ * when the Mini hears it arrive, so one read after a restart is known by its words: the first the user sent about then
+ * that no other send owns. It takes the key, so the app that sent it drops its own failed bubble.
+ */
+export async function landLostImessage(ctx: MutationCtx, { clientKey }: Pick<Doc<"comma_outbox">, "clientKey">): Promise<void> {
+  const row = await sendRow(ctx, clientKey);
+  if (row?.status !== "unknown" || row.payload.kind !== "send" || !row.conversationId) return;
+  const text = row.payload.text.trim();
+  const around = ctx.db.query("comma_messages").withIndex("by_conversation_date", (q) => q.eq("conversationId", row.conversationId!)
+    .gte("dateCreated", row.createdAt - SKEW_MS).lte("dateCreated", copyBy(row)));
+  for await (const message of around) {
+    if (!isUnkeyedCopy(message) && message.clientKey !== clientKey) continue;
+    if (message.sendState || message.text.trim() !== text) continue;
+    const owner = message.clientKey ?? (await ctx.db.query("comma_outbox").withIndex("by_resultGuid", (q) => q.eq("resultGuid", message.guid)).first())?.clientKey;
+    if (owner && owner !== clientKey) continue;
+    await ctx.db.patch(row._id, { status: "sent", error: undefined, resultGuid: message.guid, result: receiptOf(message, clientKey), updatedAt: Date.now() });
+    if (!message.clientKey) await ctx.db.patch(message._id, { clientKey });
+    await completePendingSend(ctx, clientKey, "sent", message.guid);
+    return;
+  }
+}
+
+type Copy = Pick<Doc<"comma_messages">, "conversationId" | "dateCreated" | "isFromMe" | "clientKey" | "sendState" | "retracted" | "isGroupEvent" | "text" | "imessage">;
+const isUnkeyedCopy = (message: Copy): boolean => message.isFromMe && !message.clientKey && isPreviewable(message) && !message.imessage?.error;
+
+/** A message of the user's the Mac reports without a key: a send in its conversation whose outcome is unknown may be it. */
+export async function landUnkeyedCopy(ctx: MutationCtx, message: Copy): Promise<void> {
+  if (!isUnkeyedCopy(message)) return;
+  const at = message.dateCreated;
+  const unknown = await ctx.db.query("comma_outbox").withIndex("by_status_createdAt", (q) => q.eq("status", "unknown").gte("createdAt", at - NOT_SENT_AFTER_MS - LATE_MS).lte("createdAt", at + SKEW_MS)).take(100);
+  for (const row of unknown) {
+    if (row.payload.kind !== "send" || row.lane !== "imessage" || row.conversationId !== message.conversationId) continue;
+    if (row.payload.text.trim() === message.text.trim()) await landLostImessage(ctx, row);
+  }
 }
 
 /** The pending row of the newest send the executor has not finished. */

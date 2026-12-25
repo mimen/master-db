@@ -11,7 +11,7 @@ import { gmail } from "./conversationIdentity";
 import { findByKey } from "./conversationLookup";
 import { EMAIL_FILES_LIMIT, MAX_EMAIL_FILES_BYTES } from "./enqueue";
 import { GMAIL_API, GMAIL_UPLOAD, googleApi, GoogleApiError } from "./gmailApi";
-import { parseAddresses, parseGmailMessage, type EmailAddress, type RawGmailMessage } from "./gmailMessage";
+import { parseAddresses, parseGmailMessage, TEXT_LIMIT, type EmailAddress, type RawGmailMessage } from "./gmailMessage";
 import { gmailAccount, insertGmailMessages, writeGmailThread } from "./gmailSync";
 import { gmailToken } from "./googleAuth";
 import { NotSentError } from "./laneRegistry";
@@ -362,7 +362,28 @@ export async function checkUnknownGmailSend(ctx: MutationCtx, row: OutboxRow): P
 
 const readFull = async <T>(token: string, path: string) => await googleApi<T>(`${GMAIL_API}/${path}?format=full`, { token });
 
-/** Sent messages that could be the send: its own Message-ID first, then for a reply one in its thread with the same subject and text. */
+/** Sent mail read when a send can't be found by its own id or thread, newest first. Few emails go out in the two minutes a check waits. */
+const SENT_PAGE = 20;
+/** Full reads at once, so a check stays under Gmail's rate limit. */
+const READS_AT_ONCE = 5;
+
+/** Whether an email Gmail holds has the text Comma sent. A stored text stops at a limit, so a long one matches on what is left of it. */
+function sameText(message: GmailMessageValue, sent: string): boolean {
+  const plain = (text: string) => text.replace(/\r\n/g, "\n").trim();
+  const held = plain(message.text);
+  return held === plain(sent) || (message.text.length >= TEXT_LIMIT - 1 && plain(sent).startsWith(held));
+}
+
+/** The names of an email's files, as they compare once a mail header has carried them. */
+const fileNames = (files: readonly { filename: string }[] = []) => files.map(({ filename }) => filename.normalize("NFC").replace(/[^\p{L}\p{N}.]+/gu, " ").trim()).sort().join("\n");
+
+const recipients = (...lists: EmailAddress[][]) => [...new Set(lists.flat().map(({ address }) => address.toLowerCase()))].sort().join(" ");
+
+/**
+ * Sent messages that could be the send: its own Message-ID first, then for a reply one in its thread with the same subject
+ * text and files. Gmail gives sent mail its own Message-ID, so a new email is then looked for in Sent the same way, by its
+ * recipients too. A reply isn't: another thread can hold the same words to the same people.
+ */
 async function candidates(ctx: ActionCtx, row: OutboxRow, accountId: Id<"comma_accounts">): Promise<GmailMessageValue[]> {
   const token = await gmailToken(ctx, accountId);
   const handles = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
@@ -374,15 +395,29 @@ async function candidates(ctx: ActionCtx, row: OutboxRow, accountId: Id<"comma_a
     const listed = await googleApi<{ messages?: { id: string }[] }>(`${GMAIL_API}/messages?${new URLSearchParams({ q })}`, { token });
     for (const { id } of listed.messages ?? []) matchedIds.add(id);
   }
-  const byId = await Promise.all([...matchedIds].map(async (id) => parseGmailMessage(await readFull<RawGmailMessage>(token, `messages/${encodeURIComponent(id)}`))));
-  if (byId.length) return byId.map((message) => ({ ...message, bulk: false }));
-  // A new email has no thread to look in, so only its Message-ID finds it.
-  if (row.payload.kind !== "send" || row.route?.platform !== "gmail") return [];
-  const { text, email } = row.payload;
-  const thread = (await readFull<RawThread>(token, `threads/${encodeURIComponent(row.route.threadId)}`)).messages ?? [];
-  return thread.map(parseGmailMessage).filter((message) => message.labelIds.includes("SENT") && message.internalDate >= row.createdAt - SKEW_MS &&
-    message.subject === email?.subject.trim() && message.text.trim() === text.trim())
-    .sort((a, b) => a.internalDate - b.internalDate).map((message) => ({ ...message, bulk: false }));
+  const byId = await Promise.all([...matchedIds].map(async (id) => parseGmailMessage(await readFull<RawGmailMessage>(token, `messages/${encodeURIComponent(id)}`), { sent: true })));
+  if (byId.length) return byId;
+  const { payload, route } = row;
+  if ((payload.kind !== "send" && payload.kind !== "sendEmail") || !payload.email) return [];
+  const { text, email } = payload;
+  const since = row.createdAt - SKEW_MS;
+  const matching = (raws: RawGmailMessage[]) => raws.map((raw) => parseGmailMessage(raw, { sent: true })).filter((message) => message.labelIds.includes("SENT") && message.internalDate >= since &&
+    message.subject === email.subject.trim() && sameText(message, text) && fileNames(message.attachments) === fileNames(email.attachments))
+    .sort((a, b) => a.internalDate - b.internalDate);
+  if (payload.kind === "send") {
+    return route?.platform === "gmail" ? matching((await readFull<RawThread>(token, `threads/${encodeURIComponent(route.threadId)}`)).messages ?? []) : [];
+  }
+  const listed = await googleApi<{ messages?: { id: string }[] }>(
+    `${GMAIL_API}/messages?${new URLSearchParams({ q: `in:sent after:${Math.floor(since / 1000)}`, maxResults: String(SENT_PAGE) })}`, { token });
+  const ids = (listed.messages ?? []).map(({ id }) => id);
+  const sentSince: RawGmailMessage[] = [];
+  for (let at = 0; at < ids.length; at += READS_AT_ONCE) {
+    // One unreadable message must not hide the send among the others.
+    const reads = await Promise.allSettled(ids.slice(at, at + READS_AT_ONCE).map((id) => readFull<RawGmailMessage>(token, `messages/${encodeURIComponent(id)}`)));
+    sentSince.push(...reads.flatMap((read) => read.status === "fulfilled" ? [read.value] : []));
+  }
+  const to = recipients(parseAddresses(email.to.join(", ")), parseAddresses(email.cc.join(", ")));
+  return matching(sentSince).filter((message) => recipients(message.to, message.cc) === to);
 }
 
 export const findSend = internalAction({

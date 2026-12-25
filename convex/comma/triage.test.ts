@@ -36,12 +36,12 @@ async function setup() {
 }
 
 function ingest(t: T, c: ConversationId,
-  ...messages: { guid: string; at: number; fromMe: boolean; clientKey?: string; retracted?: boolean; groupEvent?: boolean }[]) {
+  ...messages: { guid: string; at: number; fromMe: boolean; clientKey?: string; retracted?: boolean; groupEvent?: boolean; version?: number }[]) {
   return t.mutation(internal.comma.internal.upsertMessages, {
-    messages: messages.map(({ guid, at, fromMe, clientKey, retracted = false, groupEvent = false }) => ({
+    messages: messages.map(({ guid, at, fromMe, clientKey, retracted = false, groupEvent = false, version = 1 }) => ({
       guid, conversationId: c, chatGuid: CHAT, dateCreated: at, isFromMe: fromMe, text: groupEvent ? "" : guid, service: "iMessage" as const,
       error: 0, edited: false, retracted, isTapback: false, reactions: [], isGroupEvent: groupEvent, mentions: [],
-      attachmentGuids: [], ...(clientKey ? { clientKey } : {}), sourceVersion: 1,
+      attachmentGuids: [], ...(clientKey ? { clientKey } : {}), sourceVersion: version,
     })),
   });
 }
@@ -90,6 +90,46 @@ describe("settle", () => {
     expect(conversation.lastMessage?.guid).toBe("in-1");
     expect(conversation.flags.unresponded).toBe(false);
     expect(await t.action(internal.comma.migrations.runGroupEventPreviewsBackfill, { dryRun: false })).toEqual({ scanned: 1, changed: 0 });
+  });
+
+  test("outlives the message it was made on when that one is unsent, and its clear moves with it", async () => {
+    const { t, as, c } = await setup();
+    await ingest(t, c, { guid: "in-1", at: 10, fromMe: false }, { guid: "in-2", at: 20, fromMe: false });
+    await as.mutation(api.comma.triage.settle, { conversationId: c, anchor: "in-2" });
+    await ingest(t, c, { guid: "in-2", at: 20, fromMe: false, retracted: true, version: 2 });
+    const conversation = await row(as, c);
+    expect(conversation.lastMessage?.guid).toBe("in-1");
+    expect(conversation.flags).toMatchObject({ unresponded: false, waiting: false });
+    expect(await events(t)).toEqual([expect.objectContaining({ messageGuid: "in-1", reason: "dismiss" })]);
+    // A new message still needs an answer, and unsettling takes the clear back.
+    await as.mutation(api.comma.triage.unsettle, { conversationId: c });
+    expect((await row(as, c)).flags.unresponded).toBe(true);
+    expect(await events(t)).toEqual([]);
+  });
+
+  test("moves back onto Milad's own message when the reply after it is unsent", async () => {
+    const { t, as, c } = await setup();
+    await ingest(t, c, { guid: "out-1", at: 10, fromMe: true }, { guid: "in-2", at: 20, fromMe: false });
+    await as.mutation(api.comma.triage.settle, { conversationId: c, anchor: "in-2" });
+    await ingest(t, c, { guid: "in-2", at: 20, fromMe: false, retracted: true, version: 2 });
+    expect((await row(as, c)).flags).toMatchObject({ unresponded: false, waiting: false });
+  });
+
+  test("taking back Milad's own answer leaves the question owed again", async () => {
+    const { t, as, c } = await setup();
+    await ingest(t, c, { guid: "in-1", at: 10, fromMe: false }, { guid: "out-2", at: 20, fromMe: true });
+    await as.mutation(api.comma.triage.settle, { conversationId: c, anchor: "out-2" });
+    await ingest(t, c, { guid: "out-2", at: 20, fromMe: true, retracted: true, version: 2 });
+    expect((await row(as, c)).flags.unresponded).toBe(true);
+  });
+
+  test("an unsent message nobody settled leaves the one before it owed", async () => {
+    const { t, as, c } = await setup();
+    await ingest(t, c, { guid: "in-1", at: 10, fromMe: false });
+    await as.mutation(api.comma.triage.settle, { conversationId: c, anchor: "in-1" });
+    await ingest(t, c, { guid: "in-2", at: 20, fromMe: false }, { guid: "in-3", at: 30, fromMe: false });
+    await ingest(t, c, { guid: "in-3", at: 30, fromMe: false, retracted: true, version: 2 });
+    expect((await row(as, c)).flags.unresponded).toBe(true);
   });
 
   test("clears Waiting on an outbound last message", async () => {

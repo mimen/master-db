@@ -324,7 +324,7 @@ describe("archive in both directions, from Gmail", () => {
     expect(sam.gmail!.inInbox).toBe(false);
 
     await t.mutation(internal.comma.gmailSync.ingestThread, { accountId: account._id, threadId: "t-sam", historyId: before.historyId, quiet: false,
-      messages: before.messages.map(parseGmailMessage) });
+      messages: before.messages.map((raw) => parseGmailMessage(raw)) });
     expect((await thread(t, "t-sam"))!.gmail!.inInbox).toBe(false);
     expect((await stateOf(t, sam._id))?.dismissedUnrespondedGuid).toBe("m1");
   });

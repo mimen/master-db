@@ -46,6 +46,21 @@ describe("newContent", () => {
     expect(newContent("Sure\n-- \nSam Lee\nAUF")).toBe("Sure");
     expect(newContent("See you\n\nSent from my iPhone")).toBe("See you");
   });
+
+  test("keeps answers written between the quoted lines, without the lines", () => {
+    expect(newContent("Answers below:\n\nOn Fri, Nov 6, 2026 at 9:00 AM Milad <m@x.co> wrote:\n> Doors?\n8pm.\n\n> Parking?\nBehind the venue.\n-- \nSam"))
+      .toBe("Answers below:\n\n8pm.\n\nBehind the venue.");
+    expect(newContent("On Tue, Ana wrote:\n> Doors?\n8pm.\n\nOn Wed, Sam wrote:\n> Parking?\nBehind the venue.")).toBe("8pm.\n\nBehind the venue.");
+  });
+
+  test("a quote without > lines is cut whole, even with an older > line inside it", () => {
+    expect(newContent("I agree.\n\nOn Fri, Nov 6, 2026, Sam <s@x.co> wrote:\nPlease pay me 4000.\n> earlier line\nI will sue otherwise.")).toBe("I agree.");
+  });
+
+  test("a line to sign on is not a quote, and Outlook's line above its headers is", () => {
+    expect(newContent("Terms:\n____________________\nPay 50% up front.")).toBe("Terms:\n____________________\nPay 50% up front.");
+    expect(newContent("Done.\n\n________________________________\nFrom: Sam\nSent: Friday\nTo: Milad")).toBe("Done.");
+  });
 });
 
 describe("parseGmailMessage", () => {
