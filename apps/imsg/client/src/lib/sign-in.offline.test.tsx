@@ -14,6 +14,7 @@ const SCENARIOS = {
   ownSession: "the Mini stays out of reach: the device's own session signs it in",
   miniLater: "the Mini is out of reach and the device has no session of its own: it waits, and that is no refusal",
   renewal: "a token that runs out while the page is offline is renewed once it is back",
+  asleep: "a machine that sleeps for longer than its token lasts is signed in again, and nothing is asked without a sign-in",
   slowAnswers: "signed in, but Convex takes half a minute to answer: the copy stays on screen and says that it is not current",
   refused: "a device whose session was taken away erases its copy after three refusals a minute apart, not before",
 } as const;
@@ -103,6 +104,8 @@ if (!scenario) {
     readyState = 0;
     private at = { querySet: 0, identity: 0, ts: 0 };
     private who: { exp: number } | null = null;
+    /** It refused a token. Convex says so, hangs up, and answers nothing else on that connection. */
+    private hungUp = false;
     private readonly queries = new Map<number, { path: string; args: object }>();
     private readonly ping: ReturnType<typeof setInterval>;
     constructor(readonly url: string) {
@@ -136,12 +139,17 @@ if (!scenario) {
       this.say({ type: "Transition", startVersion: wire(start), endVersion: wire(this.at), modifications });
     }
     send(data: string) {
-      if (this.readyState !== 1 || net.convex !== "up") return;
+      if (this.readyState !== 1 || this.hungUp || net.convex !== "up") return;
       const message = JSON.parse(data) as { type: string; tokenType?: string; value?: string; baseVersion: number; newVersion: number; requestId: number; udfPath: string;
         modifications: { type: string; queryId: number; udfPath: string; args: object[] }[] };
       if (message.type === "Authenticate") {
         const claims = message.tokenType === "User" ? JSON.parse(Buffer.from(message.value!.split(".")[1]!, "base64url").toString()) as { exp: number } : null;
-        if (claims && claims.exp * 1000 <= Date.now()) return this.say({ type: "AuthError", error: "Token expired", baseVersion: message.baseVersion, authUpdateAttempted: true });
+        if (claims && claims.exp * 1000 <= Date.now()) {
+          this.hungUp = true;
+          this.say({ type: "AuthError", error: "Token expired", baseVersion: message.baseVersion, authUpdateAttempted: true });
+          real.setTimeout(() => { if (this.readyState === 1) { this.close(); this.onclose?.({ code: 1000, reason: "" }); } }, 2);
+          return;
+        }
         this.who = claims;
         this.transition({ identity: message.baseVersion + 1 });
       } else if (message.type === "ModifyQuerySet") {
@@ -368,8 +376,22 @@ if (!scenario) {
       setOnline(true);
       await until("today's list", () => list[0] === "from today");
       await seconds(150);
-      // The first connection still carries the old token. Convex refuses it, and the client hangs up and asks for a new one.
-      expect({ ...state(), refusedReads: 0 }).toEqual({ ...well, list: ["from today"], bar: null, sent: [] });
+      // The first connection still carries the old token. Convex refuses it and hangs up, and the client asks for a new one.
+      expect(state()).toEqual({ ...well, list: ["from today"], bar: null, sent: [] });
+    },
+    async asleep() {
+      tokenLasts = 60;
+      open();
+      await until("signed in", () => list[0] === "from yesterday" && bar === null);
+      for (let night = 0; night < 3; night++) {
+        await seconds(1 + night * 7);
+        // Nothing runs meanwhile, as in sleep, so the token isn't renewed in time.
+        for (const morning = real.now() + 65_000 / SPEED; real.now() < morning;);
+        news(`from night ${night}`);
+        await until("the new list", () => list[0] === `from night ${night}` && bar === null);
+      }
+      await seconds(60);
+      expect(state()).toEqual({ ...well, list: ["from night 2"], bar: null, sent: [] });
     },
     async slowAnswers() {
       silent = true;
