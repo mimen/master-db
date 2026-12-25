@@ -16,7 +16,8 @@ import { productionUrl } from "./deployment/runtime";
 
 const APP = "/Users/mimen/Applications/Comma.app";
 const EXPECTED_BUNDLE_ID = "com.milad.imsg.desktop";
-const EXPECTED_VISUAL_TEXT = process.env.COMMA_VERIFY_EXPECT_TEXT ?? "Needs you";
+export const DEFAULT_EXPECTED_VISUAL_TEXT = "To review";
+const EXPECTED_VISUAL_TEXT = process.env.COMMA_VERIFY_EXPECT_TEXT ?? DEFAULT_EXPECTED_VISUAL_TEXT;
 const STATE_DIR = process.env.IMSG_DEPLOY_STATE_DIR
   ?? join(homedir(), "Library/Application Support/imsg-deploy");
 const CACHE_ROOT = join(homedir(), "Library/Caches/ms-playwright");
