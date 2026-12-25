@@ -60,7 +60,9 @@ async function waitForHealth(
 export const test = base.extend<DeskFixture, WorkerFixture>({
   fixtureOrigin: [async ({ browserName: _browserName }, provide, workerInfo): Promise<void> => {
     const { basePort, workers } = readFixtureRunnerConfig();
-    if (workers === 1) {
+    // The runner's own server belongs to the first worker alone, also when `--workers` starts more of them than the config
+    // knows of. Every test resets its server, which would wipe the data of a test running beside it.
+    if (workers === 1 && workerInfo.parallelIndex === 0) {
       await provide(`http://127.0.0.1:${basePort}`);
       return;
     }
