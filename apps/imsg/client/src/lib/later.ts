@@ -1,5 +1,5 @@
 import type { ChatSummary } from "@shared/types";
-import { ConvexError } from "convex/values";
+import { convexReason } from "@/lib/messaging-api";
 import { beginUndoAction, commitUndoAction, runUndo } from "@/lib/action-undo";
 import type { PopoverAnchor, SheetAction } from "@/lib/action-sheet";
 const conversationState = () => import("@/lib/conversation-state").then((m) => m.conversationState());
@@ -14,7 +14,7 @@ function deferWrite(write: () => Promise<void>, reverse: () => Promise<void>, do
     commitUndoAction(undoToken, () => void reverse().catch(() => showToast("Couldn't undo. Try again.")));
     showToast(done, { label: "Undo", hint: "⌘Z", onPress: () => void runUndo(undoToken) });
   }).catch((error: unknown) => {
-    showToast(error instanceof ConvexError && typeof error.data === "string" ? error.data : failed);
+    showToast(convexReason(error) ?? failed);
   });
 }
 
