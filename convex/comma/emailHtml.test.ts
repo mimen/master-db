@@ -111,4 +111,10 @@ describe("htmlToText", () => {
     const nested = "<div class=gmail_quote><blockquote>q</blockquote>".repeat(200);
     expect(htmlToText(`${nested}Deep answer`, { newOnly: true })).toBe("Deep answer");
   });
+
+  test("a deep quote around a huge blank stretch is read in moments, so no email can hold up its mailbox", () => {
+    const depth = 400;
+    const html = `${"<div class=gmail_quote><blockquote></blockquote>".repeat(depth)}${" ".repeat(500_000)}Deep answer`;
+    expect(htmlToText(html, { newOnly: true })).toBe("Deep answer");
+  });
 });

@@ -164,12 +164,13 @@ function isQuoteOrSignature(element: Element): boolean {
     (element.tagName === "blockquote" && attr(element, "type") === "cite");
 }
 
+/** The first words inside, trimmed where they are found and not again at every level around them. */
 function firstText(node: Node): string {
-  if (defaultTreeAdapter.isTextNode(node)) return node.value;
+  if (defaultTreeAdapter.isTextNode(node)) return node.value.trimStart();
   if (!defaultTreeAdapter.isElementNode(node)) return "";
   for (const child of node.childNodes) {
     const text = firstText(child);
-    if (text.trim()) return text;
+    if (text) return text;
   }
   return "";
 }
@@ -182,7 +183,7 @@ function answersIn(element: Element): Node[] {
   if (element.tagName === "blockquote" || !/ gmail_quote /.test(` ${attr(element, "class") ?? ""} `)) return [];
   const quoted = (node: Node) => defaultTreeAdapter.isElementNode(node) && node.tagName === "blockquote";
   // A forward's dashes head the same wrapper, and everything under them is somebody else's.
-  if (/^\s*-{5,}/.test(firstText(element))) return [];
+  if (firstText(element).startsWith("-----")) return [];
   const first = element.childNodes.findIndex(quoted);
   return first < 0 ? [] : element.childNodes.slice(first).filter((node) => !quoted(node));
 }
