@@ -1,7 +1,7 @@
 import { forwardSubject, forwardText, mailboxText, parseTyped, replyRecipients, replySubject, type MailAddress, type ReplyMode, type ReplySource } from "@shared/email-reply";
 import type { ConversationId } from "@shared/types";
 import type { GenericId } from "convex/values";
-import { useRef, useState, type JSX } from "react";
+import { useRef, useState, type JSX, type RefObject } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View, type GestureResponderEvent, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
 
 import { ChipField, ComposeSheet, FromChip, SheetField, SheetFooter, WEB_INPUT, type Mailbox } from "@/components/compose-sheet";
@@ -48,11 +48,13 @@ export type ComposerStart =
       cc?: readonly MailAddress[];
       typed?: { readonly to: string; readonly cc: string };
       subject?: string;
+      /** What it opens with is held nowhere else, so leaving keeps it even when nothing changed. */
+      unsaved?: true;
     }
   | { mode: "forward"; replyTo: ComposerSource; files: readonly MailFile[] }
   | { mode: "new"; to?: readonly MailAddress[] };
 
-export function EmailComposer({ conversationId, accountId, mailboxes, start, subject, self, hasDraft, onClose }: {
+export function EmailComposer({ conversationId, accountId, mailboxes, start, subject, self, hasDraft, writtenRef, onClose }: {
   /** The thread a reply goes into; a forward and a new email have none. */
   conversationId: ConversationId | null;
   /** The mailbox it goes out from: the thread's for a reply or forward, the narrowed one for a new email. */
@@ -63,6 +65,8 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   subject: string;
   self: ReadonlySet<string>;
   hasDraft: boolean;
+  /** Told whether anything is written here that opening another email in its place would lose. */
+  writtenRef?: RefObject<boolean>;
   onClose: () => void;
 }): JSX.Element {
   const theme = useTheme();
@@ -149,11 +153,12 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
         subjectText.trim() !== replySubject(subject).trim() ||
         files.length > (start.mode === "reply" || start.mode === "replyAll" ? (start.files?.length ?? 0) : 0)),
   };
+  if (writtenRef) writtenRef.current = dirty || unsent.save;
   const keepOnClose = useUnmountRef(() => {
     // A forward opens over the thread's reply, which is not its to keep or clear.
     if (!conversationId || !replying) return;
     if (finishedRef.current) clearSavedEmailReply(conversationId);
-    else if (JSON.stringify(written) === JSON.stringify(opened)) return;
+    else if (!("unsaved" in start) && JSON.stringify(written) === JSON.stringify(opened)) return;
     else if (unsent.save && unsent.draft) setSavedEmailReply(conversationId, unsent.draft);
     else clearSavedEmailReply(conversationId);
   });

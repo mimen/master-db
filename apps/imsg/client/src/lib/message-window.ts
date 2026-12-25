@@ -22,8 +22,8 @@ const TEMP_MATCH_SKEW_MS = 60_000;
 
 /** The pending temp a real outgoing message is the delivery of, matched by text since BlueBubbles echoes no temp guid. */
 function pendingTempFor(current: Message[], message: Message): Message | undefined {
-  // Only a landed outgoing message claims a pending bubble; two in-flight sends with identical text stay separate.
-  if (!message.isFromMe || inFlight(message)) return undefined;
+  // Only a landed outgoing message claims a pending bubble; two sends with identical text stay separate, whether waiting or failed.
+  if (!message.isFromMe || isOwnUnsettledSend(message)) return undefined;
   return current.find(
     (m) =>
       inFlight(m) &&

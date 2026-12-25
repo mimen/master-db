@@ -210,6 +210,23 @@ describe("a send that did not go out", () => {
     stop();
   });
 
+  test("a failed send and an identical one still waiting stay two bubbles, and Discard takes back only the failed one", async () => {
+    const box = outbox();
+    const first = pendingSends.send(alex, { text: "hey" }, box.client).catch(() => undefined);
+    void pendingSends.send(alex, { text: "hey" }, box.client).catch(() => undefined);
+    await flush();
+    const [stuck, waiting] = pendingSends.read(ALEX).map((m) => m.clientKey!);
+    box.finish(stuck!, { status: "failed", error: "offline" });
+    await first;
+    const byKey = () => pendingSends.read(ALEX).map((m) => [m.clientKey, m.sendState]).sort();
+    expect(byKey()).toEqual([[stuck, "failed"], [waiting, "queued"]].sort());
+
+    box.rows.delete(stuck!);
+    await pendingSends.cancel(ALEX, pendingSends.read(ALEX).find((m) => m.sendState === "failed")!, box.client);
+    expect(box.calls.at(-1)).toBe(`comma/pendingSends:cancelSend:${stuck}`);
+    expect(byKey()).toEqual([[waiting, "queued"]]);
+  });
+
   test("Discard takes a failed send off the thread", async () => {
     const box = outbox();
     const failed = pendingSends.send(alex, { text: "hi" }, box.client).catch(() => undefined);
@@ -295,6 +312,16 @@ describe("a send while Convex is out of reach", () => {
     expect(box.calls).toEqual([`comma/outbox:enqueue:${key}`]);
     box.finish(key, sent("REAL"));
     expect((await retried).guid).toBe("REAL");
+  });
+
+  test("two identical sends that both give up keep a bubble and a key each", async () => {
+    jest.useFakeTimers();
+    const box = outbox(false);
+    const sends = [pendingSends.send(alex, { text: "hey" }, box.client), pendingSends.send(alex, { text: "hey" }, box.client)];
+    const keys = pendingSends.read(ALEX).map((m) => m.clientKey);
+    jest.advanceTimersByTime(NOT_SENT_AFTER_MS);
+    await Promise.allSettled(sends);
+    expect(pendingSends.read(ALEX).map((m) => [m.clientKey, m.sendState]).sort()).toEqual(keys.map((key) => [key, "notSent"]).sort());
   });
 });
 

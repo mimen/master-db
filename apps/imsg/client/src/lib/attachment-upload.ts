@@ -1,5 +1,6 @@
 import type { GenericId } from "convex/values";
 import { fromBridgeMessage } from "@shared/imessage";
+import { NOT_SENT_AFTER_MS, NOT_SENT_ERROR } from "@shared/pending-send";
 import type { ConversationId, Message } from "@shared/types";
 import { mediaApi } from "./media-api";
 import { runCommand, type CommandPayload } from "./convex-commands";
@@ -30,7 +31,21 @@ async function ensureStored(deps: StoreDeps, item: AttachmentItem): Promise<{ st
   return { storageId, filename: item.filename, mimeType: item.mimeType };
 }
 
-export async function uploadAndSendAttachmentVia(deps: AttachmentUploadDeps, conversationId: ConversationId, attachment: AttachmentUpload): Promise<Message | null> {
+/** Convex answers at once unless the device is offline, and a send that waited this long would go out after the user gave up on it. */
+async function inTime<T>(step: () => Promise<T>): Promise<T> {
+  const askedAt = Date.now();
+  const answer = await step();
+  if (Date.now() - askedAt >= NOT_SENT_AFTER_MS) throw new Error(NOT_SENT_ERROR);
+  return answer;
+}
+
+export async function uploadAndSendAttachmentVia(via: AttachmentUploadDeps, conversationId: ConversationId, attachment: AttachmentUpload): Promise<Message | null> {
+  // Only the waits for Convex count toward the deadline. The upload itself may take as long as the file needs.
+  const deps: AttachmentUploadDeps = {
+    ...via,
+    generateUploadUrl: () => inTime(() => via.generateUploadUrl()),
+    finalizeUpload: (args) => inTime(() => via.finalizeUpload(args)),
+  };
   const primary = await ensureStored(deps, attachment);
   const extraFiles: Array<{ storageId: GenericId<"_storage">; filename: string; mimeType: string }> = [];
   for (const extra of attachment.extraFiles ?? []) {
@@ -78,11 +93,10 @@ async function productionDeps(): Promise<StoreDeps> {
 }
 
 export async function uploadAndSendAttachment(conversationId: ConversationId, attachment: AttachmentUpload): Promise<Message | null> {
-  const clientSentAt = Date.now();
   return uploadAndSendAttachmentVia({
     ...await productionDeps(),
     send: async (chat, payload) => {
-      const result = await runCommand(chat, payload, { clientSentAt });
+      const result = await runCommand(chat, payload);
       return "message" in result ? { message: fromBridgeMessage(result.message) } : { ok: true, ...(result.guid ? { guid: result.guid } : {}) };
     },
   }, conversationId, attachment);
