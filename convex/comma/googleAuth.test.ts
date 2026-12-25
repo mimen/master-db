@@ -175,6 +175,42 @@ describe("access tokens", () => {
     }));
     expect(await t.query(internal.comma.googleAuth.accountCredentials, { accountId: slackId })).toBeNull();
   });
+
+  test("an in-flight refresh that finishes after a reconnect or disconnect cannot overwrite new credentials or mark needsAttention", async () => {
+    const { t, as } = await setup();
+    await connect(t, as);
+    const account = (await gmailAccount(t))!;
+    const oldIv = account.credentials!.iv;
+    // Reconnect writes a fresh sealed credential with a new IV.
+    await connect(t, as);
+    const fresh = (await gmailAccount(t))!;
+    expect(fresh.credentials!.iv).not.toBe(oldIv);
+
+    // Stale saveCredentials and needsReconnect from the pre-reconnect IV must both no-op.
+    await t.mutation(internal.comma.googleAuth.saveCredentials, {
+      accountId: account._id,
+      credentials: { keyVersion: 1, iv: "stale-overwrite", ciphertext: "stale" },
+      expectedIv: oldIv,
+    });
+    expect((await gmailAccount(t))!.credentials!.iv).toBe(fresh.credentials!.iv);
+
+    await t.mutation(internal.comma.googleAuth.needsReconnect, {
+      accountId: account._id,
+      code: "invalid_grant",
+      expectedIv: oldIv,
+    });
+    expect((await gmailAccount(t))!.health).toBe("ok");
+
+    // After disconnect, a stale needsReconnect also no-ops instead of flipping health to needsAttention.
+    await as.action(api.comma.googleAuth.disconnectGmail, { accountId: account._id });
+    await t.mutation(internal.comma.googleAuth.needsReconnect, {
+      accountId: account._id,
+      code: "invalid_grant",
+      expectedIv: fresh.credentials!.iv,
+    });
+    expect((await gmailAccount(t))!.health).toBe("ok");
+    expect((await gmailAccount(t))!.credentials).toBeUndefined();
+  });
 });
 
 describe("a gmail.com mailbox through the personal app", () => {

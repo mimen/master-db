@@ -5457,7 +5457,7 @@ export declare const internal: {
       needsReconnect: FunctionReference<
         "mutation",
         "internal",
-        { accountId: Id<"comma_accounts">; code: string },
+        { accountId: Id<"comma_accounts">; code: string; expectedIv: string },
         null
       >;
       saveCredentials: FunctionReference<
@@ -5466,6 +5466,7 @@ export declare const internal: {
         {
           accountId: Id<"comma_accounts">;
           credentials: { ciphertext: string; iv: string; keyVersion: number };
+          expectedIv: string;
         },
         null
       >;
