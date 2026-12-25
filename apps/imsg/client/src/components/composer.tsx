@@ -685,10 +685,11 @@ export function Composer({
           setSelection({ start: trimmed.length, end: trimmed.length });
         }
         if (textLeft && !getDraft(conversationId)) setDraft(conversationId, trimmed);
-        // Its target comes back with it. A message chosen meanwhile gives way only when these words are in the field.
+        // Its target comes back with it. One already here, chosen meanwhile or brought back by another reply that failed,
+        // gives way only when these words are in the field.
         if (activeReplyTo && !leftRef.current && (textLeft || sent < attachments.length)) {
           if (wordsBack) onClearReply();
-          setReturnedReplyTo(activeReplyTo);
+          setReturnedReplyTo((current) => wordsBack || !current ? activeReplyTo : current);
         }
         showToast(messagingCommandError(error, `Couldn't send the attachment. ${checkExecutor}`));
       } finally {
