@@ -40,13 +40,12 @@ export type DesktopShellWindow = {
 };
 
 function defaultWindow(): DesktopShellWindow | undefined {
-  if (typeof globalThis.window === "undefined") return undefined;
-  return globalThis.window as Window & DesktopShellWindow;
+  return typeof window === "undefined" ? undefined : (window as Window & DesktopShellWindow);
 }
 
 /** True when the page is running inside the Tauri desktop shell. */
 export function isDesktopShell(win: DesktopShellWindow | undefined = defaultWindow()): boolean {
-  return win !== undefined && (win.__TAURI__ !== undefined || win.__IMSG_NATIVE_SHELL__ === true);
+  return Boolean(win && (win.__TAURI__ || win.__IMSG_NATIVE_SHELL__));
 }
 
 function tauriGlobal(win: DesktopShellWindow | undefined = defaultWindow()): TauriGlobal | null {
@@ -54,28 +53,7 @@ function tauriGlobal(win: DesktopShellWindow | undefined = defaultWindow()): Tau
 }
 
 function closeDesktopWindow(win: DesktopShellWindow | undefined = defaultWindow()): void {
-  const tauri = tauriGlobal(win);
-  if (!tauri) return;
-  void tauri.window.getCurrentWindow().close();
-}
-
-/**
- * Tauri's WebView drops `window.open`, so the shell must hand external URLs
- * to the OS via the opener plugin. True when the shell took the URL; false
- * means the caller should fall back to the browser path.
- */
-export async function openUrlViaShell(
-  url: string,
-  win: DesktopShellWindow | undefined = defaultWindow(),
-): Promise<boolean> {
-  const invoke = tauriGlobal(win)?.core?.invoke;
-  if (!invoke) return false;
-  try {
-    await invoke<null>("plugin:opener|open_url", { url });
-    return true;
-  } catch {
-    return false;
-  }
+  void tauriGlobal(win)?.window.getCurrentWindow().close();
 }
 
 /**

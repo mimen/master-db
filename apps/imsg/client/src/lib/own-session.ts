@@ -29,6 +29,8 @@ export type OwnSessionDeps = {
   /** Convex's renewal; null means the session is gone, a throw means Convex was unreachable. */
   refresh: (refreshToken: string) => Promise<Tokens | null>;
   now: () => number;
+  /** Serialises rotations across tabs (Web Locks on web) so a refresh token is never replayed. */
+  lock?: <T>(fn: () => Promise<T>) => Promise<T>;
 };
 
 function parse(raw: string | null): Stored | null {
@@ -47,34 +49,50 @@ function isTokens(value: unknown): value is Tokens {
     && "refreshToken" in value && typeof value.refreshToken === "string";
 }
 
-export function createOwnSession({ storage, mint, refresh, now }: OwnSessionDeps): OwnSession {
+export function createOwnSession({ storage, mint, refresh, now, lock }: OwnSessionDeps): OwnSession {
   let minting: Promise<void> | null = null;
+  let renewing: Promise<string | null> | null = null;
+  let tail: Promise<unknown> = Promise.resolve();
   const read = async () => parse(await storage.getItem(OWN_SESSION_KEY));
   const save = (stored: Stored) => storage.setItem(OWN_SESSION_KEY, JSON.stringify(stored));
+  const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = () => (lock ? lock(fn) : fn());
+    const next = tail.then(run, run);
+    tail = next.catch(() => {});
+    return next;
+  };
 
   return {
-    async renew() {
-      const stored = await read();
-      if (!stored) return null;
-      let tokens: Tokens | null;
-      try {
-        tokens = await refresh(stored.refreshToken);
-      } catch {
-        return null;
-      }
-      if (!tokens) {
-        await storage.removeItem(OWN_SESSION_KEY);
-        return null;
-      }
-      await save({ refreshToken: tokens.refreshToken, mintedAt: stored.mintedAt });
-      return tokens.token;
+    renew() {
+      renewing ??= exclusive(async () => {
+        const stored = await read();
+        if (!stored) return null;
+        let tokens: Tokens | null;
+        try {
+          tokens = await refresh(stored.refreshToken);
+        } catch {
+          return null;
+        }
+        if (!tokens) {
+          await storage.removeItem(OWN_SESSION_KEY);
+          return null;
+        }
+        await save({ refreshToken: tokens.refreshToken, mintedAt: stored.mintedAt });
+        return tokens.token;
+      }).finally(() => { renewing = null; });
+      return renewing;
     },
     keepFresh() {
       minting ??= (async () => {
         const stored = await read();
         if (stored && now() - stored.mintedAt < REPLACE_AFTER_MS) return;
         const tokens = await mint().catch(() => null);
-        if (tokens) await save({ refreshToken: tokens.refreshToken, mintedAt: now() });
+        if (!tokens) return;
+        await exclusive(async () => {
+          const latest = await read();
+          if (latest && now() - latest.mintedAt < REPLACE_AFTER_MS) return;
+          await save({ refreshToken: tokens.refreshToken, mintedAt: now() });
+        });
       })().catch(() => {}).finally(() => { minting = null; });
       return minting;
     },
@@ -96,6 +114,7 @@ function sealedLater(): OwnSessionDeps["storage"] {
 
 export function deviceOwnSession(baseUrl: string, convexUrl: string): OwnSession {
   const convex = new ConvexHttpClient(convexUrl);
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
   return createOwnSession({
     storage: typeof document === "undefined" ? AsyncStorage : sealedLater(),
     mint: async () => {
@@ -105,5 +124,6 @@ export function deviceOwnSession(baseUrl: string, convexUrl: string): OwnSession
     },
     refresh: async (refreshToken) => (await convex.action(signIn, { refreshToken })).tokens ?? null,
     now: Date.now,
+    lock: locks ? (fn) => locks.request(OWN_SESSION_KEY, fn) : undefined,
   });
 }
