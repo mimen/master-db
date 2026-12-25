@@ -19,7 +19,7 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
   mock.module("react-native", () => ({ Platform: { OS: "web" } }));
   mock.module("@/lib/toast", () => ({ showToast: () => undefined }));
   const { JSDOM } = await import("jsdom");
-  const { createElement, memo, Profiler, useState } = await import("react");
+  const { createElement, memo, Profiler } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { ConvexProvider, ConvexReactClient } = await import("convex/react");
   const { syncServer } = await import("@/lib/sync-server.fixture");
@@ -124,9 +124,7 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
   const { setCopyRuntimeForTests } = await import("@/lib/copy-start");
   await import("@/lib/conversation-state");
   const { ChatDirectoryProvider, useChats } = await import("./use-chats");
-  const { useConversation } = await import("./use-chat-directory");
-  const { useMessages } = await import("./use-messages");
-  const { useThreadReads } = await import("./use-thread-reads");
+  const { useThread } = await import("./use-thread");
   const sideBySide = createSideBySide({ store: null, flushAfterMs: 0 });
   setCopyRuntimeForTests(createCopyRuntime(link, sideBySide));
 
@@ -155,16 +153,14 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
       createElement(Thread, { key: `open ${of}`, conversationId: of, headerChat: allChats.find((chat) => chat.conversationId === of) ?? null })];
   }
   /** Stands where `ThreadView` does. */
-  function Thread({ conversationId }: { conversationId: ConversationId; headerChat: ChatSummary | null }) {
-    const conversation = useConversation(conversationId);
-    const { messages, newestMessages } = useMessages(conversationId, null);
-    const [opened, setOpened] = useState(false);
-    if (conversation !== undefined && !opened) setOpened(true);
-    useThreadReads({ conversationId, exists: conversation !== undefined && conversation !== null, listed: conversation?.lastMessage ?? null, messages, newestMessages, previewOnly: false });
-    texts = messages.map((message) => message.text);
+  function Thread(props: { conversationId: ConversationId; headerChat: ChatSummary | null }) {
+    return createElement(ThreadBody, useThread(props));
+  }
+  const ThreadBody = memo(function ThreadBody({ thread }: ReturnType<typeof useThread>) {
+    texts = thread.messages.map((message) => message.text);
     drawn.push("thread");
     return null;
-  }
+  });
   let texts: string[] = [];
   const root = createRoot(document.getElementById("root")!);
   const pause = () => new Promise((resolve) => setTimeout(resolve, 15));
@@ -193,9 +189,9 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
   const compared = () => Object.values(sideBySide.readRecord().days).reduce((sum, day) => sum + day.comparisons, 0);
 
   // Lower these with the code. A number that has to go up is a screen that pays for more than what changed.
-  const HERE = { commits: 3, "list changes": 1, workspace: 2, thread: 5, rows: 1, "different rows": 1, "summaries made": 2, withDrafts: 1, withTalk: 1, withAgents: 1, "rows counted": 1, saveChatSnapshot: 1 };
-  const IN_ALL = { ...HERE, commits: 9, "summaries made": 32, thread: 7 };
-  const CORRECTED = { row: { ...HERE, commits: 1, workspace: 1, thread: 1 }, thread: 3 };
+  const HERE = { commits: 3, "list changes": 1, workspace: 2, thread: 2, rows: 1, "different rows": 1, "summaries made": 2, withDrafts: 1, withTalk: 1, withAgents: 1, "rows counted": 1, saveChatSnapshot: 1 };
+  const IN_ALL = { ...HERE, commits: 9, "summaries made": 32 };
+  const CORRECTED = { row: { ...HERE, commits: 1, workspace: 1, thread: 0 }, thread: 1 };
 
   test("an open and its read", async () => {
     await start();

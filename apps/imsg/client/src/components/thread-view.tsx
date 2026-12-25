@@ -33,8 +33,8 @@ import { openPersonPane } from "@/lib/person-pane";
 import { conversationRoute, hasSendError } from "@shared/imessage";
 import { keyEmoji, platformBadge, PROFILES } from "@shared/platform-profile";
 import type { Message, Participant } from "@shared/types";
-import { useMessages, type JumpTarget } from "@/hooks/use-messages";
-import { useThreadReads } from "@/hooks/use-thread-reads";
+import type { JumpTarget } from "@/hooks/use-messages";
+import { useThread } from "@/hooks/use-thread";
 import { useTheme } from "@/hooks/use-theme";
 import { ActionSheetModal, TapbackTray } from "./lazy-surfaces";
 import { useType } from "@/hooks/use-type";
@@ -133,18 +133,25 @@ interface ThreadViewProps {
   besideThread?: boolean;
 }
 
-export function ThreadView({
+/** Listens to the copy and the server, and draws the thread only when something it shows has changed. */
+export function ThreadView(props: ThreadViewProps) {
+  return <ThreadBody {...props} {...useThread(props)} />;
+}
+
+const ThreadBody = memo(function ThreadBody({
   conversationId,
   isGroup,
   jumpTarget = null,
-  headerChat = null,
+  headerChat,
   lensLabel,
-  previewOnly = false,
   advancedFrom,
   toastActive = true,
   onClose,
   besideThread = false,
-}: ThreadViewProps) {
+  conversation,
+  opened,
+  thread,
+}: Omit<ThreadViewProps, "headerChat"> & ReturnType<typeof useThread>) {
   const theme = useTheme();
   const type = useType();
   const aiStatus = useAiStatus();
@@ -157,13 +164,11 @@ export function ThreadView({
     TapbackTray.preload().catch(() => undefined);
   }, []);
   const messagesRef = useRef<Message[]>([]);
-  const conversation = useConversation(conversationId);
   // Read at tap time, so a new last message does not hand every row a new long-press handler.
   const conversationRef = useRef(conversation);
   conversationRef.current = conversation;
   const can = useRouteSupport(conversation);
-  const { messages, loading, failed, retry: retryLoad, hasMore, hasNewer, loadOlder, loadNewer, upsert, replaceTemp, remove, pend, newestMessages } =
-    useMessages(conversationId, jumpTarget);
+  const { messages, loading, failed, retry: retryLoad, hasMore, hasNewer, loadOlder, loadNewer, upsert, replaceTemp, remove, pend } = thread;
   messagesRef.current = messages;
   // It is your turn when the newest real message is inbound. Drives whether
   // the suggestion shelf appears at all.
@@ -183,7 +188,6 @@ export function ThreadView({
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
   const [highlightGuid, setHighlightGuid] = useState<string | null>(null);
-  const peerTyping = usePeerTyping(conversationId);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [matchIndex, setMatchIndex] = useState(0);
@@ -228,12 +232,6 @@ export function ThreadView({
     });
   }, []);
 
-  // Where the unread run began, as the conversation stood when it opened: the read below zeroes the live count, and
-  // with it the divider and the scroll to the oldest unread message.
-  const [opened, setOpened] = useState<{ conversationId: ConversationId; firstUnreadAt: number | null; unreadCount: number } | null>(null);
-  if (conversation !== undefined && opened?.conversationId !== conversationId) {
-    setOpened({ conversationId, firstUnreadAt: conversation?.firstUnreadAt ?? null, unreadCount: conversation?.unreadCount ?? 0 });
-  }
   const [prevConversationId, setPrevConversationId] = useState(conversationId);
   if (prevConversationId !== conversationId) {
     setPrevConversationId(conversationId);
@@ -244,7 +242,6 @@ export function ThreadView({
     setMatchIndex(0);
     setHighlightGuid(null);
   }
-  useThreadReads({ conversationId, exists: conversation !== undefined && conversation !== null, listed: conversation?.lastMessage ?? null, messages, newestMessages, previewOnly });
 
   useEffect(() => {
     if (headerChat) return;
@@ -318,8 +315,7 @@ export function ThreadView({
     };
   }, [beginDayChipScroll, endDayChipScroll]);
 
-  const openedHere = opened?.conversationId === conversationId ? opened : null;
-  const firstUnreadAt = openedHere?.firstUnreadAt ?? null;
+  const firstUnreadAt = opened?.firstUnreadAt ?? null;
   const previousRows = useRef(new Map<string, Row>());
   const rows = useMemo<Row[]>(() => {
     const visible = messages.filter((m) => !m.isGroupEvent || m.text);
@@ -570,7 +566,7 @@ export function ThreadView({
   );
 
   const desk = headerChat !== null;
-  const unreadCount = openedHere?.unreadCount || 1;
+  const unreadCount = opened?.unreadCount || 1;
   const renderItem = useCallback(({ item }: { item: Row }) => (
     <ThreadRow
       row={item}
@@ -778,13 +774,7 @@ export function ThreadView({
           contentContainerStyle={headerChat
             ? { paddingVertical: 16, paddingHorizontal: Math.max(COLUMN_PAD, (paneW - TriageGeometry.threadMaxWidth) / 2) }
             : { paddingVertical: 10, paddingHorizontal: PHONE_PAD }}
-          ListHeaderComponent={
-            peerTyping ? (
-              <View style={styles.typingRow}>
-                <TypingIndicator />
-              </View>
-            ) : null
-          }
+          ListHeaderComponent={<PeerTyping conversationId={conversationId} />}
           renderItem={renderItem}
         />
       )}
@@ -852,6 +842,11 @@ export function ThreadView({
       )}
     </View>
   );
+});
+
+/** Its own component, because the server answers whether somebody types on every open, and mostly says no. */
+function PeerTyping({ conversationId }: { conversationId: ConversationId }) {
+  return usePeerTyping(conversationId) ? <View style={styles.typingRow}><TypingIndicator /></View> : null;
 }
 
 interface ThreadRowProps {
