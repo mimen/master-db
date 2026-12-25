@@ -161,7 +161,7 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
   function Thread({ id, previewOnly = false }: { id: ConversationId; previewOnly?: boolean }) {
     const conversation = useConversation(id);
     const { messages, newestMessages } = useMessages(id, null);
-    useThreadReads({ conversationId: id, exists: conversation !== undefined && conversation !== null, messages, newestMessages, previewOnly });
+    useThreadReads({ conversationId: id, exists: conversation !== undefined && conversation !== null, listed: conversation?.lastMessage ?? null, messages, newestMessages, previewOnly });
     row = conversation;
     seen = messages.map((message) => message.guid);
     return null;
@@ -521,7 +521,7 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
   test("a thread that opens empty and fills in pieces is read once, and again for what lands after", async () => {
     const message = (guid: string, dateCreated: number, isFromMe = false) => ({ guid, dateCreated, isFromMe, isGroupEvent: false, retracted: false }) as Message;
     function Filling({ messages }: { messages: readonly Message[] }) {
-      useThreadReads({ conversationId: A, exists: true, messages, newestMessages: [], previewOnly: false });
+      useThreadReads({ conversationId: A, exists: true, listed: null, messages, newestMessages: [], previewOnly: false });
       return null;
     }
     const fill = async (...messages: Message[]) => {
@@ -535,6 +535,26 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
     await fill(message("a1", 1_000), mine);
     expect(server.reads, "an older page is not an arrival").toHaveLength(1);
     await fill(message("a1", 1_000), mine, message("a2", 4_000));
+    expect(server.reads).toHaveLength(2);
+  });
+
+  test("a thread opened again shows its old page first: one read covers what the list already had, and the next arrival gets its own", async () => {
+    const message = (guid: string, dateCreated: number) => ({ guid, dateCreated, isFromMe: false, isGroupEvent: false, retracted: false }) as Message;
+    function Again({ messages, listed }: { messages: readonly Message[]; listed: Message }) {
+      useThreadReads({ conversationId: A, exists: true, listed, messages, newestMessages: [], previewOnly: false });
+      return null;
+    }
+    const shows = async (listed: Message, ...messages: Message[]) => {
+      await act(async () => { root.render(createElement(ConvexProvider, { client: client as never }, createElement(Again, { messages, listed }))); });
+      await settle();
+    };
+    const [old, missed, late] = [message("a1", 1_000), message("a2", 2_000), message("a3", 3_000)];
+    await shows(missed, old);
+    await shows(missed, old, missed);
+    expect(server.reads, "the opening's read covered a2 as well").toHaveLength(1);
+    await shows(late, old, missed);
+    expect(server.reads, "a3 is not on screen yet").toHaveLength(1);
+    await shows(late, old, missed, late);
     expect(server.reads).toHaveLength(2);
   });
 

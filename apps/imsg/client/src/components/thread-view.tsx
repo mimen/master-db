@@ -244,7 +244,7 @@ export function ThreadView({
     setMatchIndex(0);
     setHighlightGuid(null);
   }
-  useThreadReads({ conversationId, exists: conversation !== undefined && conversation !== null, messages, newestMessages, previewOnly });
+  useThreadReads({ conversationId, exists: conversation !== undefined && conversation !== null, listed: conversation?.lastMessage ?? null, messages, newestMessages, previewOnly });
 
   useEffect(() => {
     if (headerChat) return;

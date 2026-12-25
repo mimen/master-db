@@ -9,6 +9,8 @@ interface ThreadReads {
   conversationId: ConversationId;
   /** Only a conversation that exists is read; a deep link to one that does not reads nothing. */
   exists: boolean;
+  /** The conversation's newest message, as the conversation list has it. */
+  listed: Pick<Message, "guid" | "dateCreated"> | null;
   messages: readonly Message[];
   newestMessages: readonly Message[];
   /** Preview (glide-mode j/k) must not mark read; activation ("reply") does. */
@@ -16,20 +18,22 @@ interface ThreadReads {
 }
 
 /** Reads a thread as it opens, and again for every message that arrives while it is open. */
-export function useThreadReads({ conversationId, exists, messages, newestMessages, previewOnly }: ThreadReads): void {
+export function useThreadReads({ conversationId, exists, listed, messages, newestMessages, previewOnly }: ThreadReads): void {
   const convex = useConvex();
   const observer = useRef(createInboundReadObserver());
-  // A read covers what was on screen when it was sent. Convex caps it at the newest message it holds by then, so one that
-  // lands later is unread there, even if it was sent before the read. `held`: the device copy was behind.
+  // A read covers every message Convex holds when it lands, and none that comes in later, even one sent before the read.
+  // Of those, this device knows the ones on screen and the newest in the list, which a thread opened again may not show
+  // for a moment. `held`: the device copy was behind, and the read covers only what was on screen.
   const lastRead = useRef({ until: 0, held: false });
   const openedReadId = useRef<ConversationId | null>(null);
+  const listedUntil = listed ? newestShownAt([listed]) : 0;
   useEffect(() => {
     if (!exists || previewOnly) return;
     const shown = [...messages, ...newestMessages];
     const shownUntil = newestShownAt(shown);
     const behind = copyIsBehind(convex);
     const read = () => {
-      lastRead.current = { until: shownUntil, held: behind };
+      lastRead.current = { until: behind ? shownUntil : Math.max(shownUntil, listedUntil), held: behind };
       readChat(conversationId, shownUntil).catch(() => undefined);
     };
     if (openedReadId.current !== conversationId) {
@@ -44,5 +48,5 @@ export function useThreadReads({ conversationId, exists, messages, newestMessage
     // The observer lets a first page pass, because opening reads it. A held read covered less than that.
     const { until, held } = lastRead.current;
     if (arrived || (held && shown.some((message) => isInbound(message) && message.dateCreated > until))) read();
-  }, [conversationId, convex, exists, messages, newestMessages, previewOnly]);
+  }, [conversationId, convex, exists, listedUntil, messages, newestMessages, previewOnly]);
 }
