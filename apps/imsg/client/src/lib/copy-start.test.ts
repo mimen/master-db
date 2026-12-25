@@ -167,4 +167,38 @@ describe("copy-start reactive singleton", () => {
     expect(due).toBeNull();
     runtime.dispose();
   });
+
+  test("a copy gives way only when it was connected at two looks in a row", () => {
+    let online = false;
+    let due: (() => void) | null = null;
+    const look = () => { const run = due; due = null; run?.(); };
+    const fake = makeFakeLink();
+    fake.emitStatus({ loaded: true, filled: true, caughtUp: false });
+    const runtime = createCopyRuntime(fake.link, null, () => online, (_ms, run) => { due = run; return () => { due = null; }; });
+    look();
+    // Back online just before a look. Catching up takes a moment, and that is not staying behind.
+    online = true;
+    look();
+    expect(runtime.isFallenBack()).toBe(false);
+    look();
+    expect(runtime.isFallenBack()).toBe(true);
+    runtime.dispose();
+  });
+
+  test("a difference seen just before the copy falls behind is not timed on while nothing compares", () => {
+    let time = 0;
+    const timers = new Set<() => void>();
+    const sbs = createSideBySide({ store: null, now: () => time, after: (_ms, run) => { timers.add(run); return () => { timers.delete(run); }; }, flushAfterMs: 0, views: "page" });
+    const fake = makeFakeLink();
+    fake.emitStatus({ loaded: true, filled: true, caughtUp: true });
+    const runtime = createCopyRuntime(fake.link, sbs);
+    sbs.setServer({ views: "page", version: 1 });
+    expect(runtime.shouldUseCopy({ key: "conversations", copyValue: [1], liveValue: [2] })).toBe(false);
+    expect(timers.size).toBe(1);
+    fake.emitStatus({ loaded: true, filled: true, caughtUp: false });
+    time += 11_000;
+    for (const run of [...timers]) run();
+    expect(runtime.isFallenBack()).toBe(false);
+    runtime.dispose();
+  });
 });

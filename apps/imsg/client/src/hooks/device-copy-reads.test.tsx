@@ -101,7 +101,7 @@ function makeFakeCopy(initialStatus: CopyStatus = { loaded: true, filled: true, 
       followed.push(question);
       followers.set(key, onAnswer);
       const existing = answers.get(key);
-      if (existing) queueMicrotask(() => onAnswer(existing));
+      if (existing) queueMicrotask(() => { if (followers.get(key) === onAnswer) onAnswer(existing); });
       return () => { followers.delete(key); };
     },
     status: () => status,
@@ -314,6 +314,87 @@ describe("hooks reading from device copy", () => {
         expect(result?.messages[0]?.guid).toBe("m-1");
         expect(result?.messages.at(-1)?.guid).toBe("m-100");
         expect(convexQueries).toBe(0);
+      } finally {
+        await act(async () => { root.unmount(); });
+      }
+    });
+  });
+
+  test("back online, a thread shows the server's answer as soon as it is there, not once the copy has caught up", async () => {
+    await withDom(async (rootEl) => {
+      const copy = makeFakeCopy({ loaded: true, filled: true, caughtUp: false });
+      const convId = "conv-1" as ConversationId;
+      copy.setAnswer({ ask: "conversation", conversationId: convId }, { value: makeConv(convId, "Alex"), complete: true });
+      copy.setAnswer({ ask: "messages", conversationId: convId, count: 50 }, { value: { rows: [makeRow(200), makeRow(100)], done: true }, complete: true });
+      let online = false;
+      setCopyRuntimeForTests(createCopyRuntime(copy.link, createSideBySide({ store: null, flushAfterMs: 0 }), () => online));
+      const liveListeners = new Set<() => void>();
+      // m-200 was deleted meanwhile, and m-300 is new.
+      const live = { page: [makeRow(300), makeRow(100)], isDone: true, continueCursor: "" };
+      const client = {
+        watchQuery: (ref: FunctionReference<"query">) => ({
+          onUpdate: (cb: () => void) => { liveListeners.add(cb); return () => { liveListeners.delete(cb); }; },
+          localQueryResult: () => (online && getFunctionName(ref) === "comma/queries:listMessages" ? live : undefined),
+          journal: () => undefined,
+        }),
+      } as unknown as ConvexReactClient;
+
+      let result: ReturnType<typeof useMessages> | undefined;
+      function Probe() {
+        result = useMessages(convId, null);
+        return null;
+      }
+      const root = createRoot(rootEl);
+      try {
+        await act(async () => {
+          root.render(createElement(ConvexProvider, { client },
+            createElement(ChatDirectoryContext.Provider, { value: [] }, createElement(Probe))));
+        });
+        expect(result?.messages.map((m) => m.guid), "offline, the copy is all there is").toEqual(["m-100", "m-200"]);
+        online = true;
+        await act(async () => { for (const cb of [...liveListeners]) cb(); });
+        expect(result?.messages.map((m) => m.guid)).toEqual(["m-100", "m-300"]);
+      } finally {
+        await act(async () => { root.unmount(); });
+      }
+    });
+  });
+
+  test("a page read around a found message is corrected by the server's own, and no longer follows the copy", async () => {
+    await withDom(async (rootEl) => {
+      const copy = makeFakeCopy({ loaded: true, filled: true, caughtUp: true });
+      const convId = "conv-1" as ConversationId;
+      const aroundRows = Array.from({ length: 80 }, (_, i) => makeRow(i + 11));
+      const older: Question = { ask: "window", conversationId: convId, before: 11 };
+      copy.setAnswer({ ask: "window", conversationId: convId, around: 50 }, { value: aroundRows, complete: true });
+      copy.setAnswer(older, { value: [makeRow(1, "m-1", "Wrong in the copy"), makeRow(2, "m-2", "Gone from the server")], complete: true });
+      setCopyRuntimeForTests(createCopyRuntime(copy.link, null));
+      let answered = false;
+      const liveListeners = new Set<() => void>();
+      const client = {
+        watchQuery: (_ref: FunctionReference<"query">, args: MessageWindowArgs) => ({
+          onUpdate: (cb: () => void) => { liveListeners.add(cb); return () => { liveListeners.delete(cb); }; },
+          localQueryResult: () => (args.around !== undefined ? aroundRows : answered && args.before === 11 ? [makeRow(1, "m-1", "Right on the server")] : undefined),
+          journal: () => undefined,
+        }),
+      } as unknown as ConvexReactClient;
+
+      let result: ReturnType<typeof useMessageWindow> | undefined;
+      function Probe() {
+        result = useMessageWindow(convId, { guid: "m-50", dateCreated: 50 });
+        return null;
+      }
+      const firstTwo = () => result?.messages.slice(0, 2).map((m) => m.text);
+      const root = createRoot(rootEl);
+      try {
+        await act(async () => { root.render(createElement(ConvexProvider, { client }, createElement(Probe))); });
+        await act(async () => { result?.loadOlder(); });
+        expect(firstTwo(), "until the server has answered").toEqual(["Wrong in the copy", "Gone from the server"]);
+        answered = true;
+        await act(async () => { for (const cb of [...liveListeners]) cb(); });
+        expect(firstTwo()).toEqual(["Right on the server", "m-11"]);
+        await act(async () => { copy.setAnswer(older, { value: [makeRow(1, "m-1", "Wrong again")], complete: true }); });
+        expect(firstTwo()).toEqual(["Right on the server", "m-11"]);
       } finally {
         await act(async () => { root.unmount(); });
       }
