@@ -10,6 +10,8 @@ import { ask, chats, sendChats, value } from './world';
 const HOME = '/Users/mimen';
 const day = process.env.AS_OF || new Date().toISOString();
 const fail = (line: string): never => { console.log(line); process.exit(1); };
+/** Something this check needs is missing. That says nothing about Comma, so it is not a failure. */
+const cannot = (why: string): never => { console.log(`CAN'T CHECK: ${why}`); process.exit(3); };
 const git = (repo: string, args: string[]): Bun.SyncSubprocess<'pipe', 'pipe'> => Bun.spawnSync(['git', '-C', repo, ...args], { stdout: 'pipe', stderr: 'pipe' });
 
 /** A copy of some folders of another repo, as they were that day. */
@@ -18,9 +20,9 @@ const copyOf = (repo: string, folders: string[], name: string): string => {
   if (existsSync(dir)) return dir;
   const ref = git(repo, ['rev-list', '-1', '--first-parent', `--before=${day}`, git(repo, ['rev-parse', '--verify', '-q', 'origin/main']).exitCode === 0 ? 'origin/main' : 'HEAD']).stdout.toString().trim();
   const tar = git(repo, ['archive', ref, ...folders]);
-  if (!ref || tar.exitCode !== 0) return fail(`couldn't copy ${name}: ${tar.stderr.toString().slice(0, 200)}`);
+  if (!ref || tar.exitCode !== 0) return cannot(`couldn't copy ${name}: ${tar.stderr.toString().slice(0, 200)}`);
   mkdirSync(dir, { recursive: true });
-  if (Bun.spawnSync(['tar', '-xf', '-', '-C', dir], { stdin: tar.stdout }).exitCode !== 0) return fail(`couldn't unpack ${name}`);
+  if (Bun.spawnSync(['tar', '-xf', '-', '-C', dir], { stdin: tar.stdout }).exitCode !== 0) return cannot(`couldn't unpack ${name}`);
   if (existsSync(join(repo, 'node_modules'))) symlinkSync(join(repo, 'node_modules'), join(dir, 'node_modules'));
   return dir;
 };
