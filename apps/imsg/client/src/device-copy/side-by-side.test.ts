@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  canonicalCompareJson,
+  compareKeys,
   createSideBySide,
   hashConversationId,
   LONG_DIFF_MS,
@@ -296,5 +298,39 @@ describe("side-by-side comparator", () => {
     expect(sbs.isFallenBack()).toBe(true);
     sbs.setServer({ views: "page", version: 8 });
     expect(sbs.isFallenBack()).toBe(false);
+  });
+});
+
+describe("compareKeys", () => {
+  const row = (id: number, text = "hi") => ({ _id: `c${id}`, lastMessage: { text, dateCreated: id }, gmail: { historyId: `${Math.random()}`, subject: "s" }, gone: undefined });
+  const equal = (a: unknown, b: unknown) => { const [x, y] = compareKeys(a, b); return x === y; };
+
+  test("says two answers are equal exactly when their canonical JSON is", () => {
+    const rows = [row(1), row(2), row(3)];
+    const cases: [unknown, unknown][] = [
+      [rows, [row(1), row(2), row(3)]],
+      [rows, [row(1), row(2, "edited"), row(3)]],
+      [rows, [row(2), row(1), row(3)]],
+      [rows, [row(1), row(2)]],
+      [rows, []],
+      [{ rows, done: true }, { done: true, rows: [row(1), row(2), row(3)] }],
+      [{ rows, done: true }, { rows, done: false }],
+      [{ rows, done: true }, { rows }],
+      [{ rows: [], done: true }, []],
+      [row(1), row(1)],
+      [null, row(1)],
+      [null, null],
+    ];
+    for (const [a, b] of cases) expect(equal(a, b), JSON.stringify([a, b])).toBe(canonicalCompareJson(a) === canonicalCompareJson(b));
+  });
+
+  test("reads only the rows that changed since the last time", () => {
+    let read = 0;
+    const counted = (id: number) => ({ _id: `r${id}`, get text() { read++; return "hi"; } });
+    const rows = Array.from({ length: 500 }, (_, id) => counted(id));
+    compareKeys(rows, rows);
+    expect(read).toBe(500);
+    compareKeys([...rows.slice(0, 499), counted(999)], rows);
+    expect(read).toBe(501);
   });
 });

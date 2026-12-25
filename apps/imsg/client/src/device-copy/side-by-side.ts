@@ -140,6 +140,41 @@ export function canonicalCompareJson(value: unknown): string {
   return JSON.stringify(normalizeForCompare(value));
 }
 
+/**
+ * A number for each text a row has read as, so a list of thousands is compared by its numbers. It changes one row at a
+ * time, and the others keep their object, so only that one is read again.
+ */
+let numbers = new Map<string, number>();
+let numberOf = new WeakMap<object, number>();
+let next = 0;
+const NUMBERS_KEPT = 50_000;
+function rowNumber(row: unknown): number {
+  const known = row !== null && typeof row === "object" ? numberOf.get(row) : undefined;
+  if (known !== undefined) return known;
+  const text = canonicalCompareJson(row);
+  let number = numbers.get(text);
+  if (number === undefined) numbers.set(text, number = next++);
+  if (row !== null && typeof row === "object") numberOf.set(row, number);
+  return number;
+}
+
+/** Equal for two values exactly when their canonical JSON is. */
+export function compareKeys(a: unknown, b: unknown): [string, string] {
+  if (numbers.size > NUMBERS_KEPT) {
+    numbers = new Map();
+    numberOf = new WeakMap();
+  }
+  const key = (value: unknown): string => {
+    if (Array.isArray(value)) return `[${value.map(rowNumber).join()}]`;
+    if (value !== null && typeof value === "object" && "rows" in value && Array.isArray(value.rows)) {
+      const { rows, ...rest } = value;
+      return `[${rows.map(rowNumber).join()}]${canonicalCompareJson(rest)}`;
+    }
+    return canonicalCompareJson(value);
+  };
+  return [key(a), key(b)];
+}
+
 function dayKey(ms: number): string {
   const date = new Date(ms);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -324,8 +359,7 @@ export function createSideBySide(deps: SideBySideDeps = {}): SideBySide {
       }
 
       const planted = isPlanted(key);
-      const copyJson = canonicalCompareJson(copyValue);
-      const liveJson = canonicalCompareJson(liveValue);
+      const [copyJson, liveJson] = compareKeys(copyValue, liveValue);
       const equal = !planted && copyJson === liveJson;
       if (!sameViews) return { useCopy: equal, differed: !equal, fallenBack: false };
       const sig = `${planted ? "P" : "E"}:${copyJson}\0${liveJson}`;
