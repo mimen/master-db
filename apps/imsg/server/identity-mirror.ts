@@ -180,7 +180,8 @@ export class IdentityMirror {
       const next = new Map<string, MirrorEntry>();
       for (const entry of body.value) {
         const key = handleMatchKey(entry.normalized);
-        if (key) next.set(key, { name: entry.display_name, terms: entry.terms ?? [], crm: entry.crm ?? {} });
+        // Two people can share a number. The first, who was there first, names it, as in Convex (personLookup.ts).
+        if (key && !next.has(key)) next.set(key, { name: entry.display_name, terms: entry.terms ?? [], crm: entry.crm ?? {} });
       }
       this.byKey = next;
       this.appliedNameGen = gen;
