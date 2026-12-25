@@ -1,5 +1,5 @@
 /** The page, its worker and one made-up IndexedDB together: what is left on the disk after the copy erases itself. */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import type { ConvexReactClient } from "convex/react";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import type { ChatSummary } from "@shared/types";
@@ -8,6 +8,9 @@ import { saveChatSnapshot } from "@/lib/chat-snapshot";
 import { startCopy } from "./link";
 import { openDatabase, webCipher, webSecrets, webStorage } from "./web-storage";
 import type { FromWorker, ToWorker } from "./wire";
+
+// Nothing left readable by an earlier version. Without this, the stand-in of whichever test file ran before is still here.
+mock.module("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => undefined, removeItem: async () => undefined, getAllKeys: async () => [] } }));
 
 const KEY = Uint8Array.from({ length: 32 }, (_, i) => i);
 
