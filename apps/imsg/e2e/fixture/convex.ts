@@ -221,8 +221,8 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
    */
   // Settings' accounts: the Mac's iMessage account, and Slack once a spec connects it.
   const slackAccount = { connected: false, ever: false };
-  const gmailAccount = { connected: false, ever: false };
-  const personalGmail = { connected: false, ever: false };
+  const gmailAccount = { connected: false, ever: false, health: "ok" as "ok" | "needsAttention", staleMs: 0 };
+  const personalGmail = { connected: false, ever: false, health: "ok" as "ok" | "needsAttention", staleMs: 0 };
   const mini = { online: true, heartbeat: true, beatAt: new Date().getTime(), notSentAfterMs: NOT_SENT_AFTER_MS, held: new Map<string, { release: () => void; timer: ReturnType<typeof setTimeout> }>() };
   let resetEpoch = 0;
   const strand = (clientKey: string, error: string, epoch = resetEpoch) => {
@@ -624,11 +624,20 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
       return row ? { ...row, peerTyping: row.peerTyping && row.expiresAt > new Date().getTime() } : null;
     },
     "comma/bridgeState:routeExecutorStatus": async (args) => {
-      if (args.platform === "slack") {
+      const platform = (args.platform as string | undefined) ?? (args.route as { platform?: string } | undefined)?.platform;
+      if (platform === "slack") {
         return { key: "slack:account-slack", connected: true, lastSeenAt: new Date().getTime(), capabilities: { executor: "slack" } };
       }
-      if (args.platform === "gmail") {
-        return { key: "gmail:account-gmail", connected: true, lastSeenAt: new Date().getTime(), capabilities: { executor: "gmail" } };
+      if (platform === "gmail") {
+        const isPersonal = args.accountId === "account-gmail-personal";
+        const mailbox = isPersonal ? personalGmail : gmailAccount;
+        // Mail works here before Settings connects a mailbox, so only one that was connected can be away.
+        return {
+          key: `gmail:${isPersonal ? "account-gmail-personal" : "account-gmail"}`,
+          connected: !mailbox.ever || mailbox.connected,
+          lastSeenAt: new Date().getTime() - mailbox.staleMs,
+          capabilities: { executor: "gmail" },
+        };
       }
       // On the wall clock the browser judges it by, once a minute like the bridge, so a poll is not a new state.
       // A Mini that is away last beat ten minutes ago.
@@ -642,17 +651,17 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
       { _id: "account-imessage", platform: "imessage", label: "iMessage", health: "ok", connected: true, createdAt: 1 },
       ...(slackAccount.ever ? [{ _id: "account-slack", platform: "slack", label: "AUF", health: "ok", connected: slackAccount.connected, createdAt: 2 }] : []),
       ...(gmailAccount.ever ? [{
-        _id: "account-gmail", platform: "gmail", label: "milad@auf.test", health: "ok", connected: gmailAccount.connected, createdAt: 3,
+        _id: "account-gmail", platform: "gmail", label: "milad@auf.test", health: gmailAccount.health, connected: gmailAccount.connected, createdAt: 3,
         gmailApp: "workspace", selfHandles: ["milad@auf.test", "milad@alias.test"],
       }] : []),
       ...(personalGmail.ever ? [{
-        _id: "account-gmail-personal", platform: "gmail", label: "milad@personal.test", health: "ok", connected: personalGmail.connected, createdAt: 4,
+        _id: "account-gmail-personal", platform: "gmail", label: "milad@personal.test", health: personalGmail.health, connected: personalGmail.connected, createdAt: 4,
         gmailApp: "personal", selfHandles: ["milad@personal.test"], ...(personalGmail.connected ? { reconnectBy: browserClockNow() + MIDWAY_THROUGH_DAY_FIVE_MS } : {}),
       }] : []),
     ],
     // The fixture's Google consent screen approves at once, as the real callback lands the mailbox.
     "comma/googleAuth:startGmailConnect": async (args) => {
-      Object.assign(args.app === "personal" ? personalGmail : gmailAccount, { connected: true, ever: true });
+      Object.assign(args.app === "personal" ? personalGmail : gmailAccount, { connected: true, ever: true, health: "ok", staleMs: 0 });
       return "/__fixture/gmail-connected";
     },
     "comma/googleAuth:disconnectGmail": async (args) => {
@@ -1104,15 +1113,30 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
   // Makes the next email send's answer get lost (unknown until the check finds it), Gmail refuse the next send or archive; seeds the
   // invoice thread, or connects both mailboxes.
   app.post("/__fixture/mail", async (c) => {
-    const body = await c.req.json<{ loseNextAnswerMs?: number; refuseNextArchive?: string; refuseNextSend?: string; longThread?: boolean; invoice?: boolean; mailboxes?: boolean }>();
+    const body = await c.req.json<{
+      loseNextAnswerMs?: number;
+      refuseNextArchive?: string;
+      refuseNextSend?: string;
+      longThread?: boolean;
+      invoice?: boolean;
+      mailboxes?: boolean;
+      aufHealth?: "ok" | "needsAttention";
+      personalHealth?: "ok" | "needsAttention";
+      aufStaleMs?: number;
+      personalStaleMs?: number;
+    }>();
     if (body.refuseNextSend !== undefined) mailWorld.refuseNextSend(body.refuseNextSend);
     if (body.loseNextAnswerMs !== undefined) mailWorld.loseNextAnswer(body.loseNextAnswerMs);
     if (body.invoice) mailWorld.seedInvoice();
     // Both mailboxes connected, as Settings shows them after Connect.
     if (body.mailboxes) {
-      for (const mailbox of [gmailAccount, personalGmail]) Object.assign(mailbox, { connected: true, ever: true });
+      for (const mailbox of [gmailAccount, personalGmail]) Object.assign(mailbox, { connected: true, ever: true, health: "ok", staleMs: 0 });
       mailWorld.splitMailboxes();
     }
+    if (body.aufHealth !== undefined) gmailAccount.health = body.aufHealth;
+    if (body.personalHealth !== undefined) personalGmail.health = body.personalHealth;
+    if (body.aufStaleMs !== undefined) gmailAccount.staleMs = body.aufStaleMs;
+    if (body.personalStaleMs !== undefined) personalGmail.staleMs = body.personalStaleMs;
     if (body.longThread) mailWorld.seedLongThread();
     if (body.refuseNextArchive !== undefined) mailWorld.refuseNextArchive(body.refuseNextArchive);
     return c.json({ ok: true });
@@ -1139,8 +1163,8 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
     resetEpoch += 1;
     for (const { timer } of mini.held.values()) clearTimeout(timer);
     Object.assign(slackAccount, { connected: false, ever: false });
-    Object.assign(gmailAccount, { connected: false, ever: false });
-    Object.assign(personalGmail, { connected: false, ever: false });
+    Object.assign(gmailAccount, { connected: false, ever: false, health: "ok", staleMs: 0 });
+    Object.assign(personalGmail, { connected: false, ever: false, health: "ok", staleMs: 0 });
     slackWorld.reset();
     mailWorld.reset();
     commaScheduled.clear();
