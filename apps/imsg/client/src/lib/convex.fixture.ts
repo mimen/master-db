@@ -65,6 +65,21 @@ async function fetchQuery(name: string, args: Record<string, unknown>): Promise<
   }
 }
 
+/** How many saves have landed. */
+let saves = 0;
+
+/**
+ * An answer that began after every save that has landed. One from before a save is asked for again, because Convex's
+ * client never shows a query as it was before a save it has already settled.
+ */
+async function fetchFresh(name: string, args: Record<string, unknown>): Promise<unknown> {
+  for (;;) {
+    const before = saves;
+    const value = await fetchQuery(name, args);
+    if (saves === before) return value;
+  }
+}
+
 /** Keeps a polled value, and the previous object when nothing changed. Answers whether it changed. */
 function keep(key: string, name: string, args: Record<string, unknown>, value: unknown): boolean {
   const prior = results.get(key);
@@ -83,7 +98,7 @@ function watch(name: string, args: Record<string, unknown>): () => void {
   const poll = async () => {
     if (inFlight) return;
     inFlight = true;
-    const value = await fetchQuery(name, args);
+    const value = await fetchFresh(name, args);
     inFlight = false;
     if (live.has(key) && keep(key, name, args, value)) rebuild();
   };
@@ -103,7 +118,7 @@ function drop(layer: Layer): void {
 
 /** One server transition: every live query refreshed, applied in one rebuild without the landed update. */
 async function transition(landed: Layer): Promise<void> {
-  const fetched = await Promise.all([...live].map(async ([key, { name, args }]) => [key, name, args, await fetchQuery(name, args)] as const));
+  const fetched = await Promise.all([...live].map(async ([key, { name, args }]) => [key, name, args, await fetchFresh(name, args)] as const));
   for (const [key, name, args, value] of fetched) if (live.has(key)) keep(key, name, args, value);
   drop(landed);
 }
@@ -123,6 +138,7 @@ async function mutation<Ref extends Mutation>(ref: Ref, args: FunctionArgs<Ref>,
     if (layer) drop(layer);
     throw error;
   }
+  saves++;
   if (layer) await transition(layer);
   return value;
 }

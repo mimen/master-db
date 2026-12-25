@@ -78,6 +78,8 @@ export function createDraftSync({ text, confirmed, write, onRemote, onError }: {
       state.updatedAt = Math.max(state.updatedAt, remote?.updatedAt ?? 0);
       if (next !== undefined) {
         state.confirmed = next || undefined;
+        // The field now holds Convex's text, not typing, so Convex may still change or clear it.
+        state.dirty = false;
         if (next !== state.text) {
           state.text = next;
           onRemote(next);

@@ -73,6 +73,30 @@ function makeHarness(initialDraft: Draft | null, initialList: DraftList) {
 }
 
 describe("optimisticDraft", () => {
+  test("save draws the composer's text over the stored draft, and rolls back on refusal", async () => {
+    const typed = makeHarness(makeDraft(), []);
+    optimisticDraft.save(typed.store as never, { conversationId: CONV, text: "hello there" });
+    expect(typed.draft).toEqual(makeDraft({ text: "hello there" }));
+
+    const refused = makeHarness(makeDraft(), []);
+    await expect(refused.run(optimisticDraft.save, { conversationId: CONV, text: "" }, true)).rejects.toThrow("refused");
+    expect(refused.draft).toEqual(makeDraft());
+  });
+
+  test("saving an empty composer removes the draft, unless files are still attached", () => {
+    const text = makeHarness(makeDraft({ attachments: undefined }), []);
+    optimisticDraft.save(text.store as never, { conversationId: CONV, text: "" });
+    expect(text.draft).toBeNull();
+
+    const files = makeHarness(makeDraft(), []);
+    optimisticDraft.save(files.store as never, { conversationId: CONV, text: "" });
+    expect(files.draft).toEqual(makeDraft({ text: "" }));
+
+    const none = makeHarness(null, []);
+    optimisticDraft.save(none.store as never, { conversationId: CONV, text: "first words" });
+    expect(none.draft).toBeNull();
+  });
+
   test("removeAttachment drops the attachment immediately while delayed and rolls back on refusal", async () => {
     const h = makeHarness(makeDraft(), [{ conversationId: CONV, text: "hello", source: "user", updatedAt: 100, attachmentCount: 2 }]);
     optimisticDraft.removeAttachment(h.store as never, { conversationId: CONV, storageId: FILE_A });
