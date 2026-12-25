@@ -7,7 +7,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => sameValue((a as Fields)[key], (b as Fields)[key]));
+  return keys.length === Object.keys(b).length && keys.every((key) => key in b && sameValue((a as Fields)[key], (b as Fields)[key]));
 }
 
 /** `next`, or `last` itself when it holds the same rows in the same order, so what hangs off the list does nothing. */

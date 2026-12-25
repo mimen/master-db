@@ -11,7 +11,7 @@ const chat = (id: string, more: Partial<ChatSummary> = {}): ChatSummary => ({
 test("sameValue compares what values say, whatever order the fields are in", () => {
   expect(sameValue({ a: 1, b: [{ c: null }] }, { b: [{ c: null }], a: 1 })).toBe(true);
   expect(sameValue([], [])).toBe(true);
-  for (const [a, b] of [[{ a: 1 }, { a: 2 }], [{ a: 1 }, { b: 1 }], [{ a: 1 }, { a: 1, b: 1 }], [[1, 2], [2, 1]], [[1], [1, 2]], [null, {}], [undefined, null], ["1", 1], [() => 1, () => 1]]) {
+  for (const [a, b] of [[{ a: 1 }, { a: 2 }], [{ a: 1 }, { b: 1 }], [{ a: undefined }, { b: 1 }], [{ a: 1 }, { a: 1, b: 1 }], [[1, 2], [2, 1]], [[1], [1, 2]], [null, {}], [undefined, null], ["1", 1], [() => 1, () => 1]]) {
     expect(sameValue(a, b), JSON.stringify([a, b])).toBe(false);
     expect(sameValue(b, a), JSON.stringify([b, a])).toBe(false);
   }
