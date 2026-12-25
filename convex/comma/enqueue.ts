@@ -64,7 +64,8 @@ export async function repeatedSend(ctx: MutationCtx, { clientKey, conversationId
   if (!lane || await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", clientKey)).unique()) return null;
   const parts = await sendParts(ctx, conversationId, payload);
   const recent = async (status: "unknown" | "sent") => await ctx.db.query("comma_outbox")
-    .withIndex("by_lane_status_createdAt", (q) => q.eq("lane", lane).eq("status", status).gt("createdAt", Date.now() - REPEAT_WINDOW_MS)).order("desc").take(50);
+    .withIndex("by_lane_status_createdAt", (q) => q.eq("lane", lane).eq("status", status).gt("createdAt", Date.now() - REPEAT_WINDOW_MS)).order("desc")
+    .filter((q) => q.eq(q.field("payload.kind"), payload.kind)).take(50);
   for (const row of [...await recent("unknown"), ...await recent("sent")]) {
     const found = row.foundAt !== undefined && (row.retriedAs === undefined || row.retriedAs === clientKey);
     if ((!found && !beingChecked(row)) || await sendParts(ctx, row.conversationId, row.payload) !== parts) continue;

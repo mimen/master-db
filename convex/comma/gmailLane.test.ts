@@ -395,6 +395,10 @@ describe("unknown sends", () => {
     expect(first).toMatchObject({ status: "sent" });
     expect(google.sent).toHaveLength(2);
 
+    // Any number of archives since then hide neither.
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 60; i++) await ctx.db.insert("comma_outbox", { clientKey: `a${i}`, lane: "gmail", status: "sent", attempts: 1, payload: { kind: "archive" }, createdAt: Date.now(), updatedAt: Date.now() });
+    });
     // The first one turned up in Sent, so trying again is answered with it, on a replay too.
     for (let i = 0; i < 2; i++) expect(await as.mutation(api.comma.outbox.enqueue, { clientKey: "n4", payload })).toBe(first._id);
     await settle(t);

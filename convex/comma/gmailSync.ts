@@ -15,7 +15,7 @@ import { internalMutation, patchUnseen } from "./changeLog";
 import { gmail } from "./conversationIdentity";
 import { findByKey, findMessage } from "./conversationLookup";
 import { GMAIL_API, googleApi, GoogleApiError } from "./gmailApi";
-import { writeGmailFiles } from "./gmailFiles";
+import { gmailAttachmentGuid, writeGmailFiles } from "./gmailFiles";
 import { METADATA_HEADERS, parseGmailMessage, type EmailAddress, type RawGmailMessage } from "./gmailMessage";
 import { gmailToken, pushTopic } from "./googleAuth";
 import { resurfaceOnMessages } from "./later";
@@ -157,8 +157,12 @@ export async function insertGmailMessages(ctx: MutationCtx, account: Doc<"comma_
     if (stored) {
       // A message stored before Comma kept Gmail's attachments or Reply-To gets them from any later full read.
       const patch: Partial<Doc<"comma_messages">> = {};
-      if (message.attachments?.length && !stored.attachmentGuids.length) {
-        patch.attachmentGuids = await writeGmailFiles(ctx, account._id, stored.conversationId, message);
+      if (!stored.attachmentGuids.length) {
+        if (message.attachments?.length) patch.attachmentGuids = await writeGmailFiles(ctx, account._id, stored.conversationId, message);
+      } else {
+        // A file whose download failed for good gets another try. Only the parts the message lists, so none shows twice.
+        const listed = message.attachments?.filter((file) => stored.attachmentGuids.includes(gmailAttachmentGuid(message.id, file.partId)));
+        if (listed?.length) await writeGmailFiles(ctx, account._id, stored.conversationId, { ...message, attachments: listed });
       }
       if (message.replyTo?.length && stored.gmail && !stored.gmail.replyTo?.length) {
         patch.gmail = { ...stored.gmail, replyTo: message.replyTo };
@@ -768,6 +772,12 @@ async function leftInbox(ctx: ActionCtx, token: string, accountId: Id<"comma_acc
 }
 
 /**
+ * What a backfill waits out instead of counting: a rate limit, and a token that ran out partway through a page, since a
+ * page takes minutes. The next try gets a new token, or stops there if Google withdrew the mailbox's access.
+ */
+const readAgainLater = (error: unknown): boolean => error instanceof GoogleApiError && (error.rateLimited || error.status === 401);
+
+/**
  * Reads one page of threads, writes each quietly, saves where it got to, and schedules the next. A rate limit waits;
  * any other error retries the page, since re-reading it is safe, up to PAGE_TRIES in a row.
  */
@@ -800,7 +810,8 @@ export const backfill = internalAction({
       }
       const self = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
       if ((state.failures ?? 0) + 1 < PAGE_TRIES) for (const threadId of threadIds) await readThread(ctx, token, accountId, threadId, true, self, { quota: pace });
-      else await ctx.runMutation(internal.comma.gmailSync.saveUnreadable, { accountId, ...await readThreads(ctx, token, accountId, threadIds, true, self, { quota: pace }) });
+      // Saved thread by thread: a page takes minutes, and the sync may note one of its threads after it was read here.
+      else for (const threadId of threadIds) await ctx.runMutation(internal.comma.gmailSync.saveUnreadable, { accountId, ...await readThreads(ctx, token, accountId, [threadId], true, self, { quota: pace }) });
       if (step === "left") {
         next = remainingLeft?.length ? { run, steps: state.steps, left: remainingLeft } : { run, steps: state.steps.slice(1) };
       } else {
@@ -809,7 +820,7 @@ export const backfill = internalAction({
       delay = Math.max(STEP_MS, pace.owedMs());
     } catch (error) {
       const carried = step === "left" && leftPool ? { left: leftPool } : {};
-      if (error instanceof GoogleApiError && error.rateLimited) {
+      if (readAgainLater(error)) {
         const rateLimits = (state.rateLimits ?? 0) + 1;
         next = { ...state, ...carried, rateLimits };
         delay = rateLimitWait(rateLimits, 30_000);
@@ -858,7 +869,7 @@ export const startFilesBackfill = internalAction({
   },
 });
 
-/** One page of held threads per step. A rate limit retries the same page later; any other error stops the run, with its error in the logs. */
+/** One page of held threads per step. A rate limit or a lapsed token retries the same page later; any other error stops the run, with its error in the logs. */
 export const filesBackfill = internalAction({
   args: { accountId: v.id("comma_accounts"), cursor: v.union(v.string(), v.null()), rateLimits: v.optional(v.number()) },
   returns: v.null(),
@@ -871,7 +882,7 @@ export const filesBackfill = internalAction({
     try {
       for (const threadId of page.threadIds) await readThread(ctx, token, accountId, threadId, true, self, { quota: pace, bodies: true });
     } catch (error) {
-      if (!(error instanceof GoogleApiError && error.rateLimited)) throw error;
+      if (!readAgainLater(error)) throw error;
       await ctx.scheduler.runAfter(rateLimitWait(rateLimits, 30_000), internal.comma.gmailSync.filesBackfill, { accountId, cursor, rateLimits: rateLimits + 1 });
       return null;
     }
