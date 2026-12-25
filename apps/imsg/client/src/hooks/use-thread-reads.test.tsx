@@ -84,7 +84,7 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
   // The first read loads this on demand, and on a busy machine that outlasts the wait after it.
   await import("@/lib/conversation-state");
   const { ChatDirectoryContext, useConversation } = await import("./use-chat-directory");
-  const { useMessages } = await import("./use-messages");
+  const { useThread } = await import("./use-thread");
   const { useThreadReads } = await import("./use-thread-reads");
 
   const asRow = (row: Row) => ({
@@ -94,6 +94,8 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
   /** The copy: what it last took from the server, and what it tells the page. */
   const copy = {
     rows: [] as Row[],
+    /** The page a thread shows for a moment when it is opened again, while the list has moved on. */
+    oldPage: null as Row[] | null,
     readAt: new Map<ConversationId, number>(),
     status: { loaded: true, filled: true, caughtUp: true } as CopyStatus,
     followers: new Map<string, (answer: Answer) => void>(),
@@ -102,7 +104,7 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
       if (!("conversationId" in question)) return { value: [], complete: copy.status.filled };
       const id = question.conversationId as ConversationId;
       const rows = copy.rows.filter((row) => row.conversationId === id).sort((a, b) => b.dateCreated - a.dateCreated);
-      if (question.ask === "messages") return { value: { rows: rows.map(asRow), done: true }, complete: copy.status.filled };
+      if (question.ask === "messages") return { value: { rows: (copy.oldPage ?? rows).map(asRow), done: true }, complete: copy.status.filled };
       const last = rows[0];
       const unreadCount = rows.filter((row) => !row.isFromMe && row.dateCreated > (copy.readAt.get(id) ?? 0)).length;
       return { complete: copy.status.filled, value: {
@@ -159,11 +161,9 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
   let row: ReturnType<typeof useConversation>;
   let seen: string[] = [];
   function Thread({ id, previewOnly = false }: { id: ConversationId; previewOnly?: boolean }) {
-    const conversation = useConversation(id);
-    const { messages, newestMessages } = useMessages(id, null);
-    useThreadReads({ conversationId: id, exists: conversation !== undefined && conversation !== null, listed: conversation?.lastMessage ?? null, messages, newestMessages, previewOnly });
-    row = conversation;
-    seen = messages.map((message) => message.guid);
+    const { thread } = useThread({ conversationId: id, previewOnly });
+    row = useConversation(id);
+    seen = thread.messages.map((message) => message.guid);
     return null;
   }
   /** The list keeps its rows while a thread is open or not. */
@@ -191,6 +191,7 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
     server.readAt.clear();
     Object.assign(server, { connected: true, refuses: false, silent: false, reads: [], waiting: [] });
     toasts.length = 0;
+    copy.oldPage = null;
     pull();
     copy.status = { loaded: true, filled: true, caughtUp: true };
     sideBySide = createSideBySide({ store: null, flushAfterMs: 0 });
@@ -509,6 +510,21 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
     } finally {
       Date.now = realNow;
     }
+  });
+
+  test("a thread opened again on its old page is read once, though the rest fills in after", async () => {
+    copy.oldPage = [...server.of(A)];
+    await arrives("a2", A, 2_000);
+    pull();
+    await open(A);
+    expect(seen).toEqual(["a1"]);
+    expect(server.reads).toHaveLength(1);
+    copy.oldPage = null;
+    await show();
+    await settle();
+    expect(seen).toEqual(["a1", "a2"]);
+    expect(server.unread(A)).toEqual([]);
+    expect(server.reads).toHaveLength(1);
   });
 
   test("a preview reads nothing that lands in it", async () => {
