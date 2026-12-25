@@ -36,6 +36,8 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
     readAt: new Map<ConversationId, number>(),
     connected: true,
     refuses: false,
+    /** Connected, but it has not answered the last question yet. */
+    silent: false,
     /** Every read that reached the server, with the time it was sent for. */
     reads: [] as { conversationId: ConversationId; at: number }[],
     waiting: [] as (() => void)[],
@@ -64,7 +66,7 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
       localQueryResult: () => {
         const name = getFunctionName(ref);
         if (name === "comma/outbox:getCommand") return { status: "sent", result: { kind: "markRead", ok: true } };
-        if (name !== "comma/history:messageWindow" || args.after === undefined || !server.connected) return undefined;
+        if (name !== "comma/history:messageWindow" || args.after === undefined || !server.connected || server.silent) return undefined;
         return server.of(args.conversationId).filter((row) => row.dateCreated > args.after!).map(asRow);
       },
     }),
@@ -187,7 +189,7 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
       { conversationId: B, guid: "b1", dateCreated: 1_100, isFromMe: false },
     ];
     server.readAt.clear();
-    Object.assign(server, { connected: true, refuses: false, reads: [], waiting: [] });
+    Object.assign(server, { connected: true, refuses: false, silent: false, reads: [], waiting: [] });
     toasts.length = 0;
     pull();
     copy.status = { loaded: true, filled: true, caughtUp: true };
@@ -216,16 +218,17 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
     expect(listed?.flags.unread, "the list says so too").toBe(true);
   });
 
-  test("opened offline and moved on, with nothing new: read once the copy has caught up", async () => {
+  test("opened offline and moved on, with nothing new: read once the server has said so", async () => {
     const before = Date.now();
     await drop();
     await open(A);
     await open(null);
+    expect(server.reads).toEqual([]);
     await reconnect();
-    expect(server.reads, "the copy may still be missing something").toEqual([]);
-    await catchUp();
     expect(server.unread(A)).toEqual([]);
     expect(server.reads).toHaveLength(1);
+    expect(copy.status.caughtUp, "the copy has not heard of it yet").toBe(false);
+    expect(listed?.flags.unread, "and shows it as read all the same").toBe(false);
     // Convex clears the count only for a read at or after the conversation's last event, which may be later than a1.
     expect(server.reads[0]!.at).toBeGreaterThanOrEqual(before);
     // The copy hears of the read as it hears of everything else.
@@ -280,13 +283,43 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
     await arrives("b2", B, 2_000);
     pull();
     await show();
-    expect(seen, "on screen, but the copy is still behind").toEqual(["b1", "b2"]);
-    expect(server.reads).toEqual([]);
+    await settle();
+    expect(seen, "on screen, while the copy is still behind").toEqual(["b1", "b2"]);
+    expect([server.unread(A), server.unread(B)]).toEqual([[], []]);
     await arrives("a2", A, 2_100);
     await arrives("b3", B, 2_200);
     await catchUp();
     expect(seen).toEqual(["b1", "b2", "b3"]);
     expect(server.unread(B)).toEqual([]);
+    expect(server.unread(A), "nobody saw this one").toEqual(["a2"]);
+  });
+
+  test("connected to a copy that never catches up: what was on screen is read, and what was not stays unread", async () => {
+    await drop();
+    await arrives("a2", A, 2_000);
+    await open(A);
+    await open(B);
+    await open(null);
+    await reconnect();
+    await settle();
+    expect(copy.status.caughtUp).toBe(false);
+    expect(server.unread(B)).toEqual([]);
+    expect(server.unread(A), "a2 was never shown").toEqual(["a1", "a2"]);
+  });
+
+  test("a read waits for as long as the server has not said whether something came in", async () => {
+    await drop();
+    await open(A);
+    await open(null);
+    server.silent = true;
+    await arrives("a2", A, 2_000);
+    await reconnect();
+    await settle();
+    expect(server.reads).toEqual([]);
+    server.silent = false;
+    await act(async () => { for (const run of [...server.watchers]) run(); });
+    await settle();
+    expect(server.reads).toEqual([]);
     expect(server.unread(A)).toEqual(["a1", "a2"]);
   });
 

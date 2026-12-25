@@ -39,11 +39,7 @@ function sideBySideKeyOf(followKey: string): string | null {
   }
 }
 
-/** How long a connected page waits for a copy that is behind before it shows the server's answers instead. */
-const BEHIND_MS = 10_000;
-
-export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null, connected: () => boolean = () => false,
-  after = (ms: number, run: () => void) => { const id = setTimeout(run, ms); return () => clearTimeout(id); }): CopyRuntime {
+export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null, connected: () => boolean = () => false): CopyRuntime {
   let status: CopyStatus = link.status();
   const stateListeners = new Set<() => void>();
   const follows = new Map<string, Slot>();
@@ -51,22 +47,7 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null,
   const emit = (set: Set<() => void>) => {
     for (const fn of set) fn();
   };
-  let stuck = false;
-  let stopLooking: (() => void) | null = null;
-  const isFallenBack = () => stuck || (sideBySide?.isFallenBack() ?? false);
-  /** Connected at two looks in a row and still behind: the copy can't catch up, or not soon, and it may be old. */
-  const lookBehind = (wasConnected = false) => {
-    stopLooking?.();
-    stopLooking = null;
-    const was = stuck;
-    if (!status.filled || status.caughtUp) stuck = false;
-    else {
-      const isConnected = connected();
-      stuck = wasConnected && isConnected;
-      stopLooking = after(BEHIND_MS, () => lookBehind(isConnected));
-    }
-    if (stuck !== was) for (const set of [stateListeners, ...[...follows.values()].map((slot) => slot.listeners)]) emit(set);
-  };
+  const isFallenBack = () => sideBySide?.isFallenBack() ?? false;
 
   const attach = (key: string, slot: Slot) => {
     slot.stop = link.follow(JSON.parse(key) as Question, (answer) => {
@@ -84,16 +65,12 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null,
   };
 
   const stopStatus = link.onStatus(() => {
-    const { filled, caughtUp } = status;
     status = link.status();
-    if (filled !== status.filled || caughtUp !== status.caughtUp) lookBehind();
     // A copy that starts over or falls behind may never be compared again, so what differed before no longer counts.
     if (!status.caughtUp) sideBySide?.setReady(false);
     emit(stateListeners);
     for (const slot of follows.values()) emit(slot.listeners);
   });
-
-  lookBehind();
 
   const stopSideBySide = sideBySide?.subscribe(() => {
     if (sideBySide.isFallenBack()) detachFollows();
@@ -115,7 +92,7 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null,
       if (!slot) {
         slot = { answer: null, listeners: new Set(), stop: null };
         follows.set(key, slot);
-        if (!sideBySide?.isFallenBack()) attach(key, slot);
+        if (!isFallenBack()) attach(key, slot);
       }
       slot.listeners.add(listener);
       return () => {
@@ -137,7 +114,8 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null,
       const ready = status.caughtUp && (input.ready ?? true);
       if (!ready) {
         sideBySide.setReady(false);
-        // Connected, the server's answer in hand is newer than a copy that is still catching up.
+        // Connected, the server's answer in hand is newer than a copy that is still catching up. Where the server has not
+        // answered yet nobody asks this, and the copy stays on screen.
         return !connected();
       }
       return sideBySide.compare({ ...input, ready: true }).useCopy;
@@ -145,7 +123,6 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null,
     dispose() {
       stopStatus();
       stopSideBySide?.();
-      stopLooking?.();
       detachFollows();
       follows.clear();
       stateListeners.clear();

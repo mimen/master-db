@@ -32,8 +32,14 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
   const { createCopyRuntime } = await import("@/device-copy/boot");
   const { createSideBySide } = await import("@/device-copy/side-by-side");
   const { resetCopyForTests, setCopyRuntimeForTests } = await import("@/lib/copy-start");
+  // The bar gives a start three seconds. Here a second passes in ten milliseconds.
+  const realTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((run: () => void, ms = 0, ...args: []) => realTimeout(run, ms >= 1_000 ? ms / 100 : ms, ...args)) as typeof setTimeout;
+  const seconds = (count: number) => act(async () => { await new Promise((resolve) => realTimeout(resolve, count * 10)); });
   const { resetSignInForTests, signIn } = await import("@/lib/sign-in");
   const { useChats, useConvexChats } = await import("./use-chats");
+  const { ChatDirectoryContext } = await import("./use-chat-directory");
+  const { useMessages } = await import("./use-messages");
 
   const LIST: Question = { ask: "conversations" };
   const rows = (text: string) => [{
@@ -41,13 +47,23 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
     lastMessage: { guid: "m1", text, dateCreated: 1, isFromMe: false, senderName: null, hasAttachments: false }, unreadCount: 0,
   }];
 
+  const message = (text: string) => ({
+    _id: text, _creationTime: 1, guid: text, conversationId: "c1", chatGuid: "chat", dateCreated: 1, isFromMe: false, text, service: "iMessage", error: 0, edited: false, retracted: false,
+    isTapback: false, reactions: [], isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 1, attachments: [],
+  });
+
   function fakeCopy(status: CopyStatus, answer: Answer) {
     const listeners = new Set<() => void>();
     const followers = new Set<(answer: Answer) => void>();
     const link: CopyLink = {
       ask: async () => answer,
       act: async () => null,
-      follow: (_question, onAnswer) => {
+      follow: (question, onAnswer) => {
+        if (question.ask === "messages" || question.ask === "conversation") {
+          const value = question.ask === "messages" ? { rows: [message("from yesterday")], done: true } : rows("from yesterday")[0];
+          queueMicrotask(() => onAnswer({ value, complete: true }));
+          return () => undefined;
+        }
         followers.add(onAnswer);
         queueMicrotask(() => { if (followers.has(onAnswer)) onAnswer(answer); });
         return () => { followers.delete(onAnswer); };
@@ -63,18 +79,19 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
   }
 
   type Connection = { isWebSocketConnected: boolean; connectionRetries: number; hasEverConnected: boolean };
-  function fakeConvex(connection: Connection, list: () => unknown) {
+  function fakeConvex(connection: Connection, list: () => unknown, messages: () => unknown = () => undefined) {
     const watching = new Set<(state: Connection) => void>();
+    const queries = new Set<() => void>();
     const client = {
       watchQuery: (ref: Parameters<typeof getFunctionName>[0]) => ({
-        onUpdate: () => () => undefined,
-        localQueryResult: () => getFunctionName(ref) === "comma/queries:listConversations" ? list() : undefined,
+        onUpdate: (run: () => void) => { queries.add(run); return () => { queries.delete(run); }; },
+        localQueryResult: () => getFunctionName(ref) === "comma/queries:listConversations" ? list() : getFunctionName(ref) === "comma/queries:listMessages" ? messages() : undefined,
         journal: () => undefined,
       }),
       connectionState: () => connection,
       subscribeToConnectionState: (run: (state: Connection) => void) => { watching.add(run); return () => { watching.delete(run); }; },
     };
-    return { client, connection: (next: Partial<Connection>) => act(async () => { connection = { ...connection, ...next }; for (const run of [...watching]) run(connection); }) };
+    return { client, answers: () => act(async () => { for (const run of [...queries]) run(); }), connection: (next: Partial<Connection>) => act(async () => { connection = { ...connection, ...next }; for (const run of [...watching]) run(connection); }) };
   }
 
   let shown: (string | undefined)[] = [];
@@ -84,10 +101,18 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
     error = useChats("all", "all").error;
     return null;
   }
+  let thread: string[] = [];
+  function Thread() {
+    thread = useMessages("c1" as ConversationId, null).messages.map(({ text }) => text);
+    return null;
+  }
   let root: ReturnType<typeof createRoot>;
-  const open = async (client: unknown) => {
+  const open = async (client: unknown, withThread = false) => {
     root = createRoot(document.getElementById("root")!);
-    await act(async () => { root.render(createElement(ConvexProvider, { client: client as never }, createElement(List))); });
+    await act(async () => {
+      root.render(createElement(ConvexProvider, { client: client as never },
+        createElement(ChatDirectoryContext.Provider, { value: [] }, createElement(List), withThread ? createElement(Thread) : null)));
+    });
   };
   const online = Object.getOwnPropertyDescriptor(navigator, "onLine");
   const setOnline = (value: boolean) => Object.defineProperty(navigator, "onLine", { configurable: true, value });
@@ -133,6 +158,47 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
     expect(error).toBeNull();
   });
 
+  test("connected, but the server takes long to answer: the copy's list stays, and says that it is not current", async () => {
+    setOnline(true);
+    const copy = fakeCopy(behind, { value: rows("from yesterday"), complete: true });
+    setCopyRuntimeForTests(createCopyRuntime(copy.link, createSideBySide({ store: null, flushAfterMs: 0 }), () => true));
+    let answered = false;
+    const convex = fakeConvex(connected, () => answered ? { page: rows("from today"), isDone: true, continueCursor: "" } : undefined);
+    await open(convex.client);
+    expect({ shown, error }, "a start that is only a moment old").toEqual({ shown: ["from yesterday"], error: null });
+    await seconds(30);
+    expect({ shown, error }).toEqual({ shown: ["from yesterday"], error: "offline" });
+    answered = true;
+    await convex.answers();
+    expect({ shown, error }, "though the copy is still behind").toEqual({ shown: ["from today"], error: null });
+  });
+
+  test("a start that is answered in time never shows the bar", async () => {
+    setOnline(true);
+    const copy = fakeCopy(behind, { value: rows("from yesterday"), complete: true });
+    setCopyRuntimeForTests(createCopyRuntime(copy.link, createSideBySide({ store: null, flushAfterMs: 0 }), () => true));
+    await open(fakeConvex(connected, () => undefined).client);
+    await seconds(1);
+    await copy.tell(caughtUp);
+    await seconds(10);
+    expect({ shown, error }).toEqual({ shown: ["from yesterday"], error: null });
+  });
+
+  test("the list is the server's and the open thread still an old copy's: the bar stays until the thread is answered too", async () => {
+    setOnline(true);
+    const copy = fakeCopy(behind, { value: rows("from yesterday"), complete: true });
+    setCopyRuntimeForTests(createCopyRuntime(copy.link, createSideBySide({ store: null, flushAfterMs: 0 }), () => true));
+    let answered = false;
+    const convex = fakeConvex(connected, () => ({ page: rows("from today"), isDone: true, continueCursor: "" }),
+      () => answered ? { page: [message("from today")], isDone: true, continueCursor: "" } : undefined);
+    await open(convex.client, true);
+    await seconds(30);
+    expect({ shown, thread, error }).toEqual({ shown: ["from today"], thread: ["from yesterday"], error: "offline" });
+    answered = true;
+    await convex.answers();
+    expect({ shown, thread, error }).toEqual({ shown: ["from today"], thread: ["from today"], error: null });
+  });
+
   test("it says so as soon as neither the Mini nor Convex could be asked for a sign-in, though no connection has failed", async () => {
     setOnline(true);
     setCopyRuntimeForTests(createCopyRuntime(fakeCopy(behind, { value: rows("from yesterday"), complete: true }).link, null));
@@ -163,7 +229,7 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
     const copy = fakeCopy(caughtUp, { value: rows("wrong"), complete: true });
     const sideBySide = createSideBySide({ store: null, flushAfterMs: 0, now: () => now, after, views: "page" });
     sideBySide.setServer({ views: "page", version: 1 });
-    setCopyRuntimeForTests(createCopyRuntime(copy.link, sideBySide, () => true, after));
+    setCopyRuntimeForTests(createCopyRuntime(copy.link, sideBySide, () => true));
     await open(fakeConvex(connected, () => ({ page: rows("right"), isDone: true, continueCursor: "" })).client);
     await pass(11_000);
     expect(sideBySide.isFallenBack()).toBe(true);

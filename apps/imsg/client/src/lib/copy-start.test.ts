@@ -137,51 +137,22 @@ describe("copy-start reactive singleton", () => {
     runtime.dispose();
   });
 
-  test("a connected page stops showing a copy that stays behind, and shows it again once it has caught up", () => {
+  test("a copy that stays behind is still there to show, and gives way wherever the server has answered", () => {
     let online = false;
-    let due: (() => void) | null = null;
-    const look = () => { const run = due; due = null; run?.(); };
     const fake = makeFakeLink();
     fake.emitStatus({ loaded: true, filled: true, caughtUp: false });
-    const runtime = createCopyRuntime(fake.link, createSideBySide({ store: null, flushAfterMs: 0 }), () => online,
-      (_ms, run) => { due = run; return () => { due = null; }; });
+    const runtime = createCopyRuntime(fake.link, createSideBySide({ store: null, flushAfterMs: 0 }), () => online);
     const question: Question = { ask: "conversations" };
     const key = JSON.stringify(question);
-    let told = 0;
-    runtime.subscribeFollow(key, () => { told++; });
+    runtime.subscribeFollow(key, () => undefined);
     fake.emitAnswer(question, { value: ["old"], complete: true });
-    for (let i = 0; i < 5; i++) look();
-    expect(runtime.isFallenBack(), "offline, the copy is all there is").toBe(false);
+    const answered = { key: "conversations", copyValue: ["old"], liveValue: ["new"] };
+    expect(runtime.shouldUseCopy(answered), "offline, what the server said last is no newer").toBe(true);
 
     online = true;
-    look();
-    look();
-    expect(runtime.isFallenBack()).toBe(true);
-    expect(runtime.getFollow(key)).toBeNull();
-    expect(told).toBeGreaterThan(1);
-
-    fake.emitAnswer(question, { value: ["new"], complete: true });
-    fake.emitStatus({ loaded: true, filled: true, caughtUp: true });
+    expect(runtime.shouldUseCopy(answered)).toBe(false);
+    expect(runtime.getFollow(key), "for a question the server has not answered yet").toEqual({ value: ["old"], complete: true });
     expect(runtime.isFallenBack()).toBe(false);
-    expect(runtime.getFollow(key)).toEqual({ value: ["new"], complete: true });
-    expect(due).toBeNull();
-    runtime.dispose();
-  });
-
-  test("a copy gives way only when it was connected at two looks in a row", () => {
-    let online = false;
-    let due: (() => void) | null = null;
-    const look = () => { const run = due; due = null; run?.(); };
-    const fake = makeFakeLink();
-    fake.emitStatus({ loaded: true, filled: true, caughtUp: false });
-    const runtime = createCopyRuntime(fake.link, null, () => online, (_ms, run) => { due = run; return () => { due = null; }; });
-    look();
-    // Back online just before a look. Catching up takes a moment, and that is not staying behind.
-    online = true;
-    look();
-    expect(runtime.isFallenBack()).toBe(false);
-    look();
-    expect(runtime.isFallenBack()).toBe(true);
     runtime.dispose();
   });
 

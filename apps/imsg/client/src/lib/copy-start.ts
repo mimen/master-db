@@ -8,6 +8,7 @@ import { isCaughtUp } from "./live-socket";
 
 const IDLE: CopyStatus = { loaded: false, filled: false, caughtUp: false };
 const NOOP = () => undefined;
+const NO_SUBSCRIPTION = () => NOOP;
 
 let started = false;
 /** Whether it is known if this device has a copy. */
@@ -58,20 +59,56 @@ export const useSideBySideFallenBack = (): boolean =>
 /** Runs `listener` on every change of what `copyIsBehind` reads from the copy. */
 export const onCopyState = subscribeState;
 
+/** Every query has the server's answer as of now. The browser can know of a lost network before the connection does. */
+export const isConnected = (client: Pick<ConvexReactClient, "connectionState">): boolean =>
+  isCaughtUp(client.connectionState()) && (typeof navigator === "undefined" || navigator.onLine !== false);
+
 /**
- * Whether the screens may lack something the server has. They do while they show a copy that has not caught up, and
- * before a copy has loaded, when they show the list saved at the last launch. The page learns of a lost connection
- * before the copy's own status does, and the browser of a lost network before either. Without a copy, while it first
- * fills and after a fall back, the screens show the server's own answers.
+ * Whether the screens may lack something the server has. They may while the copy has not caught up, and before a copy
+ * has loaded, when they show the list saved at the last launch. The page learns of a lost connection before the copy's
+ * own status does. Without a copy, while it first fills and after a fall back, the screens show the server's own answers.
  */
 export function copyIsBehind(client: Pick<ConvexReactClient, "connectionState">): boolean {
-  const connected = () => isCaughtUp(client.connectionState()) && (typeof navigator === "undefined" || navigator.onLine !== false);
-  if (!runtime) return started && !settled && !connected();
+  if (!runtime) return started && !settled && !isConnected(client);
   if (runtime.isFallenBack()) return false;
   const { loaded, filled, caughtUp } = runtime.getStatus();
-  if (filled) return !caughtUp || !connected();
-  return !loaded && !connected();
+  if (filled) return !caughtUp || !isConnected(client);
+  return !loaded && !isConnected(client);
 }
+
+/** Every start shows the copy for a moment before the server has answered. Older than that, it has to say so. */
+const OLD_AFTER_MS = 3_000;
+let showing = 0;
+let oldTimer: ReturnType<typeof setTimeout>;
+let isOld = false;
+const oldListeners = new Set<() => void>();
+function setOld(next: boolean): void {
+  if (isOld === next) return;
+  isOld = next;
+  for (const fn of oldListeners) fn();
+}
+function onOld(run: () => void): () => void {
+  oldListeners.add(run);
+  return () => { oldListeners.delete(run); };
+}
+function countShowing(): () => void {
+  if (showing++ === 0) oldTimer = setTimeout(setOld, OLD_AFTER_MS, true);
+  return () => {
+    if (--showing > 0) return;
+    clearTimeout(oldTimer);
+    setOld(false);
+  };
+}
+const nothing = () => 0;
+
+/** Called by whatever shows rows, with whether they are the copy's. While the copy is behind, they count as old. */
+export function useShowsCopy(shows: boolean): void {
+  const { caughtUp } = useCopyStatus();
+  useSyncExternalStore(shows && !caughtUp ? countShowing : NO_SUBSCRIPTION, nothing, nothing);
+}
+
+/** Whether something on screen comes from a copy that is behind, connected or not. The offline bar says so. */
+export const useOldOnScreen = (): boolean => useSyncExternalStore(onOld, () => isOld, () => false);
 
 /** Whether there is a copy that has not said yet how far it is: its rows may still replace what a screen shows, with older ones. */
 export function copyIsLoading(): boolean {

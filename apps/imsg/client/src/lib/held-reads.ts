@@ -1,7 +1,7 @@
 import type { ConvexReactClient } from "convex/react";
 import type { ConversationId } from "@shared/types";
 import { addCopyOverlay } from "./copy-overlays";
-import { copyIsBehind, getCopyLink, onCopyState } from "./copy-start";
+import { copyIsBehind, getCopyLink, isConnected, onCopyState } from "./copy-start";
 import { messageWindow } from "./history-api";
 import { isInbound } from "./message-observers";
 import { rowAfter } from "./row-after";
@@ -9,9 +9,10 @@ import { rowAfter } from "./row-after";
 /**
  * Reads made while the screen shows a device copy that is behind the server. A read covers everything the server holds
  * when it lands, so sent from here it would also cover messages nobody saw. It waits instead, shown on this device only,
- * until the copy has caught up. If nothing came in after the newest message shown, it is sent. If something did, it is
- * dropped and the conversation shows as unread; a thread still open reads the new message itself. Quitting first loses
- * the read, which leaves the conversation unread.
+ * until the server has said whether anything came in after the newest message shown. If nothing did, everything it covers
+ * was on screen, and it is sent. If something did, it is dropped and the conversation shows as unread; a thread still open
+ * reads the new message itself. How far the copy has got decides nothing: one that never catches up holds back no read.
+ * Quitting first loses the read, which leaves the conversation unread.
  */
 
 export type HeldReadClient = Pick<ConvexReactClient, "watchQuery" | "connectionState" | "subscribeToConnectionState">;
@@ -36,7 +37,6 @@ export function holdRead(client: HeldReadClient, conversationId: ConversationId,
   dropHeldRead(conversationId);
   const askedAt = Date.now();
   return new Promise((resolve) => {
-    // Live, so the answer is there by the time the copy has caught up and the row never shows as unread in between.
     const after = client.watchQuery(messageWindow, { conversationId, after: until });
     /** Undefined until the server has answered. A failed answer counts as something new, which keeps the unread mark. */
     const somethingNew = (): boolean | undefined => {
@@ -47,17 +47,25 @@ export function holdRead(client: HeldReadClient, conversationId: ConversationId,
       }
     };
     let done = false;
+    let sent = false;
     const settle = () => {
-      if (done || copyIsBehind(client)) return;
-      // It turned out this device has no copy, so the screen showed what the server had said all along.
-      const noCopy = getCopyLink() === null;
-      const unseen = noCopy ? false : somethingNew();
-      if (unseen === undefined) return;
-      done = true;
-      // Convex clears the unread count only for a read at or after the conversation's last event, which need not be a
-      // message shown, so the read carries the time it is sent, like any other.
-      if (!unseen) resolve(send(noCopy ? askedAt : Date.now()));
-      drop();
+      if (done) return;
+      if (!sent) {
+        // It turned out this device has no copy, so the screen showed what the server had said all along.
+        const noCopy = getCopyLink() === null;
+        if (noCopy ? copyIsBehind(client) : !isConnected(client)) return;
+        const unseen = noCopy ? false : somethingNew();
+        if (unseen === undefined) return;
+        if (unseen) return drop();
+        sent = true;
+        // Convex clears the unread count only for a read at or after the conversation's last event, which need not be a
+        // message shown, so the read carries the time it is sent, like any other.
+        const sending = send(noCopy ? askedAt : Date.now());
+        resolve(sending);
+        sending.catch(drop);
+      }
+      // Until the copy has heard of the read, its own row would show as unread again.
+      if (!copyIsBehind(client)) drop();
     };
     const stops = [
       addCopyOverlay(conversationId, (row) => rowAfter.read(row, until)),
@@ -67,11 +75,13 @@ export function holdRead(client: HeldReadClient, conversationId: ConversationId,
       onNetworkBack(settle),
     ];
     const drop = () => {
+      if (done) return;
       done = true;
       held.delete(conversationId);
       for (const stop of stops) stop();
       resolve();
     };
     held.set(conversationId, { shownUntil: until, drop });
+    settle();
   });
 }

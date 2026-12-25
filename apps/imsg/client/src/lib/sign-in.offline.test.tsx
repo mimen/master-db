@@ -14,6 +14,7 @@ const SCENARIOS = {
   ownSession: "the Mini stays out of reach: the device's own session signs it in",
   miniLater: "the Mini is out of reach and the device has no session of its own: it waits, and that is no refusal",
   renewal: "a token that runs out while the page is offline is renewed once it is back",
+  slowAnswers: "signed in, but Convex takes half a minute to answer: the copy stays on screen and says that it is not current",
   refused: "a device whose session was taken away erases its copy after three refusals a minute apart, not before",
 } as const;
 type Scenario = keyof typeof SCENARIOS;
@@ -89,6 +90,8 @@ if (!scenario) {
 
   const u64 = (value: number) => { const bytes = Buffer.alloc(8); bytes.writeBigUInt64LE(BigInt(value)); return bytes.toString("base64"); };
   let ts = 1;
+  /** Connected and signed in, but no query has its answer yet. */
+  let silent = false;
   const sockets = new Set<Socket>();
   /** Convex's side of one connection, as far as the client uses it. */
   class Socket {
@@ -124,7 +127,7 @@ if (!scenario) {
       this.at = { ...start, ...next, ts: ++ts };
       const wire = (at: typeof start) => ({ ...at, ts: u64(at.ts) });
       const refusal = { errorMessage: "[Request ID: 1] Server Error\nUncaught ConvexError: Unauthorized", errorData: "Unauthorized" };
-      const modifications = [...this.queries].map(([queryId, { path, args }]) => {
+      const modifications = silent ? [] : [...this.queries].map(([queryId, { path, args }]) => {
         if (this.who) return { type: "QueryUpdated", queryId, value: answer(path, args), logLines: [], journal: null };
         server.refusedReads++;
         server.refusedFirstAt ||= Date.now();
@@ -367,6 +370,19 @@ if (!scenario) {
       await seconds(150);
       // The first connection still carries the old token. Convex refuses it, and the client hangs up and asks for a new one.
       expect({ ...state(), refusedReads: 0 }).toEqual({ ...well, list: ["from today"], bar: null, sent: [] });
+    },
+    async slowAnswers() {
+      silent = true;
+      open();
+      await until("the copy's list", () => list[0] === "from yesterday");
+      expect(bar, "a start is not old yet").toBeNull();
+      await seconds(30);
+      expect(state()).toEqual({ ...well, list: ["from yesterday"], bar: "offline", sent: [] });
+      silent = false;
+      news("from today");
+      await until("today's list", () => list[0] === "from today");
+      await until("no bar", () => bar === null);
+      expect(state()).toEqual({ ...well, list: ["from today"], bar: null, sent: [] });
     },
     async refused() {
       own();

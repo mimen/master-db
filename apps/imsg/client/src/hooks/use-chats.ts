@@ -5,7 +5,7 @@ import { bridgeSnapshot, getSealedChatSnapshot, saveChatSnapshot, subscribeSeale
 import { agentApi } from "@/lib/agent-api";
 import { conversationToChat, type ConvexConversation, withAgents, withDrafts, withTalk } from "@/lib/convex-adapters";
 import { applyCopyOverlays, useCopyOverlays } from "@/lib/copy-overlays";
-import { shouldUseCopy, useCopyFollow } from "@/lib/copy-start";
+import { shouldUseCopy, useCopyFollow, useOldOnScreen, useShowsCopy } from "@/lib/copy-start";
 import { commaApi, talkItemsApi } from "@/lib/convex-api";
 import { isCaughtUp } from "@/lib/live-socket";
 import type { Question } from "@/device-copy/port";
@@ -72,6 +72,7 @@ export function useConvexChats(): { chats: ChatSummary[] | null } {
     liveValue: results,
     ready: isCaughtUp(connection) && browserOnline,
   }));
+  useShowsCopy(useCopy);
 
   // Hydrated from sealed storage: bridges the gap until the live list is complete (never plaintext localStorage).
   const snapshot = useSyncExternalStore(subscribeSealedChatSnapshot, getSealedChatSnapshot, () => null);
@@ -126,7 +127,8 @@ export function useChats(state: StateFilter, type: TypeFilter, freezeMembership 
   // Wi-Fi that reaches nothing, once a first try to connect has failed.
   const tried = connection.hasEverConnected || connection.connectionRetries > 0;
   const unreachable = useSyncExternalStore(signIn.subscribe, () => signIn.state() === "unreachable", () => false);
-  const error = !browserOnline || unreachable || (tried && !isCaughtUp(connection)) ? "offline" : null;
+  const old = useOldOnScreen();
+  const error = !browserOnline || unreachable || old || (tried && !isCaughtUp(connection)) ? "offline" : null;
 
   // Passive review lenses (Unread, Settled) freeze membership so an item does
   // not jump while it is being inspected. The active triage queues enumerated

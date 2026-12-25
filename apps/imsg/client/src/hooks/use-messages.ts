@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { SideBySidePlatform } from "@/device-copy/side-by-side";
 import { mergeConvexMessages, messageToMessage, type ConvexMessage } from "@/lib/convex-adapters";
 import { commaApi } from "@/lib/convex-api";
-import { shouldUseCopy, useCopyStatus } from "@/lib/copy-start";
+import { shouldUseCopy, useCopyStatus, useShowsCopy } from "@/lib/copy-start";
 import { messageWindow } from "@/lib/history-api";
 import { pendingSends, usePendingSends } from "@/lib/pending-sends";
 import { reconcileWindow, sortThread, hideSelfEchoes } from "@/lib/message-window";
@@ -85,6 +85,8 @@ function useConvexMessages(
       ready: copyStatus.caughtUp,
     });
   }, [copyPage, copyAnswer, conversationId, copyStatus.caughtUp, status, results, count, platform]);
+
+  useShowsCopy(usingCopy);
 
   const readyToRender = copyPage !== null || status !== "LoadingFirstPage";
   useEffect(() => {

@@ -6,7 +6,7 @@ import type { Question } from "@/device-copy/port";
 import type { JumpTarget, UseMessagesResult } from "./use-messages";
 
 import { messageToMessage, type ConvexMessage } from "@/lib/convex-adapters";
-import { shouldUseCopy, useCopyFollow, useCopyLink, useCopyStatus, useSideBySideFallenBack } from "@/lib/copy-start";
+import { shouldUseCopy, useCopyFollow, useCopyLink, useCopyStatus, useShowsCopy, useSideBySideFallenBack } from "@/lib/copy-start";
 import { messageWindow, type MessageWindowArgs } from "@/lib/history-api";
 import { mergeWindow, reconcileWindow, settleTemp, upsertMessage } from "@/lib/message-window";
 import { afterPaint } from "@/lib/after-paint";
@@ -43,6 +43,7 @@ export function useMessageWindow(conversationId: ConversationId | null, target: 
     });
   }, [copyBatch, conversationId, around, liveBatch, copyStatus.caughtUp]);
 
+  useShowsCopy(useCopy);
   const batch = useCopy && copyBatch !== undefined ? copyBatch : liveBatch;
 
   const [messages, setMessages] = useState<Message[]>([]);
