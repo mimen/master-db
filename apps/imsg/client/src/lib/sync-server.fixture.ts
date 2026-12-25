@@ -15,6 +15,7 @@ const encoded = (ts: number) => {
   return bytes.toString("base64");
 };
 
+/** `mutate` refuses a write by throwing. */
 export function syncServer(answer: (name: string, args: Json) => unknown, mutate: (name: string, args: Json) => unknown) {
   const queries = new Map<number, { name: string; args: Json; last: string }>();
   const outbox: Json[] = [];
@@ -46,7 +47,13 @@ export function syncServer(answer: (name: string, args: Json) => unknown, mutate
       }
       move({ ...at, querySet: message.newVersion }, added);
     } else if (message.type === "Mutation") {
-      const result = mutate(nameOf(message.udfPath), message.args[0] ?? {});
+      let result: unknown;
+      try {
+        result = mutate(nameOf(message.udfPath), message.args[0] ?? {});
+      } catch (error) {
+        outbox.push({ type: "MutationResponse", requestId: message.requestId, success: false, result: String(error), logLines: [] });
+        return;
+      }
       const ts = at.ts + 1;
       outbox.push({ type: "MutationResponse", requestId: message.requestId, success: true, result, ts: encoded(ts), logLines: [] });
       move({ ...at, ts }, changed());
@@ -70,9 +77,9 @@ export function syncServer(answer: (name: string, args: Json) => unknown, mutate
     asked: (name: string) => [...queries.values()].filter((query) => query.name === name).length,
     /** Something changed on the server by itself. */
     push: () => { const modifications = changed(); if (modifications.length) move({ ...at, ts: at.ts + 1 }, modifications); },
-    /** Hands over what waits, each message as its own event. Returns how many there were. */
-    async deliver(): Promise<number> {
-      const messages = outbox.splice(0);
+    /** Hands over what waits, or the first `most` of it, each message as its own event. Returns how many there were. */
+    async deliver(most = Infinity): Promise<number> {
+      const messages = outbox.splice(0, most);
       for (const message of messages) {
         socket?.onmessage?.({ data: JSON.stringify(message) });
         await new Promise((resolve) => setTimeout(resolve, 0));

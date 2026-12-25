@@ -205,20 +205,6 @@ export function usePaginatedQuery<Ref extends PaginatedQueryReference>(ref: Ref,
   };
 }
 
-/** convex/react's own rule: every loaded page of `query` whose arguments, less pagination, equal `args`. */
-export function optimisticallyUpdateValueInPaginatedQuery<Ref extends PaginatedQueryReference>(
-  store: OptimisticLocalStore, query: Ref, args: PaginatedQueryArgs<Ref>,
-  update: (row: FunctionReturnType<Ref>["page"][number]) => FunctionReturnType<Ref>["page"][number],
-): void {
-  const expected = JSON.stringify(args);
-  for (const { args: pageArgs, value } of store.getAllQueries(query)) {
-    const { paginationOpts: _, ...rest } = pageArgs as Record<string, unknown>;
-    const page = value as { page?: unknown } | undefined;
-    if (JSON.stringify(rest) !== expected || !Array.isArray(page?.page)) continue;
-    store.setQuery(query, pageArgs, { ...page, page: page.page.map(update) } as never);
-  }
-}
-
 export function useConvex() {
   return convexClient;
 }

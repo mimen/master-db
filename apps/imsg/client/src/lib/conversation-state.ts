@@ -1,5 +1,4 @@
 import type { OptimisticLocalStore, OptimisticUpdate } from "convex/browser";
-import { optimisticallyUpdateValueInPaginatedQuery } from "convex/react";
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
 import type { ConversationId } from "@shared/types";
 import { agentApi } from "./agent-api";
@@ -8,6 +7,7 @@ import { watchCommandVia } from "./convex-commands";
 import { withCopyOverlay } from "./copy-overlays";
 import { copyIsBehind } from "./copy-start";
 import { dropHeldRead, holdRead, type HeldReadClient } from "./held-reads";
+import { updateListRows } from "./list-rows";
 import { rowAfter } from "./row-after";
 
 /**
@@ -29,7 +29,7 @@ function patchRow(store: OptimisticLocalStore, conversationId: ConversationId, u
   const nextDetail = detail ? update(detail) : null;
   if (nextDetail) store.setQuery(commaApi.getConversation, { conversationId }, nextDetail);
   for (const list of [commaApi.listConversations, commaApi.listEmailThreads]) {
-    optimisticallyUpdateValueInPaginatedQuery(store, list, {}, (row) => (row._id === conversationId ? update(row) : row));
+    updateListRows(store, list, (row) => (row._id === conversationId ? update(row) : row));
   }
   if (!restoreEmail || nextDetail?.platform !== "gmail") return;
   // Mail and Today each subscribe to the list, so the store holds one first page per subscriber, told apart by its id.
