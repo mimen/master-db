@@ -82,6 +82,14 @@ if [ -f "$ACTIVATION_STATE" ]; then
   activation_previous_sha="$(plutil -extract previousSha raw -o - "$ACTIVATION_STATE" 2>/dev/null || true)"
 fi
 
+# Ends a run that leaves the installed app behind. When the last update and its rollback both failed, nothing staged
+# here installs by itself, and exit 75 tells the hub so.
+finish_behind() {
+  [ "$activation_status" = "rollback-failed" ] || exit 0
+  printf 'Comma is not updating: the last update and its rollback both failed. With Comma open, run "bun run deploy:activate" in apps/imsg of a current checkout\n'
+  exit 75
+}
+
 if [ "$activation_status" = "activating" ] && [ -d "$APP" ] && [ -d "$PREVIOUS" ]; then
   installed_sha="$(comma_plist_value "$APP" CommaSourceSHA 2>/dev/null || true)"
   failed_sha="$(comma_plist_value "$PREVIOUS" CommaSourceSHA 2>/dev/null || true)"
@@ -108,7 +116,7 @@ case "$activation_status" in
         rm -rf "$STAGED"
       fi
       log "refusing rejected Comma shell $SOURCE_SHA until the Mini current release advances"
-      exit 0
+      finish_behind
     fi
     ;;
 esac
@@ -156,7 +164,7 @@ if [ -d "$STAGED" ]; then
   staged_semver="$(comma_plist_value "$STAGED" CFBundleShortVersionString 2>/dev/null || true)"
   if [ "$staged_sha" = "$SOURCE_SHA" ] && [ "$staged_semver" = "$SEMVER" ] \
     && comma_verify_app "$STAGED" "$SOURCE_SHA" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"; then
-    exit 0
+    finish_behind
   fi
 fi
 
@@ -185,3 +193,4 @@ mv "$BUNDLE" "$STAGE_TMP"
 rm -rf "$STAGED"
 mv "$STAGE_TMP" "$STAGED"
 log "staged Comma shell $SOURCE_SHA at $STAGED; running app was not touched"
+finish_behind
