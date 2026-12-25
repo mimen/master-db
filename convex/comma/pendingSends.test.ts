@@ -78,7 +78,7 @@ describe("a send whose answer was lost", () => {
     guid, conversationId: c, chatGuid: CHAT, dateCreated: Date.now(), isFromMe, text, service: "iMessage" as const,
     error: 0, edited: false, retracted: false, isTapback: false, reactions: [], isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 1000,
   });
-  const reads = (t: T, ...messages: ReturnType<typeof copy>[]) => t.mutation(internal.comma.internal.upsertMessages, { messages });
+  const reads = (t: T, ...messages: (ReturnType<typeof copy> & { clientKey?: string })[]) => t.mutation(internal.comma.internal.upsertMessages, { messages });
   const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
   /** The Mini takes the send, then stops before its receipt. */
   const claim = async (t: T, as: ReturnType<T["withIdentity"]>, c: Id<"comma_conversations">) => {
@@ -117,6 +117,16 @@ describe("a send whose answer was lost", () => {
     const receipt = await as.query(api.comma.outbox.getCommand, { commandId });
     expect(receipt).toMatchObject({ status: "sent", result: { kind: "send", message: { guid: "real-k", text: "hello", clientKey: "k", error: 0 } } });
     expect(resultFromReceipt(receipt!, "send")).toBeDefined();
+  });
+
+  test("a copy Messages marked as failed keeps that error in the receipt", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { t, as, c } = await setup();
+    await claim(t, as, c);
+    await reads(t, { ...copy(c, "real-k"), clientKey: "k", error: 22 });
+    await expireLease(t);
+    const row = await t.run((ctx) => ctx.db.query("comma_outbox").first());
+    expect(row).toMatchObject({ status: "sent", result: { message: { guid: "real-k", error: 22 } } });
   });
 
   test("stays Not delivered when the Mac reports nothing like it, and can then be retried", async () => {

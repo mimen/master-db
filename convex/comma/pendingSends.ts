@@ -165,7 +165,7 @@ function receiptOf(copy: Doc<"comma_messages">, clientKey: string): CommandResul
   return { kind: "send", message: {
     guid: copy.guid, chatGuid: imessage.chatGuid, text: copy.text, dateCreated: copy.dateCreated, dateRead: null, dateDelivered: copy.dateDelivered ?? null,
     isFromMe: true, service: imessage.service, sender: null, attachments: [], mentions: copy.mentions, special: null, sendEffect: imessage.sendEffect ?? null, reactions: [],
-    replyToGuid: copy.replyToGuid ?? null, replyToPreview: null, replyToFromMe: null, isGroupEvent: false, error: 0, edited: copy.edited, retracted: false, clientKey,
+    replyToGuid: copy.replyToGuid ?? null, replyToPreview: null, replyToFromMe: null, isGroupEvent: false, error: imessage.error, edited: copy.edited, retracted: false, clientKey,
   } };
 }
 
