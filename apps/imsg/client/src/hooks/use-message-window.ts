@@ -98,30 +98,35 @@ export function useMessageWindow(conversationId: ConversationId | null, target: 
     const args = { conversationId: conversationId as MessageWindowArgs["conversationId"], [direction]: edge.dateCreated };
     const key = JSON.stringify(args);
 
+    let previous: Message[] = [];
+    const show = (rows: ConvexMessage[]) => {
+      const next = rows.map(messageToMessage);
+      const fetched = new Set(next.map((message) => message.guid));
+      const removed = new Set(previous.filter((message) => !fetched.has(message.guid)).map((message) => message.guid));
+      previous = next;
+      setMessages((current) => reconcileWindow(current.filter((message) => !removed.has(message.guid)), next));
+    };
+    // Every loaded historical page stays live for edits, reactions and
+    // retractions, including pages outside the original anchored window.
+    const followServer = (answered: () => void = () => undefined) => {
+      const watch = convexClient.watchQuery(messageWindow, args);
+      const refresh = () => {
+        if (generation.current !== gen) return;
+        const rows = watch.localQueryResult();
+        if (!rows) return;
+        answered();
+        show(rows);
+      };
+      const unsubscribe = watch.onUpdate(refresh);
+      refresh();
+      return unsubscribe;
+    };
+
     const applyConvex = () => convexClient.query(messageWindow, args).then((rows) => {
       if (generation.current !== gen) return;
       (direction === "before" ? loadedOlder : loadedNewer).current = true;
-      const remote = rows.map(messageToMessage);
-      setMessages((current) => reconcileWindow(current, remote));
-      if (!pageSubscriptions.current.has(key)) {
-        // Every loaded historical page stays live for edits, reactions and
-        // retractions, including pages outside the original anchored window.
-        let previous = remote;
-        const watch = convexClient.watchQuery(messageWindow, args);
-        const refresh = () => {
-          if (generation.current !== gen) return;
-          const nextBatch = watch.localQueryResult();
-          if (!nextBatch) return;
-          const next = nextBatch.map(messageToMessage);
-          const fetched = new Set(next.map((message) => message.guid));
-          const removed = new Set(previous.filter((message) => !fetched.has(message.guid)).map((message) => message.guid));
-          previous = next;
-          setMessages((current) => reconcileWindow(current.filter((message) => !removed.has(message.guid)), next));
-        };
-        const unsubscribe = watch.onUpdate(refresh);
-        pageSubscriptions.current.set(key, unsubscribe);
-        refresh();
-      }
+      show(rows);
+      if (!pageSubscriptions.current.has(key)) pageSubscriptions.current.set(key, followServer());
       (direction === "before" ? setHasMore : setHasNewer)(rows.length >= 40);
     });
 
@@ -133,18 +138,14 @@ export function useMessageWindow(conversationId: ConversationId | null, target: 
         if (answer?.complete) {
           const rows = answer.value as ConvexMessage[];
           (direction === "before" ? loadedOlder : loadedNewer).current = true;
-          let previous = rows.map(messageToMessage);
-          setMessages((current) => reconcileWindow(current, previous));
+          show(rows);
           if (!pageSubscriptions.current.has(key)) {
-            const unsubscribe = link.follow(question, (nextAnswer) => {
-              if (generation.current !== gen || !nextAnswer.complete) return;
-              const next = (nextAnswer.value as ConvexMessage[]).map(messageToMessage);
-              const fetched = new Set(next.map((message) => message.guid));
-              const removed = new Set(previous.filter((message) => !fetched.has(message.guid)).map((message) => message.guid));
-              previous = next;
-              setMessages((current) => reconcileWindow(current.filter((message) => !removed.has(message.guid)), next));
+            const stopCopy = link.follow(question, (nextAnswer) => {
+              if (generation.current === gen && nextAnswer.complete) show(nextAnswer.value as ConvexMessage[]);
             });
-            pageSubscriptions.current.set(key, unsubscribe);
+            // The server answers the same page beside the copy, and once it has, its answer is the one shown.
+            const stopServer = followServer(stopCopy);
+            pageSubscriptions.current.set(key, () => { stopCopy(); stopServer(); });
           }
           (direction === "before" ? setHasMore : setHasNewer)(rows.length >= 40);
           return;
