@@ -219,6 +219,8 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
    * The Mini as the outbox sees it. While it is away a send stays queued, cancellable, until it comes back or the
    * Not sent deadline passes, as production's outbox holds it.
    */
+  // Where the page reached this server. Google and Slack answer Connect with a full address, and only those may be opened.
+  let origin = "";
   // Settings' accounts: the Mac's iMessage account, and Slack once a spec connects it.
   const slackAccount = { connected: false, ever: false };
   const gmailAccount = { connected: false, ever: false, health: "ok" as "ok" | "needsAttention", staleMs: 0 };
@@ -662,7 +664,7 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
     // The fixture's Google consent screen approves at once, as the real callback lands the mailbox.
     "comma/googleAuth:startGmailConnect": async (args) => {
       Object.assign(args.app === "personal" ? personalGmail : gmailAccount, { connected: true, ever: true, health: "ok", staleMs: 0 });
-      return "/__fixture/gmail-connected";
+      return `${origin}/__fixture/gmail-connected`;
     },
     "comma/googleAuth:disconnectGmail": async (args) => {
       (args.accountId === "account-gmail-personal" ? personalGmail : gmailAccount).connected = false;
@@ -671,7 +673,7 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
     // The fixture's Slack consent screen approves at once, the way the real callback lands the account.
     "comma/slackAuth:startSlackConnect": async () => {
       Object.assign(slackAccount, { connected: true, ever: true });
-      return "/__fixture/slack-connected";
+      return `${origin}/__fixture/slack-connected`;
     },
     "comma/slackAuth:disconnectSlack": async () => {
       slackAccount.connected = false;
@@ -1150,6 +1152,7 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
   app.post("/__fixture/convex", async (c) => {
     try {
       const { name, args } = await c.req.json<{ name: string; args: Record<string, unknown> }>();
+      origin = new URL(c.req.url).origin;
       const handler = Object.hasOwn(handlers, name) ? handlers[name] : undefined;
       if (!handler) return c.json({ error: `Unknown fixture Convex function: ${name}` }, 400);
       await wait(name);
