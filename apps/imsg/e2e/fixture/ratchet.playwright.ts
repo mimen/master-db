@@ -434,8 +434,8 @@ const SEEDED = 200;
 const FIRST_PAGE = 50;
 /** The 50 rows a page adds, plus the seam row whose grouping changes, with slack for list batching. */
 const ROW_RENDERS_PER_PAGE = 60;
-/** One render when the page is requested, one when it lands. */
-const THREAD_RENDERS_PER_PAGE = 2;
+/** One render when the page lands. Asking for it draws nothing. */
+const THREAD_RENDERS_PER_PAGE = 1;
 
 type Desk = Parameters<Parameters<typeof test>[2]>[0]["desk"];
 
@@ -584,7 +584,7 @@ test("ratchet: an older page renders only its own rows", async ({ desk }) => {
   expect(renders.rows).toBeLessThanOrEqual(ROW_RENDERS_PER_PAGE);
 });
 
-test("ratchet: an older page renders the thread at most twice and does not mark it read again", async ({ desk }) => {
+test("ratchet: an older page renders the thread once and does not mark it read again", async ({ desk }) => {
   const { renders, reads } = await landOlderPage(desk);
   expect(renders.threadView).toBeLessThanOrEqual(THREAD_RENDERS_PER_PAGE);
   expect(reads, "older messages are not new messages").toBe(0);

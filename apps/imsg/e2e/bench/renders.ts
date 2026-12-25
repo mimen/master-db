@@ -31,7 +31,11 @@ export const renderCounter = (): void => {
     }
     if ("onLongPress" in props && "groupStart" in props && "message" in props) return "bubbles";
     if ("onOptimistic" in props && "chat" in props) return "composer";
-    if ("jumpTarget" in props && "conversationId" in props && "isGroup" in props) return "threadView";
+    if ("jumpTarget" in props && "conversationId" in props && "isGroup" in props) {
+      // ThreadView only listens, and hands what it heard to the body that draws the thread. The body is what counts.
+      const child = fiber.child?.memoizedProps;
+      return child && "jumpTarget" in child && "opened" in child ? null : "threadView";
+    }
     return null;
   };
   const label = (fiber: Fiber): string => {
