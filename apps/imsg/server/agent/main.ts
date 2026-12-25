@@ -48,7 +48,7 @@ const RUNNER_ONLY = new Set([
   "PROCID", "PROCID_REF", "PROCID_OFF",
   "COMMA_BRIDGE_SECRET", "BB_PASSWORD", "IMSG_SERVER_SECRET", "IMSG_IDENTITY_KEY", "AI_GATEWAY_KEY", "CLAUDE_GPT_GATEWAY_API_KEY",
 ]);
-const SECRET_NAME = /_(SECRET|PASSWORD|TOKEN)$/;
+const SECRET_NAME = /_(SECRET|PASSWORD|PASS|TOKEN|KEY|CREDENTIAL|CREDENTIALS|AUTH)$/i;
 
 // What the gateway launcher sets so one Claude Code process runs Claude and gateway models alike: the alias models subagents
 // and Claude Code's own small calls resolve to, and the GPT window as the process-wide envelope.

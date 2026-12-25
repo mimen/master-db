@@ -83,7 +83,8 @@ describe("comma agent main", () => {
     const config = loadAgentConfig(env, "gateway-key");
     const secrets = {
       COMMA_BRIDGE_SECRET: "s", BB_PASSWORD: "s", IMSG_SERVER_SECRET: "s", IMSG_IDENTITY_KEY: "s", AI_GATEWAY_KEY: "gateway-key",
-      CLAUDE_GPT_GATEWAY_API_KEY: "gateway-key", OTHER_SECRET: "s", DB_PASSWORD: "s", GITHUB_TOKEN: "s",
+      CLAUDE_GPT_GATEWAY_API_KEY: "gateway-key", OTHER_SECRET: "s", DB_PASSWORD: "s", DB_PASS: "s", GITHUB_TOKEN: "s",
+      OPENAI_API_KEY: "s", SERVICE_CREDENTIAL: "s", CLOUD_CREDENTIALS: "s", GOOGLE_AUTH: "s",
     };
     const child = childEnv(config, { ...secrets, PATH: "/bin", HOME: "/Users/test", TOKEN_PATH: "/tmp/x", CLAUDE_CODE_ENABLE_TASKS: "1" });
     expect(child).toEqual({

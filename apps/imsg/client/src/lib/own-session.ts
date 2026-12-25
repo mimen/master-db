@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { CONVEX_TOKEN_HEADERS } from "@shared/convex-token-request";
 import { ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference } from "convex/server";
 
@@ -98,7 +99,7 @@ export function deviceOwnSession(baseUrl: string, convexUrl: string): OwnSession
   return createOwnSession({
     storage: typeof document === "undefined" ? AsyncStorage : sealedLater(),
     mint: async () => {
-      const response = await fetch(`${baseUrl}/api/convex-token?session=1`);
+      const response = await fetch(`${baseUrl}/api/convex-token?session=1`, { headers: CONVEX_TOKEN_HEADERS });
       const body: unknown = response.ok ? await response.json() : null;
       return isTokens(body) ? body : null;
     },
