@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 
+import { EMOJI_RUNS } from "../../apps/imsg/shared/emoji";
 import { isPendingGuid } from "../../apps/imsg/shared/pending-send";
 import { keyEmoji } from "../../apps/imsg/shared/platform-profile";
 import { internal } from "../_generated/api";
@@ -107,6 +108,9 @@ function shareTsIn(rawFile: unknown, channel: string, threadTs?: string): string
   return entries[0]?.ts as string | undefined;
 }
 
+/** How long one message's files may take to upload. Nothing is shared yet, so giving up fails the send and lets the sends behind it go on. */
+const UPLOAD_MS = 3 * 60_000;
+
 export async function executeSlack(ctx: ActionCtx, row: OutboxRow): Promise<CommandResult> {
   const { route, payload } = row;
   if (route?.platform !== "slack") throw new NotSentError("Not a Slack command");
@@ -142,6 +146,7 @@ export async function executeSlack(ctx: ActionCtx, row: OutboxRow): Promise<Comm
       }
       // Phase 2: upload every file to Slack before sharing any of them to the channel.
       const uploaded: { fileId: string; filename: string }[] = [];
+      const uploading = AbortSignal.timeout(UPLOAD_MS);
       for (const { filename, mimeType, blob } of blobs) {
         try {
           const ticket = await slackApi<{ upload_url?: string; file_id?: string }>(
@@ -156,6 +161,7 @@ export async function executeSlack(ctx: ActionCtx, row: OutboxRow): Promise<Comm
             method: "POST",
             headers: { "Content-Type": mimeType || "application/octet-stream" },
             body: blob,
+            signal: uploading,
           });
           if (!response.ok) throw new Error(`Slack file upload failed: http_${response.status}`);
           uploaded.push({ fileId: ticket.file_id, filename });
@@ -299,6 +305,26 @@ export async function checkUnknownSend(ctx: MutationCtx, row: OutboxRow): Promis
   await ctx.scheduler.runAfter(FIRST_CHECK_MS, internal.comma.slackLane.findSend, { clientKey: row.clientKey, last: false });
 }
 
+/** Whether a word is the one sent, with any name in place of its emoji. */
+function sameWord(held: string, sent: string): boolean {
+  if (held === sent) return true;
+  const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  let pattern = "";
+  let from = 0;
+  for (const { 0: emoji, index } of sent.matchAll(EMOJI_RUNS)) {
+    pattern += `${literal(sent.slice(from, index))}(?::[^\\s:]+:|${literal(emoji)})+`;
+    from = index + emoji.length;
+  }
+  return from > 0 && new RegExp(`^${pattern}${literal(sent.slice(from))}$`, "u").test(held);
+}
+
+/** Whether Slack's copy of a caption is the one sent. Slack names emoji (`:tada:`) and wraps links (`<https://a.test|a.test>`). */
+function sameCaption(held: string, sent: string): boolean {
+  const unwrapped = held.replace(/<(?:https?:|mailto:)[^>|]*\|([^>]*)>/g, "$1").replace(/<((?:https?:|mailto:)[^>]*)>/g, "$1");
+  const [heldWords, sentWords] = [unwrapped.trim().split(/\s+/), sent.trim().split(/\s+/)];
+  return heldWords.length === sentWords.length && heldWords.every((word, index) => sameWord(word, sentWords[index]!));
+}
+
 function hasExpectedFiles(message: SlackMessage, expectedFilenames: readonly string[]): boolean {
   const remaining = (message.files ?? []).map((file) => file.name).filter((name): name is string => name !== undefined);
   for (const expected of expectedFilenames) {
@@ -326,9 +352,9 @@ async function candidates(
   const mine = (page.messages ?? []).map(parseSlackMessage).filter((message): message is SlackMessage => message?.user === self);
   if (payload.kind === "sendAttachment") {
     const expectedFilenames = [payload.filename, ...(payload.extraFiles ?? []).map((file) => file.filename)];
-    const expectedText = escapeMrkdwn(payload.caption?.trim() ?? "");
+    const sent = escapeMrkdwn(payload.caption?.trim() ?? "");
     return mine
-      .filter((message) => message.text === expectedText && hasExpectedFiles(message, expectedFilenames))
+      .filter((message) => sameCaption(message.text, sent) && hasExpectedFiles(message, expectedFilenames))
       .sort((a, b) => Number(a.ts) - Number(b.ts));
   }
   const sent = escapeMrkdwn(payload.text);

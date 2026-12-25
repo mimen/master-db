@@ -336,7 +336,7 @@ async function readThread(ctx: ActionCtx, token: string, accountId: Id<"comma_ac
     }
     throw error;
   }
-  let messages = (thread.messages ?? []).map(parseGmailMessage);
+  let messages = (thread.messages ?? []).map((raw) => parseGmailMessage(raw));
   const fromMe = messages.some((message) => message.labelIds.includes("SENT") || self.includes(message.from.address));
   const keep = await ctx.runQuery(internal.comma.gmailSync.worthKeeping, {
     accountId, threadId, fromMe, inInbox: messages.some((message) => message.labelIds.includes("INBOX")),
@@ -349,7 +349,7 @@ async function readThread(ctx: ActionCtx, token: string, accountId: Id<"comma_ac
   }
   if (fromMe || messages.some((message) => !message.bulk)) {
     thread = await read("full");
-    messages = (thread.messages ?? []).map(parseGmailMessage);
+    messages = (thread.messages ?? []).map((raw) => parseGmailMessage(raw));
   }
   await ctx.runMutation(internal.comma.gmailSync.ingestThread, { accountId, threadId, messages, quiet, historyId: thread.historyId });
   return thread.historyId;

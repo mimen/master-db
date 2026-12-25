@@ -98,4 +98,23 @@ describe("htmlToText", () => {
     expect(htmlToText(reply, { newOnly: true })).toBe("Sounds good, see you at 8.");
     expect(htmlToText(reply)).toContain("Doors at 8?");
   });
+
+  test("newOnly keeps answers written between the lines of Gmail's quote, and only those", () => {
+    const quote = (inside: string) => `<div dir="ltr">Answers below.</div><br><div class="gmail_quote gmail_quote_container"><div class="gmail_attr">On Fri, Nov 6, 2026 at 9:00 AM Milad wrote:<br></div>${inside}</div>`;
+    const answered = quote(`<blockquote class="gmail_quote"><div>Doors at 8?</div></blockquote><div><br></div><div>Yes, 8.</div><blockquote class="gmail_quote">Parking?<div class="gmail_quote"><blockquote>Older</blockquote>Older answer</div></blockquote><div>Behind the venue.</div>`);
+    expect(htmlToText(answered, { newOnly: true })).toBe("Answers below.\n\nYes, 8.\n\nBehind the venue.");
+    // A signature under the quote is no answer.
+    expect(htmlToText(quote(`<blockquote>Doors?</blockquote><br><div class="gmail_signature">Sam</div>`), { newOnly: true })).toBe("Answers below.");
+    // Nobody wrote anything in a forward.
+    const forward = `<div>FYI</div><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: Sam</div><blockquote>Terms?</blockquote><div>I agree to pay 4000.</div></div>`;
+    expect(htmlToText(forward, { newOnly: true })).toBe("FYI");
+    const nested = "<div class=gmail_quote><blockquote>q</blockquote>".repeat(200);
+    expect(htmlToText(`${nested}Deep answer`, { newOnly: true })).toBe("Deep answer");
+  });
+
+  test("a deep quote around a huge blank stretch is read in moments, so no email can hold up its mailbox", () => {
+    const depth = 400;
+    const html = `${"<div class=gmail_quote><blockquote></blockquote>".repeat(depth)}${" ".repeat(500_000)}Deep answer`;
+    expect(htmlToText(html, { newOnly: true })).toBe("Deep answer");
+  });
 });

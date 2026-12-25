@@ -426,6 +426,48 @@ describe("sending attachments to Slack", () => {
     expect(slack.calls).toEqual([]);
   });
 
+  test("a file whose caption Slack rewrote is still found after a lost answer, and one with another caption isn't", async () => {
+    const { t, as, dm } = await connected();
+    const storageId = await storeBlob(t, "png-data", "image/png");
+    const lost = async (clientKey: string, caption: string, held: string) => {
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!String(input).endsWith("/files.completeUploadExternal")) return await slack.fetch(input, init);
+        const form = new URLSearchParams(String(init?.body));
+        form.set("initial_comment", held);
+        await slack.fetch(input, { ...init, body: form });
+        return new Response("upstream timeout", { status: 504 });
+      });
+      await as.mutation(api.comma.outbox.enqueue, { clientKey, conversationId: dm, payload: {
+        kind: "sendAttachment", storageId, filename: `${clientKey}.png`, mimeType: "image/png", caption, isAudioMessage: false,
+      } });
+      await settle(t);
+      return await t.run(async (ctx) => (await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", clientKey)).unique())!.status);
+    };
+    expect(await lost("party", "Doors at 8 \u{1F389} tickets.test/a?b=1&c=2", "Doors at 8 :tada: <http://tickets.test/a?b=1&amp;c=2|tickets.test/a?b=1&amp;c=2>")).toBe("sent");
+    expect(await lost("flags", "Doors 8:30\u{1F389}\u{1F44D}\u{1F3FD} 1\uFE0F\u20E3 \u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", "Doors 8:30:tada::+1::skin-tone-4: :one: :flag-england:")).toBe("sent");
+    expect(await lost("long", "Load in at noon. ".repeat(600) + "\u{1F389}", "Load in at noon. ".repeat(600) + ":tada:")).toBe("sent");
+    expect(await lost("other", "Doors 10:30:45", "Doors 10:31:45")).toBe("unknown");
+  });
+
+  test("a file upload that hangs is given up on before anything is shared", async () => {
+    const { t, as, dm } = await connected();
+    const storageId = await storeBlob(t, "png-data", "image/png");
+    const signals: (AbortSignal | null | undefined)[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.body instanceof Blob) {
+        signals.push(init.signal);
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      }
+      return await slack.fetch(input, init);
+    });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "hang", conversationId: dm, payload: {
+      kind: "sendAttachment", storageId, filename: "a.png", mimeType: "image/png", isAudioMessage: false,
+    } });
+    await settle(t);
+    expect(signals).toEqual([expect.any(AbortSignal)]);
+    expect(await t.run(async (ctx) => (await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", "hang")).unique())!.status)).toBe("failed");
+  });
+
   test("an ambiguous completeUploadExternal failure ends unknown and reconciles via findSend without re-uploading", async () => {
     const { t, as, dm, messages } = await connected();
     const pngId = await storeBlob(t, "png-data", "image/png");
