@@ -1,6 +1,7 @@
 import { v, type Infer } from "convex/values";
 
 import { formatAddress, normalizeHandle } from "../../apps/imsg/shared/address";
+import { cutText } from "../../apps/imsg/shared/cut-text";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { personName } from "../identity/names";
@@ -221,7 +222,7 @@ export async function personContext(ctx: QueryCtx, input: PersonContextInput) {
       at: row.dateCreated, conversationId: row.conversationId, conversation: conversation.title,
       kind: conversation.isGroup ? "group" : "dm", platform: conversation.platform, fromMe: row.isFromMe,
       sender: row.isFromMe ? "Me" : name,
-      text: text ? text.slice(0, LINE_CHARS) : `[${row.attachmentGuids.length === 1 ? "an attachment" : `${row.attachmentGuids.length} attachments`}]`,
+      text: text ? cutText(text, LINE_CHARS) : `[${row.attachmentGuids.length === 1 ? "an attachment" : `${row.attachmentGuids.length} attachments`}]`,
     };
   }))).filter((line): line is PersonLine => line !== null);
   return { name, lines, more: rows.length > picked.length };
