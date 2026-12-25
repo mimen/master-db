@@ -24,6 +24,27 @@ test("an empty focused field still accepts an incoming remote or agent draft", (
   });
 });
 
+test("a draft taken from Convex follows it until someone types here, even with the cursor in the field", async () => {
+  const { sync, merged } = setup();
+  sync.receive(null);
+  sync.focus();
+  sync.save("sent text");
+  sync.save("");
+  await sync.flush();
+  // The next message, begun on another device and then sent from it.
+  sync.receive({ text: "Hel", updatedAt: 50 });
+  sync.receive({ text: "Hello there", updatedAt: 60 });
+  sync.receive(null);
+  expect(merged).toEqual(["Hel", "Hello there", ""]);
+  // Editing a draft that came from Convex makes it typing again.
+  sync.receive({ text: "Hello", updatedAt: 70 });
+  sync.save("Hello, me too");
+  await sync.flush();
+  sync.receive({ text: "Hello again", updatedAt: 80 });
+  sync.receive(null);
+  expect(merged).toEqual(["Hel", "Hello there", "", "Hello"]);
+});
+
 test("newest remote text wins unless typing or a local save is pending", () => {
   const loaded = { ...idle, text: "local", initial: false, updatedAt: 10 };
   expect(mergeRemoteDraft(loaded, { text: "new", updatedAt: 20 })).toBe("new");

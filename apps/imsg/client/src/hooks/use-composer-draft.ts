@@ -32,7 +32,7 @@ export function useComposerDraft(
       text: getDraft(conversationId),
       confirmed: getConfirmedDraft(conversationId),
       write: async (text) => {
-        await convexClient.mutation(commaDraftsApi.setDraft, { conversationId, text });
+        await convexClient.mutation(commaDraftsApi.setDraft, { conversationId, text }, { optimisticUpdate: optimisticDraft.save });
         confirmDraft(conversationId, text);
       },
       onRemote: (text) => {
