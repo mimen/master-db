@@ -2,7 +2,6 @@ import type { FunctionReturnType } from "convex/server";
 import { agentAttention, mostUrgent } from "@shared/agent-attention";
 import { isPendingGuid } from "@shared/pending-send";
 import type { AttachmentSummary, ChatSummary, Message } from "@shared/types";
-import { recipientName, type ScheduledItem } from "./scheduled";
 import type { AgentChatSummary } from "./agent-api";
 import type { commaApi, talkItemsApi } from "./convex-api";
 import { sortThread } from "./message-window";
@@ -216,25 +215,6 @@ export function messageToMessage(row: ConvexMessage | ConvexSearchMessage): Mess
 
 export function attachmentSource(attachment: AttachmentSummary, fallback: string, thumbnail = false): string {
   return (thumbnail ? attachment.thumbUrl ?? attachment.originalUrl : attachment.originalUrl) ?? fallback;
-}
-
-export function scheduledToScheduled(row: ConvexScheduled, chats: readonly ChatSummary[]): ScheduledItem {
-  const email = row.payload?.email;
-  const recipient = email?.to[0] ?? email?.cc[0];
-  return {
-    id: row._id,
-    ...(row.bbId !== undefined ? { bbId: row.bbId } : {}),
-    platform: row.platform ?? "imessage",
-    ...(row.conversationId ? { conversationId: row.conversationId } : {}),
-    ...(row.chatGuid ? { chatGuid: row.chatGuid } : {}),
-    chatName: chats.find((c) => c.conversationId === row.conversationId)?.displayName ?? (recipient ? recipientName(recipient) : row.chatGuid ?? "Conversation"),
-    ...(email ? { subject: email.subject } : {}),
-    text: row.text,
-    sendAt: row.sendAt,
-    status: row.status,
-    error: row.error ?? null,
-    sentAt: row.sentAt ?? null,
-  };
 }
 
 /** Keep local sends through the REST acknowledgement until the bridge echoes their guid or clientKey. */

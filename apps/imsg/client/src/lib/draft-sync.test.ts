@@ -6,6 +6,22 @@ const idle = { text: "", focused: false, dirty: false, pending: false, initial: 
 test("remote text seeds an empty input but not a nonempty initial local draft", () => {
   expect(mergeRemoteDraft(idle, { text: "cloud", updatedAt: 10 })).toBe("cloud");
   expect(mergeRemoteDraft({ ...idle, text: "local" }, { text: "cloud", updatedAt: 10 })).toBeUndefined();
+  // When local text matches what Convex last confirmed, a remote edit or deletion wins on reopen.
+  expect(mergeRemoteDraft({ ...idle, text: "synced", confirmed: "synced" }, null)).toBe("");
+  expect(mergeRemoteDraft({ ...idle, text: "synced", confirmed: "synced" }, { text: "revised", updatedAt: 20 })).toBe("revised");
+  expect(mergeRemoteDraft({ ...idle, text: "edited offline", confirmed: "synced" }, null)).toBeUndefined();
+});
+
+test("an empty focused field still accepts an incoming remote or agent draft", () => {
+  const { sync, merged } = setup();
+  sync.receive(null);
+  sync.focus();
+  sync.save("sent text");
+  sync.save("");
+  return sync.flush().then(() => {
+    sync.receive({ text: "agent draft", updatedAt: 50 });
+    expect(merged).toEqual(["agent draft"]);
+  });
 });
 
 test("newest remote text wins unless typing or a local save is pending", () => {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { formatAddress } from "@shared/address";
@@ -39,6 +39,7 @@ export function ContactAddPanel({ handle, badge = platformBadge({ platform: "ime
   const [organization, setOrganization] = useState(guess.organization ?? "");
   const [newHandle, setNewHandle] = useState(handle ?? "");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const target = (handle ?? newHandle).trim();
 
   const closest = useMemo<ContactListRow | undefined>(() => {
@@ -47,34 +48,36 @@ export function ContactAddPanel({ handle, badge = platformBadge({ platform: "ime
     return people?.find((p) => (p.first_name ?? p.display_name.split(" ")[0]).toLowerCase() === name);
   }, [people, first, handle]);
 
-  const save = async () => {
-    if (!target) return;
+  const runSave = async (work: () => Promise<void>, failure: string) => {
+    if (!target || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
-      const { personId } = await createPerson({
-        handle: target,
-        first_name: first.trim() || undefined,
-        last_name: last.trim() || undefined,
-        organization: organization.trim() || undefined,
-      });
-      showToast(`Added ${[first.trim(), last.trim()].filter(Boolean).join(" ") || formatAddress(target)}`);
-      onDone(personId, target);
+      await work();
     } catch {
-      showToast("Couldn't add the contact. Try again.");
+      showToast(failure);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
-  const addToExisting = async (person: ContactListRow) => {
-    try {
-      await addHandle({ personId: person._id, handle: target });
-      showToast(`Added ${formatAddress(target)} to ${person.display_name}`);
-      onDone(person._id, target);
-    } catch {
-      showToast("Couldn't add the number. Try again.");
-    }
-  };
+  const save = () => runSave(async () => {
+    const { personId } = await createPerson({
+      handle: target,
+      first_name: first.trim() || undefined,
+      last_name: last.trim() || undefined,
+      organization: organization.trim() || undefined,
+    });
+    showToast(`Added ${[first.trim(), last.trim()].filter(Boolean).join(" ") || formatAddress(target)}`);
+    onDone(personId, target);
+  }, "Couldn't add the contact. Try again.");
+
+  const addToExisting = (person: ContactListRow) => runSave(async () => {
+    await addHandle({ personId: person._id, handle: target });
+    showToast(`Added ${formatAddress(target)} to ${person.display_name}`);
+    onDone(person._id, target);
+  }, "Couldn't add the number. Try again.");
 
   const field = (label: string, value: string, onChange: (v: string) => void, opts: { placeholder?: string; autoFocus?: boolean } = {}) => (
     <View style={styles.flex}>
@@ -133,7 +136,7 @@ export function ContactAddPanel({ handle, badge = platformBadge({ platform: "ime
                   Same first name.{closest.message_count ? ` ${closest.message_count.toLocaleString("en-US")} messages.` : ""}
                 </Text>
               </View>
-              <ContactsButton label="Add here" onPress={() => void addToExisting(closest)} />
+              <ContactsButton label="Add here" disabled={saving} onPress={() => void addToExisting(closest)} />
             </View>
           </>
         ) : null}

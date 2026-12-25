@@ -50,7 +50,12 @@ async function upload(path: string): Promise<string> {
   if (!(await file.exists())) throw new Error(`No file at ${path}`);
   const mimeType = file.type.split(";")[0] || "application/octet-stream";
   const url = convexRun("comma/drafts:generateUploadUrl", {}) as string;
-  const response = await fetch(url, { method: "POST", headers: { "Content-Type": mimeType }, body: file });
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": mimeType },
+    body: file,
+    signal: AbortSignal.timeout(120_000),
+  });
   if (!response.ok) throw new Error(`Upload of ${path} failed: ${response.status}`);
   const { storageId } = (await response.json()) as { storageId: string };
   convexRun("comma/drafts:recordUpload", { storageId, filename: basename(path), mimeType });

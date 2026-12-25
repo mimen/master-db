@@ -7,8 +7,8 @@ import type { MentionAnnotation } from "@shared/mentions";
 import { messageService } from "@shared/platform-profile";
 import { NOT_SENT_AFTER_MS, NOT_SENT_ERROR, pendingClientKey, pendingGuid, type PendingSendState } from "@shared/pending-send";
 import type { BridgeMessage, ChatSummary, ConversationId, Message, Platform } from "@shared/types";
-import type { ResultFor } from "./command-results";
-import { pendingSendsApi } from "./convex-api";
+import { CommandResultError, type ResultFor } from "./command-results";
+import { commaOutbox, pendingSendsApi } from "./convex-api";
 import { runCommandVia, watchCommandVia, type ResultCommandClient } from "./convex-commands";
 import { settleTemp, upsertMessage } from "./message-window";
 import { useRouteStatus } from "./presence-api";
@@ -149,6 +149,7 @@ function subscribe(listener: () => void): () => void {
 
 export interface SendClient extends ResultCommandClient {
   mutation<Ref extends FunctionReference<"mutation">>(ref: Ref, args: FunctionArgs<Ref>): Promise<FunctionReturnType<Ref>>;
+  query?<Ref extends FunctionReference<"query">>(ref: Ref, args: FunctionArgs<Ref>): Promise<FunctionReturnType<Ref>>;
   connectionState(): { isWebSocketConnected: boolean };
   subscribeToConnectionState(callback: () => void): () => void;
 }
@@ -274,7 +275,8 @@ export function onSendFailure(listener: (failure: SendFailure) => void): () => v
 
 function strand(conversationId: ConversationId, bubble: Message, sendState: Extract<PendingSendState, "failed" | "notSent">, error: unknown): void {
   const left = stranded(bubble, sendState);
-  pendingSends.settle(conversationId, bubble.guid, left);
+  pendingSends.retain(conversationId, (m) => m.guid !== bubble.guid);
+  pendingSends.upsert(conversationId, left);
   for (const listener of failureListeners) listener({ conversationId, bubble: left, error });
 }
 
@@ -288,16 +290,28 @@ function landedElsewhere(bubble: Message, result: ResultFor<"send">): boolean {
 
 /** Waits for Convex, runs `queue`, and settles the bubble with what the platform made of it. */
 async function deliver(conversationId: ConversationId, bubble: Message, client: SendClient,
-  queue: () => Promise<ResultFor<"send">>): Promise<Message> {
+  queue: () => Promise<ResultFor<"send">>, revert?: () => string | undefined): Promise<Message> {
   const clientKey = bubble.clientKey!;
+  const fail = (state: "failed" | "notSent", error: unknown, persist: boolean): never => {
+    const orig = revert?.();
+    const left = orig ? { ...bubble, clientKey: orig } : bubble;
+    if (!orig && persist && kept.has(clientKey)) keep(conversationId, stranded(left, "notSent"));
+    strand(conversationId, left, orig ? "failed" : state, error);
+    throw error;
+  };
   const ok = await reachable(client, clientKey, bubble.dateCreated + NOT_SENT_AFTER_MS);
   if (cancelled.has(clientKey)) throw new SendCancelledError();
   if (!ok) {
-    neverQueued.add(clientKey);
-    const error = new Error(NOT_SENT_ERROR);
-    if (kept.has(clientKey)) keep(conversationId, stranded(bubble, "notSent"));
-    strand(conversationId, bubble, "notSent", error);
-    throw error;
+    if (client.connectionState().isWebSocketConnected && client.query && kept.has(clientKey)) {
+      const [existing] = await client.query(commaOutbox.outboxStatusFor, { clientKeys: [clientKey] }).catch(() => []);
+      if (existing) {
+        pendingSends.retain(conversationId, (m) => m.guid !== bubble.guid);
+        forget(clientKey);
+        return bubble;
+      }
+    }
+    if (!revert?.()) neverQueued.add(clientKey);
+    return fail("notSent", new Error(NOT_SENT_ERROR), true);
   }
   try {
     const result = await queue();
@@ -307,12 +321,16 @@ async function deliver(conversationId: ConversationId, bubble: Message, client: 
     return landed;
   } catch (error) {
     if (cancelled.has(clientKey)) throw new SendCancelledError();
+    if (error instanceof CommandResultError) {
+      // It went out and only its result is missing, so Convex's own row for it takes over from this bubble.
+      pendingSends.retain(conversationId, (m) => m.guid !== bubble.guid);
+      return bubble;
+    }
     const isNotSent = (error instanceof Error && error.message === NOT_SENT_ERROR)
       || (typeof error === "object" && error !== null && "data" in error && (error as { data: unknown }).data === NOT_SENT_ERROR);
-    strand(conversationId, bubble, isNotSent ? "notSent" : "failed", error);
-    throw error;
+    return fail(isNotSent ? "notSent" : "failed", error, neverQueued.has(clientKey));
   } finally {
-    forget(clientKey);
+    if (!neverQueued.has(clientKey) || cancelled.has(clientKey)) forget(clientKey);
   }
 }
 
@@ -375,9 +393,14 @@ export const pendingSends = {
     forget(clientKey);
     const held = holding.get(clientKey);
     held?.();
-    const ok = held ? true : await (client ?? await defaultClient()).mutation(pendingSendsApi.cancelSend, { clientKey });
-    if (ok) pendingSends.retain(conversationId, (m) => m.guid !== message.guid);
-    else cancelled.delete(clientKey);
+    const local = held !== undefined || neverQueued.delete(clientKey);
+    let ok = false;
+    try {
+      ok = local ? true : await (client ?? await defaultClient()).mutation(pendingSendsApi.cancelSend, { clientKey });
+    } finally {
+      if (ok) pendingSends.retain(conversationId, (m) => m.guid !== message.guid);
+      else cancelled.delete(clientKey);
+    }
     return ok;
   },
 
@@ -392,12 +415,14 @@ export const pendingSends = {
     pendingSends.upsert(conversationId, revived);
     if (local) keep(conversationId, revived);
     const retryKey = revived.clientKey!;
+    let retried = false;
     return deliver(conversationId, revived, via, local
       ? queueSend(via, conversationId, revived)
       : async () => {
         const commandId = await via.mutation(pendingSendsApi.retrySend, { clientKey, retryKey }) as GenericId<"comma_outbox">;
+        retried = true;
         return watchCommandVia(via, commandId, "send");
-      });
+      }, local ? undefined : () => (retried ? undefined : clientKey));
   },
 
   /**

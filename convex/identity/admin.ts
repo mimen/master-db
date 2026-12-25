@@ -1,8 +1,8 @@
 import { v } from "convex/values";
 
-import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
 import { retiredByReap39 } from "../_lib/retired";
 import { internalMutation } from "../comma/changeLog";
+import { normalizedAddress, personForNormalized } from "../comma/personLookup";
 
 import { recomputePersonAggregates } from "./internal";
 
@@ -15,19 +15,24 @@ import { recomputePersonAggregates } from "./internal";
 export const deletePersonByHandle = internalMutation({
   args: { handle: v.string() },
   handler: async (ctx, { handle }) => {
-    const normalized = normalizePhone(handle) || normalizeEmail(handle) || handle.trim();
-    const match = await ctx.db
-      .query("identities")
-      .withIndex("by_normalized", (q) => q.eq("normalized", normalized))
-      .first();
-    if (!match?.person_id) return { deleted: false as const, reason: "no person for handle" };
+    const normalized = normalizedAddress(handle);
+    if (!normalized) return { deleted: false as const, reason: "no person for handle" };
+    const person = await personForNormalized(ctx, normalized);
+    if (!person) return { deleted: false as const, reason: "no person for handle" };
 
-    const personId = match.person_id;
+    const personId = person._id;
     const identities = await ctx.db
       .query("identities")
       .withIndex("by_person", (q) => q.eq("person_id", personId))
       .collect();
     for (const i of identities) await ctx.db.delete(i._id);
+    for (const tag of await ctx.db.query("tags").withIndex("by_person", (q) => q.eq("person_id", personId)).collect()) {
+      await ctx.db.delete(tag._id);
+    }
+    for (const link of await ctx.db.query("event_links").withIndex("by_person", (q) => q.eq("person_id", personId)).collect()) {
+      await ctx.db.delete(link._id);
+    }
+    // Records merged into this person keep pointing at it, which is what hides them. Cleared, they would come back as contacts.
     await ctx.db.delete(personId);
     return { deleted: true as const, personId, identitiesDeleted: identities.length };
   },
@@ -41,7 +46,8 @@ export const deletePersonByHandle = internalMutation({
 export const removeStaleCardHandle = internalMutation({
   args: { handle: v.string(), source: v.string(), sourceContactId: v.string(), clearPhoto: v.optional(v.boolean()) },
   handler: async (ctx, { handle, source, sourceContactId, clearPhoto }) => {
-    const normalized = handle.includes("@") ? normalizeEmail(handle) : normalizePhone(handle);
+    const normalized = normalizedAddress(handle);
+    if (!normalized) return { removed: 0, people: [] };
     const rows = await ctx.db.query("identities").withIndex("by_normalized", (q) => q.eq("normalized", normalized)).collect();
     const stale = rows.filter((i) => i.source === source && i.source_contact_id === sourceContactId);
     for (const i of stale) await ctx.db.delete(i._id);

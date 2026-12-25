@@ -94,7 +94,9 @@ export function NewChatContent({ onClose, initialContact, presentation }: {
       searchTimerRef.current = null;
       api.contacts(nextNeedle).then((found) => {
         if (seq === searchSeqRef.current) setResults({ needle: nextNeedle, contacts: found });
-      }).catch(() => undefined);
+      }).catch(() => {
+        if (seq === searchSeqRef.current) setResults({ needle: nextNeedle, contacts: [] });
+      });
     }, 150);
   };
 
@@ -116,19 +118,28 @@ export function NewChatContent({ onClose, initialContact, presentation }: {
     // createChat lands one recipient in their iMessage conversation; when that already exists, the message shows there
     // on the click, as a composer send does. A new chat's first message is not a queued send, so it cannot be cancelled.
     const temp: Message | null = existing ? { ...draftBubble(existing, { text: body }), sendState: "sending" } : null;
+    let closed = false;
+    let handled = false;
+    const closeOnce = () => {
+      if (closed) return;
+      closed = true;
+      onClose();
+    };
     if (existing && temp) {
       pendingSends.upsert(existing.conversationId, temp);
       // Mounting the thread costs a long frame; the Sending ring paints first, on the frame of the click.
       afterPaint(() => {
-        onClose();
+        if (handled) return;
+        closeOnce();
         show(existing.conversationId, existing.displayName);
       });
     }
     runCommand(null, { kind: "createChat", addresses: recipients.map((c) => c.address), text: body })
       .then(({ conversationId, message }) => {
+        handled = true;
         if (existing && temp && conversationId === existing.conversationId) return pendingSends.settle(conversationId, temp.guid, fromBridgeMessage(message));
         if (existing && temp) pendingSends.retain(existing.conversationId, (m) => m.guid !== temp.guid);
-        onClose();
+        closeOnce();
         if (conversationId) show(conversationId);
       })
       .catch((e: unknown) => {

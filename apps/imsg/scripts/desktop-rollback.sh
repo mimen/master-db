@@ -78,9 +78,23 @@ restore_canonical() {
 comma_acquire_lock "$LOCK" "$ROLLBACK_ID" || { printf 'Comma activation is already running\n' >&2; exit 1; }
 trap 'comma_release_lock "$LOCK" "$ROLLBACK_ID"' EXIT
 rejected_sha="$(comma_plist_value "$APP" CommaSourceSHA)"
-previous_sha="$(comma_plist_value "$PREVIOUS" CommaSourceSHA)"
+previous_sha="$(comma_plist_value "$PREVIOUS" CommaSourceSHA 2>/dev/null || true)"
+previous_is_legacy=0
 comma_verify_app "$APP" "$rejected_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
-comma_verify_app "$PREVIOUS" "$previous_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
+if [[ "$previous_sha" =~ ^[0-9a-f]{40}$ ]]; then
+  comma_verify_app "$PREVIOUS" "$previous_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
+else
+  comma_verify_legacy_app "$PREVIOUS" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
+  previous_is_legacy=1
+  previous_sha="legacy"
+fi
+verify_previous_app() {
+  if [ "$previous_is_legacy" -eq 1 ]; then
+    comma_verify_legacy_app "$1" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
+  else
+    comma_verify_app "$1" "$previous_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"
+  fi
+}
 
 bundle_id="$(comma_plist_value "$APP" CFBundleIdentifier)"
 binary="$APP/Contents/MacOS/$(comma_plist_value "$APP" CFBundleExecutable)"
@@ -101,7 +115,7 @@ fi
 SWAPPED=1
 
 failure=""
-comma_verify_app "$APP" "$previous_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH" \
+verify_previous_app "$APP" \
   || failure="rolled-back app identity verification failed"
 if [ -z "$failure" ]; then
   comma_refresh_launch_services "$APP"
@@ -118,7 +132,7 @@ if [ -z "$failure" ] \
   && ! comma_process_stable "$binary" "$RUNNING_PID" "$HEALTH_STABILIZATION"; then
   failure="rolled-back Comma process did not remain healthy"
 fi
-if [ -z "$failure" ] && ! comma_verify_app "$APP" "$previous_sha" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ARCH"; then
+if [ -z "$failure" ] && ! verify_previous_app "$APP"; then
   failure="rolled-back app identity changed after launch"
 fi
 

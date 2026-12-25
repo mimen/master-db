@@ -7,7 +7,7 @@ import { useChatDirectory } from "@/hooks/use-chat-directory";
 import { usePersonView } from "@/hooks/use-person-view";
 import { airtableRecordUrl } from "@/lib/airtable";
 import { useActionSheet } from "@/lib/action-sheet";
-import { copyHandleAction } from "@/lib/copy-handle";
+import { copyHandleAction, isCopyableHandle } from "@/lib/copy-handle";
 import { useWebContextMenu } from "@/lib/use-web-context-menu";
 import {
   conversationState,
@@ -63,7 +63,7 @@ const TWO_COLUMN_MIN = 820;
 export function PersonContent({ address, name, initialPerson, showHeader = false, onClose, onBack, backLabel = "Back", onBackToList }: PersonContentProps) {
   const colors = useTheme();
   const chats = useChatDirectory();
-  const { result, sortedChats, canCall, handleMessage, handleCall, openChat } = usePersonView(address, name, initialPerson);
+  const { result, loaded, sortedChats, canCall, handleMessage, handleCall, openChat } = usePersonView(address, name, initialPerson);
   const [width, setWidth] = useState(0);
   const twoColumn = width >= TWO_COLUMN_MIN;
   const narrow = width > 0 && !twoColumn;
@@ -107,6 +107,7 @@ export function PersonContent({ address, name, initialPerson, showHeader = false
         <FoundPerson
           key={result.person._id}
           person={result.person}
+          loaded={loaded}
           tags={result.tags}
           events={result.events}
           identities={result.identities}
@@ -128,9 +129,10 @@ export function PersonContent({ address, name, initialPerson, showHeader = false
 }
 
 function FoundPerson({
-  person, tags, events, identities, address, chats, sortedChats, twoColumn, narrow, showTopBar, canCall, onMessage, onCall, onOpenChat, onBackToList,
+  person, loaded, tags, events, identities, address, chats, sortedChats, twoColumn, narrow, showTopBar, canCall, onMessage, onCall, onOpenChat, onBackToList,
 }: {
   readonly person: Person;
+  readonly loaded: boolean;
   readonly tags: string[];
   readonly events: Parameters<typeof PersonRelationship>[0]["events"];
   readonly identities: Parameters<typeof handleRows>[1];
@@ -161,18 +163,29 @@ function FoundPerson({
   const finishEdit = async () => {
     setEditing(false);
     const before = nameForm(person);
-    if (NAME_FIELDS.every(({ key }) => form[key].trim() === before[key])) return;
-    // Keep a deliberate display override; otherwise let the server derive "First Last".
-    const derived = [person.first_name, person.last_name].filter(Boolean).join(" ");
-    const override = person.display_name && person.display_name !== derived ? person.display_name : undefined;
+    const next = {
+      first: form.first.trim(),
+      last: form.last.trim(),
+      nickname: form.nickname.trim(),
+      organization: form.organization.trim(),
+    };
+    const firstChanged = next.first !== before.first;
+    const lastChanged = next.last !== before.last;
+    const nickChanged = next.nickname !== before.nickname;
+    const orgChanged = next.organization !== before.organization;
+    if (!firstChanged && !lastChanged && !nickChanged && !orgChanged) return;
+    // The server rebuilds the display name from first and last, so a deliberate one ("DJ Alex") goes along to be kept.
+    // Someone with only a display name has none to keep: filling in first and last renames them.
+    const fromParts = [before.first, before.last].filter(Boolean).join(" ");
+    const keepsName = (firstChanged || lastChanged) && fromParts && person.display_name && person.display_name !== fromParts;
     try {
       await renamePerson({
         personId: person._id,
-        display_name: override,
-        first_name: form.first.trim(),
-        last_name: form.last.trim(),
-        nickname: form.nickname.trim(),
-        organization: form.organization.trim(),
+        ...(keepsName ? { display_name: person.display_name } : {}),
+        ...(firstChanged ? { first_name: next.first } : {}),
+        ...(lastChanged ? { last_name: next.last } : {}),
+        ...(nickChanged ? { nickname: next.nickname } : {}),
+        ...(orgChanged ? { organization: next.organization } : {}),
       });
     } catch {
       showToast("Couldn't save the name. Try again.");
@@ -271,6 +284,7 @@ function FoundPerson({
       events={events}
       notes={person.notes}
       notesUpdatedAt={person.notes_updated_at}
+      notesLoaded={loaded}
       guest={person}
       grouped={narrow}
     />
@@ -437,7 +451,10 @@ function HandleLine({ row, first, grouped, onMakePrimary }: {
 }) {
   const colors = useTheme();
   const showSheet = useActionSheet();
-  const menuRef = useWebContextMenu<View>((anchor) => showSheet({ title: row.display, anchor, actions: [copyHandleAction(row.value)] }));
+  const menuRef = useWebContextMenu<View>((anchor) => {
+    if (!isCopyableHandle(row.value)) return;
+    showSheet({ title: row.display, anchor, actions: [copyHandleAction(row.value)] });
+  });
   const service = (
     <View style={styles.svc}>
       <ServiceDot badge={row.badge} size={grouped ? 9 : 7} />

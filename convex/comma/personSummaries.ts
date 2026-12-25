@@ -85,6 +85,8 @@ export const due = internalMutation({
       return null;
     }
     await ctx.db.patch(row._id, { dueAt: undefined });
+    const person = await ctx.db.get(personId);
+    if (!person || person.merged_into) return null;
     const ai = await aiExecutorStatus(ctx);
     // A stopped AI process never says so; queued rebuilds would pile up for its return.
     if (!ai?.connected || !ai.capabilities.suggestions || ai.lastSeenAt < Date.now() - SUGGESTION_PRECOMPUTE.aiFreshMs) return null;
@@ -102,7 +104,7 @@ export const personSummaryContext = internalMutation({
   returns: v.union(v.object({ name: v.string(), notes, organization, lines: v.array(personLine) }), v.null()),
   handler: async (ctx, { personId }) => {
     const person = await ctx.db.get(personId);
-    if (!person) return null;
+    if (!person || person.merged_into) return null;
     const { name, lines } = await personContext(ctx, { person, limit: PERSON_SUMMARY.lines * 2, maxChars: PERSON_SUMMARY.maxChars * 2 });
     const kept = new Map<Id<"comma_conversations">, boolean>();
     for (const id of new Set(lines.map((line) => line.conversationId))) {
@@ -120,10 +122,13 @@ export const personSummaryPublish = internalMutation({
   args: { personId: v.id("people"), summary: personSummary },
   returns: v.boolean(),
   handler: async (ctx, { personId, summary }) => {
-    const row = await rowOf(ctx, personId);
+    let target = await ctx.db.get(personId);
+    for (let hops = 0; target?.merged_into && hops < 5; hops++) target = await ctx.db.get(target.merged_into);
+    if (!target || target.merged_into) return false;
+    const row = await rowOf(ctx, target._id);
     if (row?.summary && row.summary.basedOnAt > summary.basedOnAt) return false;
     if (row) await ctx.db.patch(row._id, { summary });
-    else await ctx.db.insert("comma_person_summaries", { personId, summary });
+    else await ctx.db.insert("comma_person_summaries", { personId: target._id, summary });
     return true;
   },
 });
@@ -173,6 +178,7 @@ export const get = query({
     const rows = (await Promise.all([...ids].map((id) => ctx.db.get(id)))).filter((row): row is Doc<"comma_conversations"> => row !== null);
     const open = [];
     for (const row of rows) {
+      if (!speaksForPerson(row)) continue;
       const state = await ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", row._id)).unique();
       const { flags } = conversationFlags(ruledOf(row), state ?? undefined, row.lastMessage ?? null, row.lastMessageAt, unreadOf(row));
       if (flags.unresponded || flags.waiting) open.push({ row, state: flags.unresponded ? "needsYou" as const : "waiting" as const });

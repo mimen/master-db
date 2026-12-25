@@ -4,6 +4,7 @@ import { normalizeEmail, normalizePhone } from "../../apps/imsg/shared/address";
 import type { Doc, Id } from "../_generated/dataModel";
 import { query, type QueryCtx } from "../_generated/server";
 import { findConversation } from "../comma/conversationLookup";
+import { normalizedAddress } from "../comma/personLookup";
 
 import { groupCrm } from "./groupCrm";
 import { requireIdentityAccess } from "./key";
@@ -85,7 +86,8 @@ export const whoIs = query({
   args: { key: v.optional(v.string()), handle: v.string() },
   handler: async (ctx, { key, handle }) => {
     await requireIdentityAccess(ctx, key);
-    const normalized = normalizePhone(handle) || normalizeEmail(handle) || handle.trim();
+    const normalized = normalizedAddress(handle);
+    if (!normalized) return { found: false as const, normalized: "" };
     // Multiple identity rows can share a normalized key (different
     // networks/sources feeding the same person, or an as-yet-unresolved row
     // sitting alongside an already-resolved one) — .first() would pick
@@ -174,37 +176,40 @@ export const searchContacts = query({
 
 /** Find people by (case-insensitive substring) display name, with their identities. */
 export const searchPeople = query({
-  args: { key: v.optional(v.string()), name: v.string() },
-  handler: async (ctx, { key, name }) => {
+  args: { key: v.optional(v.string()), name: v.string(), limit: v.optional(v.number()) },
+  handler: async (ctx, { key, name, limit }) => {
     await requireIdentityAccess(ctx, key);
     const needle = name.trim().toLowerCase();
+    if (!needle) return [];
+    const cap = Math.max(0, Math.min(100, Math.floor(limit ?? 50)));
+    if (!cap) return [];
     const people = await ctx.db.query("people").collect();
-    const matches = people.filter(
-      (p) => !p.merged_into && (p.display_name ?? "").toLowerCase().includes(needle),
+    const matches = people
+      .filter((p) => !p.merged_into && (p.display_name ?? "").toLowerCase().includes(needle))
+      .slice(0, cap);
+    return await Promise.all(
+      matches.map(async (p) => {
+        const identities = await ctx.db
+          .query("identities")
+          .withIndex("by_person", (q) => q.eq("person_id", p._id))
+          .collect();
+        return {
+          _id: p._id,
+          display_name: p.display_name,
+          identity_count: p.identity_count,
+          normalized_phones: p.normalized_phones,
+          normalized_emails: p.normalized_emails,
+          identities: identities.map((i) => ({
+            kind: i.kind,
+            network: i.network,
+            value: i.value,
+            normalized: i.normalized,
+            display_name: i.display_name,
+            chat_count: i.chat_count,
+          })),
+        };
+      }),
     );
-    const out = [];
-    for (const p of matches) {
-      const identities = await ctx.db
-        .query("identities")
-        .withIndex("by_person", (q) => q.eq("person_id", p._id))
-        .collect();
-      out.push({
-        _id: p._id,
-        display_name: p.display_name,
-        identity_count: p.identity_count,
-        normalized_phones: p.normalized_phones,
-        normalized_emails: p.normalized_emails,
-        identities: identities.map((i) => ({
-          kind: i.kind,
-          network: i.network,
-          value: i.value,
-          normalized: i.normalized,
-          display_name: i.display_name,
-          chat_count: i.chat_count,
-        })),
-      });
-    }
-    return out;
   },
 });
 
@@ -227,9 +232,8 @@ export const listPeople = query({
     // replaces timed out once the people table grew past Convex's operation
     // budget ("too many system operations"), white-screening every client.
     const { tagsByPerson, eventsByPerson } = await personCrmMaps(ctx);
-    const out = [];
-    for (const p of named) {
-      out.push({
+    return await Promise.all(
+      named.map(async (p) => ({
         _id: p._id,
         photoUrl: p.photoStorageId ? await ctx.storage.getUrl(p.photoStorageId) : p.avatar_url ?? null,
         display_name: p.display_name,
@@ -248,9 +252,8 @@ export const listPeople = query({
         primary_handle: p.primary_handle,
         not_duplicate_of: p.not_duplicate_of,
         created_at: p.created_at,
-      });
-    }
-    return out;
+      })),
+    );
   },
 });
 
@@ -387,7 +390,7 @@ export const chatCrm = query({
           is_favorite: crm?.is_favorite,
           priority: crm?.priority,
           tags: tags.map((t) => t.tag).sort(),
-          events: events.map((row) => ({ id: row.airtable_event_id, name: row.event_name, linkId: row._id })),
+          events: events.map((row) => ({ id: row.airtable_event_id, name: row.event_name, linkId: row._id, start_date: row.start_date })),
         };
       }
       return out;
@@ -403,6 +406,7 @@ export const chatCrm = query({
 
     const crmRows = await ctx.db.query("chat_crm").collect();
     for (const row of crmRows) {
+      if (!row.chat_guid) continue;
       const entry = ensure(row.chat_guid);
       entry.is_favorite = row.is_favorite;
       entry.priority = row.priority;
@@ -417,7 +421,7 @@ export const chatCrm = query({
     const eventRows = await ctx.db.query("event_links").collect();
     for (const row of eventRows) {
       if (!row.chat_guid) continue;
-      ensure(row.chat_guid).events.push({ id: row.airtable_event_id, name: row.event_name, linkId: row._id });
+      ensure(row.chat_guid).events.push({ id: row.airtable_event_id, name: row.event_name, linkId: row._id, start_date: row.start_date });
     }
 
     for (const entry of Object.values(out)) entry.tags.sort();

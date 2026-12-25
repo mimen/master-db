@@ -68,6 +68,16 @@ describe("web-router store", () => {
       await Promise.resolve();
       expect(router.canGoBack()).toBe(false);
       expect(goCalls).toEqual([-3]);
+
+      // Regression (M1-5): dismissAll() followed by replace("/") in the same tick still unwinds history.
+      router.push("/c/alex");
+      router.push("/chat-info?conversation=alex");
+      expect(router.canGoBack()).toBe(true);
+      router.dismissAll();
+      router.replace("/");
+      await Promise.resolve();
+      expect(router.canGoBack()).toBe(false);
+      expect(goCalls).toEqual([-3, -2]);
     } finally {
       (globalThis as unknown as { window: unknown }).window = prevWindow;
     }

@@ -449,4 +449,44 @@ describe("ingestContactsBatch: read work", () => {
     const batched = await countQueries(t, (ctx) => runBatch(ctx, { source: "apple_contact", contacts: cards }));
     expect(everyCard - batched).toBe(1);
   });
+
+  test("cross-source match skips an earlier orphan or tombstoned identity and finds the live person", async () => {
+    const t = convexTest(schema, modules);
+    const livePerson = await seedPerson(t);
+    const tombPerson = await seedPerson(t);
+    // Mark tombPerson merged and insert orphan first, tombstoned second, live person third.
+    await t.run(async (ctx) => {
+      await ctx.db.patch(tombPerson, { merged_into: livePerson });
+      await ctx.db.insert("identities", {
+        kind: "email",
+        value: "alex@example.com",
+        normalized: "alex@example.com",
+        source: "gmail",
+        message_count: 1,
+        chat_count: 1,
+        is_self: false,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      });
+    });
+    await seedResolvedIdentity(t, tombPerson, {
+      value: "alex@example.com",
+      normalized: "alex@example.com",
+      source: "beeper",
+    });
+    await seedResolvedIdentity(t, livePerson, {
+      value: "alex@example.com",
+      normalized: "alex@example.com",
+      source: "apple_contact",
+    });
+
+    const summary = await t.mutation(ingestContactsBatchRef, {
+      source: "airtable_human",
+      link_only: true,
+      contacts: [{ display_name: "Alex AUF", phones: [], emails: ["alex@example.com"], airtable_record_id: "rec1234567890abcd" }],
+    });
+    expect(summary).toMatchObject({ peopleReused: 1, skippedNoMatch: 0 });
+    const updated = await t.run((ctx) => ctx.db.get(livePerson));
+    expect(updated?.airtable_human_id).toBe("rec1234567890abcd");
+  });
 });

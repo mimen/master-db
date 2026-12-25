@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 import type { BlueBubbles } from "../bluebubbles";
 import type { OverlayDb } from "../db";
 import { canThumbnail, thumbnailAttachment } from "../thumbnail";
@@ -144,9 +145,10 @@ export class MediaWorker {
     if (stage === "thumb") {
       if (item.mimeType === "image/gif") {
         const response = await download();
+        if (!response.ok) throw new Error(`download HTTP ${response.status}`);
         const bytes = new Uint8Array(await response.arrayBuffer());
         // A large GIF has no thumbnail; it shows from its original once that uploads.
-        if (!response.ok || bytes.byteLength > GIF_THUMB_LIMIT) return;
+        if (bytes.byteLength > GIF_THUMB_LIMIT) return;
         const storageId = await ingest.upload(bytes, "image/gif");
         await ingest.post("storage", { guid: item.guid, thumbStorageId: storageId as never });
         return;
@@ -156,6 +158,7 @@ export class MediaWorker {
       if (!thumb.ok) throw new Error(thumb.reason);
       const storageId = await ingest.upload(new Uint8Array(await Bun.file(thumb.path).arrayBuffer()), "image/jpeg");
       await ingest.post("storage", { guid: item.guid, thumbStorageId: storageId as never });
+      rmSync(thumb.path, { force: true });
       return;
     }
     // HEIC/TIFF and CAF/AMR become browser-friendly JPEG/M4A first.
@@ -173,6 +176,7 @@ export class MediaWorker {
     }
     const storageId = await ingest.upload(bytes, contentType);
     await ingest.post("storage", { guid: item.guid, originalStorageId: storageId as never });
+    if (transcoded) rmSync(transcoded.path, { force: true });
   }
 
   stop(): void {

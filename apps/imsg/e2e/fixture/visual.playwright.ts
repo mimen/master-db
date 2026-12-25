@@ -305,8 +305,6 @@ test("suggestion shelf states hold their footprint and recover quietly", async (
     fail = false;
     await retry.click();
     await expect(pill).toBeVisible();
-    await page.unroute("**/__fixture/convex");
-
     await page.evaluate(() => localStorage.setItem(
       "imsg.settings.v2",
       JSON.stringify({ suggestionMode: "on-demand", suggestionModel: "opus", nameOrder: "first-last" }),

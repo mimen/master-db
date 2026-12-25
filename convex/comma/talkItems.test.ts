@@ -278,6 +278,21 @@ test("upsert by personId for a person with a DM sets writtenTo to their newest D
   expect(await w.as.query(api.comma.talkItems.listOpenPeople, {})).toEqual([]);
 });
 
+test("forConversation still returns new open items after more than 100 closed items exist for the same person", async () => {
+  const w = await world();
+  await w.t.run(async (ctx) => {
+    for (let i = 0; i < 105; i++) {
+      await ctx.db.insert("comma_talk_items", {
+        bot: "uw27", itemId: `closed-${i}`, personId: w.personId, why: `done ${i}`,
+        doneAt: 1000 + i, doneBy: "milad", updatedAt: 1000 + i,
+      });
+    }
+  });
+  await w.upsert("OPEN-106", { personId: w.personId }, { due: "2026-12-29" });
+  const strip = await w.as.query(api.comma.talkItems.forConversation, { conversationId: w.ids.alexEmail });
+  expect(strip.items.map((item) => item.itemId)).toEqual(["OPEN-106"]);
+});
+
 test("creating a DM conversation later moves a person-only talk item from listOpenPeople to listOpen and forConversation", async () => {
   const w = await world();
   const JORDAN = "+15550005555";
@@ -371,4 +386,20 @@ test("upsert rejects unknown address, unknown personId, or multiple target field
   await expect(w.upsert("U-1", { address: "+15550004444" })).rejects.toThrow("No conversation or person");
   await expect(w.upsert("U-2", { personId: deletedId })).rejects.toThrow(`No person for ${deletedId}`);
   await expect(w.upsert("U-3", { address: ALEX, personId: w.personId })).rejects.toThrow("exactly one");
+});
+
+test("deleted writtenTo conversation is ignored in listOpen and resurfaces the person in listOpenPeople", async () => {
+  const w = await world();
+  const SOLO = "+15550006666";
+  const soloPerson = await w.t.run((ctx) => namePerson(ctx, SOLO, "Solo Contact"));
+  const map = await w.t.mutation(internal.comma.internal.upsertConversations, {
+    conversations: [conversation(`dm:${SOLO}`, `iMessage;-;${SOLO}`, [SOLO], 50)],
+  });
+  const soloConv = map[`iMessage;-;${SOLO}`]!;
+  await w.upsert("S-1", { conversationId: soloConv });
+  await w.t.run(async (ctx) => {
+    await ctx.db.delete(soloConv);
+  });
+  expect((await w.as.query(api.comma.talkItems.listOpen, {})).map((e) => e.conversationId)).not.toContain(soloConv);
+  expect((await w.as.query(api.comma.talkItems.listOpenPeople, {})).map((e) => e.personId)).toContain(soloPerson);
 });

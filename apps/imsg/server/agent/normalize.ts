@@ -104,12 +104,15 @@ function resultText(content: unknown): string {
 }
 
 /**
- * A result ends the logical turn unless another queued send follows it. A steer
- * interrupts the running turn with an empty result and the steer's own turn follows.
+ * The result of a turn that was cut off, which a steer does to the turn it lands in. Only terminal_reason says so: before
+ * the first word the result is an error like any failure, and partway through the text it is a success with half the text.
  */
+export const wasCutOff = (result: SDKResultMessage): boolean =>
+  result.terminal_reason === "aborted_streaming" || result.terminal_reason === "aborted_tools";
+
+/** A result ends the logical turn unless another queued send follows it, or a steer cut it off and the steer's own turn follows. */
 export function continuesTurn(result: SDKResultMessage, steerPending: boolean): boolean {
-  if ((result.queued_turn_count ?? 0) > 0) return true;
-  return steerPending && result.subtype === "success" && !result.result.trim();
+  return (result.queued_turn_count ?? 0) > 0 || (steerPending && wasCutOff(result));
 }
 
 export function questionItem(requestId: string, questions: AgentQuestion[], status: "pending" | "resolved" | "cancelled", answers?: Record<string, string>): Item {

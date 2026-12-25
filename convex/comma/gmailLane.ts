@@ -1,5 +1,6 @@
 import { v, type Infer } from "convex/values";
 
+import { cutText } from "../../apps/imsg/shared/cut-text";
 import { pendingClientKey } from "../../apps/imsg/shared/pending-send";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
@@ -11,7 +12,7 @@ import { gmail } from "./conversationIdentity";
 import { findByKey } from "./conversationLookup";
 import { EMAIL_FILES_LIMIT, MAX_EMAIL_FILES_BYTES } from "./enqueue";
 import { GMAIL_API, GMAIL_UPLOAD, googleApi, GoogleApiError } from "./gmailApi";
-import { parseAddresses, parseGmailMessage, type EmailAddress, type RawGmailMessage } from "./gmailMessage";
+import { parseAddresses, parseGmailMessage, TEXT_LIMIT, type EmailAddress, type RawGmailMessage } from "./gmailMessage";
 import { gmailAccount, insertGmailMessages, writeGmailThread } from "./gmailSync";
 import { gmailToken } from "./googleAuth";
 import { NotSentError } from "./laneRegistry";
@@ -36,7 +37,7 @@ type RawThread = { messages?: (RawGmailMessage & { payload?: { headers?: Header[
 /** Gmail's own cap on what one email's files add up to. */
 
 /** Waits before each retry of a rate-limited request. A backfill can hold the mailbox's per-user quota for a while. */
-const RATE_LIMIT_WAITS_MS = [2_000, 5_000, 10_000];
+const RATE_LIMIT_WAITS_MS = [2_000, 5_000, 10_000, 45_000];
 
 /**
  * A 4xx (a 429 included) is Google turning the request away. A 5xx or a lost answer may come after Gmail acted.
@@ -143,7 +144,7 @@ export function rfc822(email: OutgoingEmail): string {
 function sentMessage(email: OutgoingEmail, sent: { id: string; threadId: string; labelIds?: string[] }, files: readonly Stored[]): GmailMessageValue {
   const parsed = parseGmailMessage({
     id: sent.id, threadId: sent.threadId, labelIds: sent.labelIds ?? ["SENT"], internalDate: String(email.date.getTime()),
-    snippet: email.text.slice(0, 200),
+    snippet: cutText(email.text, 200),
     payload: { mimeType: "multipart/alternative", headers: emailHeaders(email, false), parts: [
       { mimeType: "text/plain", body: { data: base64url(email.text) } },
       { mimeType: "text/html", body: { data: base64url(htmlBody(email.text)) } },
@@ -184,40 +185,47 @@ async function deliver(raw: string, threadId: string | undefined, token: string,
 const headerOf = (headers: readonly Header[] | undefined, name: string) =>
   headers?.find((header) => header.name.toLowerCase() === name.toLowerCase())?.value.trim();
 
-/** The message a reply answers (the one it names, else the thread's newest), and the threading headers it gives the reply. */
+/** The message a reply answers (the one it names, else the thread's newest), its threading headers, and who it addressed. */
 async function threading(token: string, threadId: string, replyToGuid: string | undefined) {
   const params = new URLSearchParams({ format: "metadata" });
-  for (const header of ["Message-ID", "References"]) params.append("metadataHeaders", header);
+  for (const header of ["Message-ID", "References", "To", "Cc"]) params.append("metadataHeaders", header);
   // Nothing has been sent yet, so a failed read fails the send.
-  const thread = await googleApi<RawThread>(`${GMAIL_API}/threads/${encodeURIComponent(threadId)}?${params}`, { token }).catch((error: unknown) => {
+  const thread = await call<RawThread>(`${GMAIL_API}/threads/${encodeURIComponent(threadId)}?${params}`, { token }).catch((error: unknown) => {
     throw new NotSentError(error instanceof Error ? error.message : String(error));
   });
   const messages = (thread.messages ?? []).filter((message) => !message.labelIds?.includes("DRAFT"));
   const parent = messages.find((message) => message.id === replyToGuid) ?? messages[messages.length - 1];
-  const parentId = headerOf(parent?.payload?.headers, "Message-ID");
-  if (!parentId) return {};
-  const references = [headerOf(parent?.payload?.headers, "References"), parentId].filter(Boolean).join(" ");
-  return { inReplyTo: parentId, references };
+  const headers = parent?.payload?.headers;
+  const addressed = parseAddresses([headerOf(headers, "To"), headerOf(headers, "Cc")].filter(Boolean).join(", ")).map((a) => a.address.toLowerCase());
+  const parentId = headerOf(headers, "Message-ID");
+  if (!parentId) return { addressed };
+  const references = [headerOf(headers, "References"), parentId].filter(Boolean).join(" ");
+  return { inReplyTo: parentId, references, addressed };
 }
 
 /** A reply into `threadId`, or with none, the first message of a new thread. */
 async function sendEmail(ctx: ActionCtx, row: OutboxRow, accountId: Id<"comma_accounts">, threadId: string | undefined, token: string): Promise<CommandResult> {
   const { payload } = row;
   if ((payload.kind !== "send" && payload.kind !== "sendEmail") || !payload.email) throw new NotSentError("An email needs someone to send it to");
-  const [address] = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
-  if (!address) throw new NotSentError("Gmail is not connected");
+  const handles = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
+  if (!handles.length) throw new NotSentError("Gmail is not connected");
   const to = parseAddresses(payload.email.to.join(", "));
   const cc = parseAddresses(payload.email.cc.join(", "));
   if (!to.length && !cc.length) throw new NotSentError("An email needs someone to send it to");
+  const threadInfo: { inReplyTo?: string; references?: string; addressed?: string[] } =
+    threadId && payload.kind === "send" ? await threading(token, threadId, payload.replyToGuid) : {};
+  // Reply from the mailbox alias the parent email addressed (restricted to verified selfHandles), else the primary address.
+  const handleSet = new Set(handles.map((handle) => handle.toLowerCase()));
+  const address = threadInfo.addressed?.find((candidate) => handleSet.has(candidate)) ?? handles[0]!;
   const sendAs = await googleApi<{ sendAs?: { sendAsEmail: string; displayName?: string }[] }>(`${GMAIL_API}/settings/sendAs`, { token })
     .catch(() => ({ sendAs: [] }));
-  const name = sendAs.sendAs?.find((alias) => alias.sendAsEmail.toLowerCase() === address)?.displayName || null;
-  // ponytail: always sends from the mailbox's own address; a reply to mail sent to an alias should send from that alias.
+  const name = sendAs.sendAs?.find((alias) => alias.sendAsEmail.toLowerCase() === address.toLowerCase())?.displayName || null;
   const files = await storedFiles(ctx, payload);
   const email: OutgoingEmail = {
     from: { address, name }, to, cc, subject: payload.email.subject, text: payload.text, files,
     messageId: messageIdOf(row.clientKey, address), date: new Date(),
-    ...threadId && payload.kind === "send" ? await threading(token, threadId, payload.replyToGuid) : {},
+    ...(threadInfo.inReplyTo ? { inReplyTo: threadInfo.inReplyTo } : {}),
+    ...(threadInfo.references ? { references: threadInfo.references } : {}),
   };
   const sent = await deliver(rfc822(email), threadId, token, files.length > 0);
   if (!sent.id || !(sent.threadId || threadId)) throw new Error("Gmail confirmed the send without its id");
@@ -259,12 +267,12 @@ export async function executeGmail(ctx: ActionCtx, row: OutboxRow): Promise<Comm
 async function relabelInbox(token: string, threadId: string, anchor: string | null | undefined): Promise<void> {
   const thread = `${GMAIL_API}/threads/${encodeURIComponent(threadId)}`;
   if (anchor === undefined) {
-    await googleApi(`${thread}/modify`, { token, json: { addLabelIds: ["INBOX"] } });
+    await call(`${thread}/modify`, { token, json: { addLabelIds: ["INBOX"] } });
     return;
   }
-  const ids = ((await googleApi<RawThread>(`${thread}?format=minimal`, { token })).messages ?? []).map((message) => message.id);
+  const ids = ((await call<RawThread>(`${thread}?format=minimal`, { token })).messages ?? []).map((message) => message.id);
   const through = anchor === null ? -1 : ids.indexOf(anchor);
-  await googleApi(`${GMAIL_API}/messages/batchModify`, { token, json: { ids: through < 0 ? ids : ids.slice(0, through + 1), removeLabelIds: ["INBOX"] } });
+  await call(`${GMAIL_API}/messages/batchModify`, { token, json: { ids: through < 0 ? ids : ids.slice(0, through + 1), removeLabelIds: ["INBOX"] } });
 }
 
 /** A sent message, written as the thread's next read would write it. Replying lifts a thread out of bulk mail. */
@@ -355,22 +363,62 @@ export async function checkUnknownGmailSend(ctx: MutationCtx, row: OutboxRow): P
 
 const readFull = async <T>(token: string, path: string) => await googleApi<T>(`${GMAIL_API}/${path}?format=full`, { token });
 
-/** Sent messages that could be the send: its own Message-ID first, then for a reply one in its thread with the same subject and text. */
+/** Sent mail read when a send can't be found by its own id or thread, newest first. Few emails go out in the two minutes a check waits. */
+const SENT_PAGE = 20;
+/** Full reads at once, so a check stays under Gmail's rate limit. */
+const READS_AT_ONCE = 5;
+
+/** Whether an email Gmail holds has the text Comma sent. A stored text stops at a limit, so a long one matches on what is left of it. */
+function sameText(message: GmailMessageValue, sent: string): boolean {
+  const plain = (text: string) => text.replace(/\r\n/g, "\n").trim();
+  const held = plain(message.text);
+  return held === plain(sent) || (message.text.length >= TEXT_LIMIT - 1 && plain(sent).startsWith(held));
+}
+
+/** The names of an email's files, as they compare once a mail header has carried them. */
+const fileNames = (files: readonly { filename: string }[] = []) => files.map(({ filename }) => filename.normalize("NFC").replace(/[^\p{L}\p{N}.]+/gu, " ").trim()).sort().join("\n");
+
+const recipients = (...lists: EmailAddress[][]) => [...new Set(lists.flat().map(({ address }) => address.toLowerCase()))].sort().join(" ");
+
+/**
+ * Sent messages that could be the send: its own Message-ID first, then for a reply one in its thread with the same subject
+ * text and files. Gmail gives sent mail its own Message-ID, so a new email is then looked for in Sent the same way, by its
+ * recipients too. A reply isn't: another thread can hold the same words to the same people.
+ */
 async function candidates(ctx: ActionCtx, row: OutboxRow, accountId: Id<"comma_accounts">): Promise<GmailMessageValue[]> {
   const token = await gmailToken(ctx, accountId);
-  const [address] = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
-  if (!token || !address) return [];
-  const q = `rfc822msgid:${messageIdOf(row.clientKey, address).slice(1, -1)}`;
-  const listed = await googleApi<{ messages?: { id: string }[] }>(`${GMAIL_API}/messages?${new URLSearchParams({ q })}`, { token });
-  const byId = await Promise.all((listed.messages ?? []).map(async ({ id }) => parseGmailMessage(await readFull<RawGmailMessage>(token, `messages/${encodeURIComponent(id)}`))));
-  if (byId.length) return byId.map((message) => ({ ...message, bulk: false }));
-  // A new email has no thread to look in, so only its Message-ID finds it.
-  if (row.payload.kind !== "send" || row.route?.platform !== "gmail") return [];
-  const { text, email } = row.payload;
-  const thread = (await readFull<RawThread>(token, `threads/${encodeURIComponent(row.route.threadId)}`)).messages ?? [];
-  return thread.map(parseGmailMessage).filter((message) => message.labelIds.includes("SENT") && message.internalDate >= row.createdAt - SKEW_MS &&
-    message.subject === email?.subject.trim() && message.text.trim() === text.trim())
-    .sort((a, b) => a.internalDate - b.internalDate).map((message) => ({ ...message, bulk: false }));
+  const handles = await ctx.runQuery(internal.comma.gmailSync.selfHandles, { accountId });
+  if (!token || !handles.length) return [];
+  const messageIds = [...new Set(handles.map((handle) => messageIdOf(row.clientKey, handle)))];
+  const matchedIds = new Set<string>();
+  for (const msgId of messageIds) {
+    const q = `rfc822msgid:${msgId.slice(1, -1)}`;
+    const listed = await googleApi<{ messages?: { id: string }[] }>(`${GMAIL_API}/messages?${new URLSearchParams({ q })}`, { token });
+    for (const { id } of listed.messages ?? []) matchedIds.add(id);
+  }
+  const byId = await Promise.all([...matchedIds].map(async (id) => parseGmailMessage(await readFull<RawGmailMessage>(token, `messages/${encodeURIComponent(id)}`), { sent: true })));
+  if (byId.length) return byId;
+  const { payload, route } = row;
+  if ((payload.kind !== "send" && payload.kind !== "sendEmail") || !payload.email) return [];
+  const { text, email } = payload;
+  const since = row.createdAt - SKEW_MS;
+  const matching = (raws: RawGmailMessage[]) => raws.map((raw) => parseGmailMessage(raw, { sent: true })).filter((message) => message.labelIds.includes("SENT") && message.internalDate >= since &&
+    message.subject === email.subject.trim() && sameText(message, text) && fileNames(message.attachments) === fileNames(email.attachments))
+    .sort((a, b) => a.internalDate - b.internalDate);
+  if (payload.kind === "send") {
+    return route?.platform === "gmail" ? matching((await readFull<RawThread>(token, `threads/${encodeURIComponent(route.threadId)}`)).messages ?? []) : [];
+  }
+  const listed = await googleApi<{ messages?: { id: string }[] }>(
+    `${GMAIL_API}/messages?${new URLSearchParams({ q: `in:sent after:${Math.floor(since / 1000)}`, maxResults: String(SENT_PAGE) })}`, { token });
+  const ids = (listed.messages ?? []).map(({ id }) => id);
+  const sentSince: RawGmailMessage[] = [];
+  for (let at = 0; at < ids.length; at += READS_AT_ONCE) {
+    // One unreadable message must not hide the send among the others.
+    const reads = await Promise.allSettled(ids.slice(at, at + READS_AT_ONCE).map((id) => readFull<RawGmailMessage>(token, `messages/${encodeURIComponent(id)}`)));
+    sentSince.push(...reads.flatMap((read) => read.status === "fulfilled" ? [read.value] : []));
+  }
+  const to = recipients(parseAddresses(email.to.join(", ")), parseAddresses(email.cc.join(", ")));
+  return matching(sentSince).filter((message) => recipients(message.to, message.cc) === to);
 }
 
 export const findSend = internalAction({
@@ -403,14 +451,15 @@ export const landFoundSend = internalMutation({
       const owner = await ctx.db.query("comma_outbox").withIndex("by_resultGuid", (q) => q.eq("resultGuid", message.id)).first();
       if (owner && owner.clientKey !== clientKey) continue;
       if (row.payload.kind === "sendEmail") {
-        const sent = { status: "sent" as const, error: undefined, resultGuid: message.id, result: { kind: "sendEmail" as const, guid: message.id, gmail: message }, updatedAt: Date.now() };
+        const sent = { status: "sent" as const, error: undefined, resultGuid: message.id, result: { kind: "sendEmail" as const, guid: message.id, gmail: message }, foundAt: Date.now(), updatedAt: Date.now() };
         await ctx.db.patch(row._id, sent);
         await applyGmailResult(ctx, { ...row, ...sent });
         return true;
       }
       if (row.route?.platform !== "gmail" || !row.conversationId) return false;
-      await ctx.db.patch(row._id, { status: "sent", error: undefined, resultGuid: message.id, result: { kind: "send", guid: message.id, gmail: message }, updatedAt: Date.now() });
-      await landGmailSend(ctx, row.route.accountId, row.conversationId, message, clientKey);
+      const sent = { status: "sent" as const, error: undefined, resultGuid: message.id, result: { kind: "send" as const, guid: message.id, gmail: message }, updatedAt: Date.now() };
+      await ctx.db.patch(row._id, sent);
+      await applyGmailResult(ctx, { ...row, ...sent });
       await completePendingSend(ctx, clientKey, "sent", message.id);
       return true;
     }

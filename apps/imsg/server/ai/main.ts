@@ -52,13 +52,20 @@ export function loadAiProcessConfig(env: Record<string, string | undefined>, gat
   };
 }
 
+const AUDIO_FETCH_TIMEOUT_MS = 60_000;
+
 /** A memo's original from Convex storage, read by its conversation the way the agent reads attachments. */
-export function storedAudio(ingest: Pick<ConvexIngest, "post">, fetchUrl: (url: string) => Promise<Response> = fetch): AudioSource {
-  return async (guid, conversationId) => {
+export function storedAudio(
+  ingest: Pick<ConvexIngest, "post">,
+  fetchUrl: (url: string, init?: RequestInit) => Promise<Response> = fetch,
+): AudioSource {
+  return async (guid, conversationId, signal) => {
     const link = await ingest.post("agentAttachment", { conversationId, guid });
     if (!link) return { ok: false, error: "Attachment is not mirrored yet" };
     if (!link.url) return { ok: false, error: "The original is not in Convex storage yet" };
-    const response = await fetchUrl(link.url);
+    const timeout = AbortSignal.timeout(AUDIO_FETCH_TIMEOUT_MS);
+    const combined = signal ? AbortSignal.any([timeout, signal]) : timeout;
+    const response = await fetchUrl(link.url, { signal: combined });
     if (!response.ok) return { ok: false, error: `Audio download failed (${response.status})` };
     // The bridge stores a CAF or AMR memo transcoded to M4A, so the stored bytes' type names the file, not the original's name.
     const extension = STORED_AUDIO_EXTENSIONS[response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? ""];
@@ -123,6 +130,7 @@ export function startAi(deps: {
   return {
     health: () => ({ suggestions: budget.health(), personSummaries: summaryBudget.health(), outbox: { inFlight: outbox.inFlight, lastExecutedAt: outbox.lastExecutedAt } }),
     flush: async () => { await status.flush(); await outbox.flush(); },
+    idle: () => today.idle(),
     stop: () => { today.stop(); outbox.stop(); status.stop(); },
   };
 }
@@ -140,12 +148,14 @@ async function main() {
   const client = new ConvexClient(config.convexCloudUrl);
   const running = startAi({ config, db: new OverlayDb(config.dbPath), ingest: new ConvexIngest(config), client });
   console.error(`comma ai: started (gateway ${config.ai.gatewayKey ? "configured" : "missing"})`);
-  const shutdown = () => {
+  const shutdown = async () => {
     running.stop();
+    await Promise.race([running.idle(), new Promise<void>((resolve) => setTimeout(resolve, 3_000).unref())]);
+    await client.close().catch(() => undefined);
     process.exit(0);
   };
-  process.once("SIGTERM", shutdown);
-  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", () => void shutdown());
+  process.once("SIGINT", () => void shutdown());
 }
 
 if (import.meta.main) await main();

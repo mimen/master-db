@@ -154,7 +154,7 @@ case " $ARCHS " in *" arm64 "*) ;; *) fail "bundle executable is not arm64: $ARC
 
 codesign --force --deep --sign - "$BUNDLE"
 codesign --verify --deep --strict "$BUNDLE"
-codesign -dvv "$BUNDLE" 2>&1 | /usr/bin/grep -q '^Signature=adhoc$' || fail "bundle signature is not ad-hoc"
+codesign -dvv "$BUNDLE" 2>&1 | /usr/bin/grep '^Signature=adhoc$' >/dev/null || fail "bundle signature is not ad-hoc"
 
 TMP_RELEASE="$RELEASE_DIR/.${SOURCE_SHA}.tmp.$$"
 TMP_ARTIFACT="$TMP_RELEASE/$ARTIFACT_NAME"

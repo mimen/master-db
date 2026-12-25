@@ -1,9 +1,28 @@
 import type { GenericId } from "convex/values";
 import { describe, expect, test } from "bun:test";
+import { JSDOM } from "jsdom";
 
-import { EMAIL_SANDBOX, emailDocument, messageFiles, openByDefault, threadFiles } from "./mail";
+import { EMAIL_SANDBOX, emailDocument, foldQuotes, messageFiles, openByDefault, threadFiles } from "./mail";
 import { regularSenders } from "./mail-lens";
 import { inLens } from "./mail-lens";
+
+describe("foldQuotes", () => {
+  const fold = (body: string) => {
+    const { document } = new JSDOM(`<body>${body}</body>`).window;
+    return { folds: foldQuotes(document), hidden: [...document.querySelectorAll("details.comma-fold")].map((node) => node.textContent) };
+  };
+  const quote = (inside: string) => `<div>Answers below.</div><div class="gmail_quote"><div class="gmail_attr">On Fri, Milad wrote:<br></div>${inside}</div>`;
+
+  test("folds the quote under an ordinary reply, its signature too", () => {
+    expect(fold(quote(`<blockquote class="gmail_quote">Doors?</blockquote><br>-- <br><div class="gmail_signature">Sam</div>`)))
+      .toEqual({ folds: 1, hidden: ["•••On Fri, Milad wrote:Doors?-- Sam"] });
+  });
+
+  test("never hides answers written between the lines of the quote", () => {
+    expect(fold(quote(`<blockquote class="gmail_quote">Doors?</blockquote><div>Yes, 8.</div><blockquote class="gmail_quote">Parking?</blockquote><div>Behind the venue.</div>`)))
+      .toEqual({ folds: 0, hidden: [] });
+  });
+});
 
 describe("inLens", () => {
   const row = (known: boolean, bulk: boolean, unresponded: boolean) => ({

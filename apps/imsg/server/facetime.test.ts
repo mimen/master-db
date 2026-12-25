@@ -15,4 +15,12 @@ describe("group FaceTime links", () => {
       { chatGuid: "iMessage;+;group", message: "https://facetime.apple.com/join#abc" },
     ]);
   });
+
+  test("a link BlueBubbles never answers about fails cleanly, because no text went out", async () => {
+    const bb = new FakeBlueBubbles({ chats: [{ guid: "iMessage;+;group", messages: [] }] });
+    bb.createFaceTimeLink = () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError"));
+    const result = await createAndSendFaceTimeLink(bb, "iMessage;+;group");
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("FaceTime link was not created") });
+    expect(bb.sentTexts).toEqual([]);
+  });
 });

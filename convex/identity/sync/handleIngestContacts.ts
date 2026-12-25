@@ -26,31 +26,59 @@ export const handleIngestContacts = httpAction(async (ctx, req) => {
   const authErr = checkContactsIngestAuth(req);
   if (authErr) return authErr;
 
-  let body: IngestBody;
+  let raw: unknown;
   try {
-    body = (await req.json()) as IngestBody;
+    raw = await req.json();
   } catch {
     return jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
   }
 
-  if (!body.source || !Array.isArray(body.contacts)) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return jsonResponse({ ok: false, error: "expected { source, contacts }" }, 400);
   }
+  const body = raw as Partial<IngestBody>;
+  if (typeof body.source !== "string" || !body.source.trim() || !Array.isArray(body.contacts)) {
+    return jsonResponse({ ok: false, error: "expected { source, contacts }" }, 400);
+  }
+  for (const card of body.contacts) {
+    if (
+      !card ||
+      typeof card !== "object" ||
+      Array.isArray(card) ||
+      !Array.isArray(card.phones) ||
+      !Array.isArray(card.emails) ||
+      !card.phones.every((p) => typeof p === "string") ||
+      !card.emails.every((e) => typeof e === "string")
+    ) {
+      return jsonResponse({ ok: false, error: "invalid contact card" }, 400);
+    }
+  }
+  const source = body.source;
+  const contacts = body.contacts;
 
-  const complete = body.source === "apple_contact" && body.complete === true;
-  const values = complete ? [...new Set(body.contacts.flatMap((card) => [...card.phones, ...card.emails]))] : [];
+  const complete = source === "apple_contact" && body.complete === true;
+  const values = complete ? [...new Set(contacts.flatMap((card) => [...card.phones, ...card.emails]))] : [];
   const withdrawalRefused = complete && (await ctx.runQuery(internal.identity.ingestContacts.exportLooksPartial, { values }));
 
   // Convex caps total mutation args at 1 MiB — a full Apple Contacts export
   // (1000+ cards) blows past that in one call. Sub-batch, same as Beeper's
   // handleIngest.ts does for messages.
   const totals = { peopleCreated: 0, peopleReused: 0, identitiesWritten: 0, skippedNoHandles: 0 };
-  for (let i = 0; i < body.contacts.length; i += 50) {
-    const slice = body.contacts.slice(i, i + 50);
-    const result = await ctx.runMutation(internal.identity.ingestContacts.ingestContactsBatch, {
-      source: body.source,
-      contacts: slice,
-    });
+  for (let i = 0; i < contacts.length; i += 50) {
+    const slice = contacts.slice(i, i + 50);
+    let result;
+    try {
+      result = await ctx.runMutation(internal.identity.ingestContacts.ingestContactsBatch, {
+        source,
+        contacts: slice,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("ArgumentValidationError") || message.includes("Validator error")) {
+        return jsonResponse({ ok: false, error: "invalid contact card fields" }, 400);
+      }
+      throw error;
+    }
     totals.peopleCreated += result.peopleCreated;
     totals.peopleReused += result.peopleReused;
     totals.identitiesWritten += result.identitiesWritten;
@@ -75,7 +103,6 @@ type ContactCardIn = {
   last_name?: string;
   nickname?: string;
   source_contact_id?: string;
-  img_url?: string;
   phones: string[];
   emails: string[];
 };

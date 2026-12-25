@@ -21,7 +21,7 @@ beforeEach(() => {
   process.env.IMSG_IDENTITY_KEY = TEST_KEY;
 });
 
-type Seed = { name: string; phone?: string; email?: string; org?: string; priority?: number; favorite?: boolean; notes?: string };
+type Seed = { name?: string; phone?: string; email?: string; org?: string; priority?: number; favorite?: boolean; notes?: string };
 
 async function seed(t: TestConvex<typeof schema>, s: Seed): Promise<Id<"people">> {
   const now = new Date().toISOString();
@@ -105,6 +105,7 @@ describe("mergePeople", () => {
       await ctx.db.insert("tags", { person_id: gone, tag: "showcase", created_at: now });
     });
     await t.mutation(linkEventRef, { key: TEST_KEY, personId: gone, airtable_event_id: "evt1", event_name: "Showcase" });
+    await t.run((ctx) => ctx.db.patch(gone, { primary_handle: "+15550190042" }));
 
     await t.mutation(mergePeopleRef, { key: TEST_KEY, keepId: keep, mergeId: gone });
 
@@ -121,6 +122,7 @@ describe("mergePeople", () => {
     expect(kept?.priority).toBe(2);
     expect(kept?.is_favorite).toBe(true);
     expect(kept?.notes).toBe("Met at load-in");
+    expect(kept?.primary_handle).toBe("+15550190042");
     expect(tags).toEqual(["design", "showcase"]);
     expect(events).toHaveLength(1);
     expect(tomb?.merged_into).toBe(keep);
@@ -143,6 +145,56 @@ describe("mergePeople", () => {
     const kept = await t.run((ctx) => ctx.db.get(keep));
     expect(kept?.photoStorageId).toBe(photoStorageId);
     expect(kept?.photoHash).toBe("hash-abc");
+  });
+
+  test("unions not_duplicate_of across peers, preserves vault_entity, inherits name onto unnamed keep, and compresses merged_into chains", async () => {
+    const t = convexTest(schema, modules);
+    const unnamedKeep = await seed(t, { phone: "+15550100020" });
+    const mid = await seed(t, { name: "Jordan Reed", phone: "+15550100021" });
+    const leaf = await seed(t, { name: "Jordan Old", phone: "+15550100022" });
+    const peer = await seed(t, { name: "Other Jordan", phone: "+15550100023" });
+
+    await t.run((ctx) => ctx.db.patch(mid, { vault_entity: "Entities/people/Jordan Reed.md" }));
+    await t.mutation(mergePeopleRef, { key: TEST_KEY, keepId: mid, mergeId: leaf });
+    await t.mutation(markNotDuplicateRef, { key: TEST_KEY, personId: mid, otherId: peer });
+    await t.mutation(mergePeopleRef, { key: TEST_KEY, keepId: unnamedKeep, mergeId: mid });
+
+    const [kept, leafRow, peerRow] = await t.run(async (ctx) => [
+      await ctx.db.get(unnamedKeep),
+      await ctx.db.get(leaf),
+      await ctx.db.get(peer),
+    ] as const);
+    expect(kept?.display_name).toBe("Jordan Reed");
+    expect(kept?.display_name_locked).toBeFalsy();
+    expect(kept?.vault_entity).toBe("Entities/people/Jordan Reed.md");
+    expect(kept?.not_duplicate_of).toEqual([peer]);
+    expect(peerRow?.not_duplicate_of).toEqual([unnamedKeep]);
+    expect(leafRow?.merged_into).toBe(unnamedKeep);
+
+    await expect(
+      t.mutation(markNotDuplicateRef, { key: TEST_KEY, personId: mid, otherId: peer }),
+    ).rejects.toThrow("Person not found");
+  });
+
+  test("preserves a manually locked name from merged contact onto an unnamed keep and migrates person summary", async () => {
+    const t = convexTest(schema, modules);
+    const unnamedKeep = await seed(t, { phone: "+15550100030" });
+    const gone = await seed(t, { name: "Original", phone: "+15550100031" });
+    const summary = { text: "Summary text.", points: ["One"], model: "haiku", generatedAt: 1, basedOnAt: 100 };
+    await t.run(async (ctx) => {
+      await ctx.db.patch(gone, { display_name: "Custom Name", display_name_locked: true });
+      await ctx.db.insert("comma_person_summaries", { personId: gone, summary });
+    });
+    await t.mutation(mergePeopleRef, { key: TEST_KEY, keepId: unnamedKeep, mergeId: gone });
+    const [kept, keptSummary, goneSummary] = await t.run(async (ctx) => [
+      await ctx.db.get(unnamedKeep),
+      await ctx.db.query("comma_person_summaries").withIndex("by_personId", (q) => q.eq("personId", unnamedKeep)).unique(),
+      await ctx.db.query("comma_person_summaries").withIndex("by_personId", (q) => q.eq("personId", gone)).unique(),
+    ] as const);
+    expect(kept?.display_name).toBe("Custom Name");
+    expect(kept?.display_name_locked).toBe(true);
+    expect(keptSummary?.summary).toEqual(summary);
+    expect(goneSummary).toBeNull();
   });
 });
 

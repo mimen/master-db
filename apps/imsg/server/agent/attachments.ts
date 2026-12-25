@@ -13,7 +13,14 @@ export type { UserContent };
 type ImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
 /** The pane refuses a larger file before upload; one that arrives anyway is not downloaded. */
-const ATTACHMENT_LIMIT = 100 * 1024 * 1024;
+export const ATTACHMENT_LIMIT = 100 * 1024 * 1024;
+const ATTACHMENT_FETCH_TIMEOUT_MS = 60_000;
+
+/** Safe filename inside a scratch directory: strips paths and rejects `.` / `..`. */
+export function safeFilename(raw: string | null | undefined, fallback: string): string {
+  const name = basename((raw ?? "").trim());
+  return !name || name === "." || name === ".." ? fallback : name;
+}
 // Anthropic's limits: a 2000px edge, and 5 MB of base64, which is 3.75 MB of bytes. A larger
 // image fails the whole turn, so it is fitted first.
 const IMAGE_EDGE = 2000;
@@ -76,7 +83,7 @@ async function download(response: Response, path: string): Promise<void> {
  * fitted with macOS `sips` (scaled to the 2000px edge, then re-encoded as JPEG if still too heavy).
  * Null when the bytes are not an image `sips` can read, or cannot be brought under the limits.
  */
-async function modelImage(path: string): Promise<{ type: ImageType; data: Uint8Array } | null> {
+export async function modelImage(path: string): Promise<{ type: ImageType; data: Uint8Array } | null> {
   const header = await head(path);
   const type = sniff(header);
   if (!type) return null;
@@ -98,7 +105,7 @@ async function modelImage(path: string): Promise<{ type: ImageType; data: Uint8A
  * and named by path in the text, so the agent can open or re-attach it.
  */
 export async function userContent(text: string, attachments: AgentAttachmentLink[], deps: {
-  fetch: (url: string) => Promise<Response>;
+  fetch: (url: string, init?: RequestInit) => Promise<Response>;
   dir: string;
 }): Promise<UserContent> {
   if (!attachments.length) return text;
@@ -115,9 +122,9 @@ export async function userContent(text: string, attachments: AgentAttachmentLink
       notes.push(`[Attached file "${file.filename}" is over the 100 MB limit and was not downloaded]`);
       continue;
     }
-    const response = await deps.fetch(file.url);
+    const response = await deps.fetch(file.url, { signal: AbortSignal.timeout(ATTACHMENT_FETCH_TIMEOUT_MS) });
     if (!response.ok) throw new Error(`Downloading ${file.filename} failed: HTTP ${response.status}`);
-    const name = basename(file.filename) || "attachment";
+    const name = safeFilename(file.filename, "attachment");
     const path = join(deps.dir, names.has(name) ? `${index + 1}-${name}` : name);
     names.add(name);
     await download(response, path);

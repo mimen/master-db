@@ -7,7 +7,7 @@ import { commaApi, commaDraftsApi } from "@/lib/convex-api";
 import { useConvexAuth } from "@/lib/convex-auth";
 import { createDraftSync } from "@/lib/draft-sync";
 import { optimisticDraft } from "@/lib/draft-optimistic";
-import { getDraft, setDraft, subscribeDrafts } from "@/lib/drafts";
+import { confirmDraft, getConfirmedDraft, getDraft, setDraft, subscribeDrafts } from "@/lib/drafts";
 import { convexClient } from "@/lib/identity";
 import { showToast } from "@/lib/toast";
 
@@ -30,8 +30,10 @@ export function useComposerDraft(
     if (!enabled) return;
     const session = createDraftSync({
       text: getDraft(conversationId),
+      confirmed: getConfirmedDraft(conversationId),
       write: async (text) => {
         await convexClient.mutation(commaDraftsApi.setDraft, { conversationId, text });
+        confirmDraft(conversationId, text);
       },
       onRemote: (text) => {
         setDraft(conversationId, text, "remote");

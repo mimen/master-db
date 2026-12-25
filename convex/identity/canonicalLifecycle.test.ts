@@ -210,3 +210,22 @@ test("a redirected Human's card writes onto the canonical Human's own rows, not 
   const rows = await t.run(ctx => ctx.db.query("identities").collect());
   expect(rows.map(r => [r.value, r.source_contact_id])).toEqual([["survivor@example.test", c]]);
 });
+
+test("reconcileBatch removes stale airtable_human row when handle formatting changes so the updated display name wins", async () => {
+  const t = convexTest(schema, modules);
+  await t.run(ctx =>
+    ingestOneCard(
+      ctx,
+      "airtable_human",
+      { display_name: "Alex Very Long Stale Name", airtable_record_id: a, source_contact_id: a, phones: ["(619) 555-0100"], emails: [] },
+      false,
+    ),
+  );
+  const res = await t.mutation(internal.identity.canonicalReconciliation.reconcileBatch, {
+    cards: [{ humanId: a, canonicalHumanId: a, display_name: "Alex", phones: ["+16195550100"], emails: [] }],
+  });
+  expect(res).toMatchObject({ peopleReused: 1, identitiesWritten: 1, identitiesRemoved: 1 });
+  const [rows, people] = await t.run(async ctx => [await ctx.db.query("identities").collect(), await ctx.db.query("people").collect()] as const);
+  expect(rows.map(r => [r.value, r.display_name])).toEqual([["+16195550100", "Alex"]]);
+  expect(people.map(p => p.display_name)).toEqual(["Alex"]);
+});

@@ -179,6 +179,113 @@ describe("startTodayWorker", () => {
     expect(signals).toEqual([true, false]);
   });
 
+  test("transient todayClaim and todayFinish errors retry without rebuilding", async () => {
+    let claimCalls = 0;
+    let finishCalls = 0;
+    let builds = 0;
+    let accepted = 0;
+    const claimIds: string[] = [];
+    let receive: (pending: PendingBuild | null) => void = () => undefined;
+    const worker = startTodayWorker({
+      subscribe: (r) => { receive = r; return () => undefined; },
+      retryDelayMs: 5,
+      log: () => undefined,
+      port: {
+        post: async <K extends keyof TodayRoutes>(route: K, body: TodayRoutes[K][0]) => {
+          if (route === "todayClaim") {
+            claimCalls++;
+            claimIds.push((body as TodayRoutes["todayClaim"][0]).claimId);
+            if (claimCalls === 1) throw new Error("HTTP 503");
+            return { startedAt: 10, mode: "update", basis: null } as TodayRoutes[K][1];
+          }
+          finishCalls++;
+          if (finishCalls === 1) throw new Error("HTTP 503");
+          return true as TodayRoutes[K][1];
+        },
+      },
+      build: async () => {
+        builds++;
+        return { outcome: { ok: true, queue }, accept: () => { accepted++; } };
+      },
+    });
+    try {
+      receive({ day: "d", attempt: 1 });
+      for (let i = 0; i < 40 && accepted === 0; i++) await Bun.sleep(5);
+      await worker.idle();
+      expect(claimCalls).toBe(2);
+      expect(claimIds[0]).toBe(claimIds[1]);
+      expect(builds).toBe(1);
+      expect(finishCalls).toBe(2);
+      expect(accepted).toBe(1);
+    } finally { worker.stop(); }
+  });
+
+  test("saving the session failing after a retried finish leaves the worker up for the next request", async () => {
+    let finishCalls = 0;
+    const accepted: number[] = [];
+    let receive: (pending: PendingBuild | null) => void = () => undefined;
+    const logs: string[] = [];
+    const worker = startTodayWorker({
+      subscribe: (r) => { receive = r; return () => undefined; },
+      retryDelayMs: 5,
+      log: (line) => logs.push(line),
+      port: {
+        post: async <K extends keyof TodayRoutes>(route: K) => {
+          if (route === "todayClaim") return { startedAt: 10, mode: "update", basis: null } as TodayRoutes[K][1];
+          finishCalls++;
+          if (finishCalls === 1) throw new Error("HTTP 503");
+          return true as TodayRoutes[K][1];
+        },
+      },
+      build: async ({ attempt }) => ({
+        outcome: { ok: true, queue },
+        accept: () => {
+          if (attempt === 1) throw new Error("database or disk is full");
+          accepted.push(attempt);
+        },
+      }),
+    });
+    try {
+      receive({ day: "d", attempt: 1 });
+      for (let i = 0; i < 40 && finishCalls < 2; i++) await Bun.sleep(5);
+      await worker.idle();
+      expect(logs.at(-1)).toBe("today: d attempt 1 finish failed: database or disk is full");
+      receive({ day: "d", attempt: 2 });
+      await worker.idle();
+      expect(accepted).toEqual([2]);
+    } finally { worker.stop(); }
+  });
+
+  test("stop during todayClaim posts failed and does not start the build", async () => {
+    let releaseClaim!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseClaim = resolve; });
+    const finished: TodayRoutes["todayFinish"][0][] = [];
+    let builds = 0;
+    let receive: (pending: PendingBuild | null) => void = () => undefined;
+    const worker = startTodayWorker({
+      subscribe: (r) => { receive = r; return () => undefined; },
+      log: () => undefined,
+      port: {
+        post: async <K extends keyof TodayRoutes>(route: K, body: TodayRoutes[K][0]) => {
+          if (route === "todayClaim") {
+            await gate;
+            return { startedAt: 10, mode: "update", basis: null } as TodayRoutes[K][1];
+          }
+          finished.push(body as TodayRoutes["todayFinish"][0]);
+          return true as TodayRoutes[K][1];
+        },
+      },
+      build: async () => { builds++; return { outcome: { ok: true, queue }, accept: () => undefined }; },
+    });
+    receive({ day: "d", attempt: 1 });
+    await Bun.sleep(0);
+    worker.stop();
+    releaseClaim();
+    await worker.idle();
+    expect(builds).toBe(0);
+    expect(finished).toEqual([{ day: "d", attempt: 1, outcome: { ok: false, error: "The Today worker stopped" } }]);
+  });
+
   test("stop unsubscribes", async () => {
     const h = harness({ 1: 5 }, async () => ({ ok: true, queue }));
     h.worker.stop();

@@ -21,6 +21,7 @@ test("a one-to-one conversation's handle comes from its participant, then its ch
 test("a cached row whose iMessage route lost its chat GUID has no handle instead of crashing", () => {
   const route = { platform: "imessage" as const, accountId: null, imessage: { chatGuid: undefined as unknown as string } };
   expect(dmAddress({ isGroup: false, route, participants: [] })).toBeNull();
+  expect(conversationRoute({ isGroup: false, route })).toEqual({ platform: "imessage", service: "iMessage", isGroup: false });
 });
 
 test("a conversation's route keeps RCS apart from SMS for its profile", () => {

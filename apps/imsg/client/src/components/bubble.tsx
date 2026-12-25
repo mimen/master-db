@@ -44,7 +44,7 @@ function linkifyText(text: string, color: string, keyPrefix = "text"): ReactNode
     if (raw.length === 0) continue;
     const start = match.index;
     if (start > cursor) parts.push(text.slice(cursor, start));
-    const href = raw.startsWith("http") ? raw : `https://${raw}`;
+    const href = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
     parts.push(
       <Text
         key={`${keyPrefix}-${start}-${raw}`}

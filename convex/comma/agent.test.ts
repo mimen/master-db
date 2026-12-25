@@ -372,7 +372,11 @@ describe("send approval", () => {
     expect(item.entry).toEqual({ kind: "send_request", text: "See you at 7", recipient: "Alex", status: "pending" });
     expect(await outbox()).toEqual([]);
     expect(await chat()).toMatchObject({ awaitingApproval: true });
-    expect((await as.query(api.comma.agent.chatsFor, { conversationId }))[0]?.preview).toEqual({ kind: "send", text: "See you at 7" });
+    expect((await as.query(api.comma.agent.chatsFor, { conversationId }))[0]).toMatchObject({
+      awaitingApproval: true,
+      preview: { kind: "send", text: "See you at 7" },
+    });
+    expect((await as.query(api.comma.agent.listAgentChats, {}))[0]).toMatchObject({ awaitingApproval: true });
   });
 
   test("Reject never sends", async () => {
@@ -384,13 +388,19 @@ describe("send approval", () => {
     expect((await chat())?.awaitingApproval).toBeUndefined();
   });
 
-  test("Approve sends the exact text to the chat's conversation, once", async () => {
-    const { t, item, outbox, chat, as, conversationId } = await requested();
+  test("Approve sends the exact text to the chat's conversation, once, and two chats sharing an itemKey both enqueue", async () => {
+    const { t, item, outbox, chat, as, conversationId } = await requested("shared-key", "See you at 7");
     await as.mutation(api.comma.agent.decideSend, { itemId: item._id, approve: true });
     await as.mutation(api.comma.agent.decideSend, { itemId: item._id, approve: true });
     expect(await outbox()).toMatchObject([{ conversationId, payload: { kind: "send", text: "See you at 7" }, status: "pending" }]);
     expect((await t.run((ctx) => ctx.db.get(item._id)))?.entry).toMatchObject({ status: "approved" });
     expect((await chat())?.awaitingApproval).toBeUndefined();
+
+    const chat2 = await as.mutation(api.comma.agent.ask, { conversationId, key: "k2", text: "second", steer: false, model: "claude-opus-5-5", effort: "high" });
+    await t.mutation(internal.comma.agent.agentRequestSend, { chatId: chat2, conversationId, itemKey: "shared-key", text: "Second text" });
+    const item2 = (await as.query(api.comma.agent.listItems, { chatId: chat2 })).find((row) => row.key === "shared-key")!;
+    await as.mutation(api.comma.agent.decideSend, { itemId: item2._id, approve: true });
+    expect(await outbox()).toHaveLength(2);
   });
 
   test("a request the conversation's route cannot send is refused before it reaches Milad", async () => {

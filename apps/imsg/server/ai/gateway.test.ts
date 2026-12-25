@@ -143,15 +143,38 @@ describe("request shape", () => {
     }
   });
 
-  test("fast completions send no cache marker", async () => {
+  test("fast completions send no cache marker and honor their timeout", async () => {
     const gateway = new Gateway(config);
     const bodies = capture(gateway);
     await gateway.complete("x");
     expect(bodies[0]?.cache_control).toBeUndefined();
+    const server = Bun.serve({ port: 0, fetch: () => new Promise<Response>(() => {}) });
+    try {
+      const slow = new Gateway({ ...config, gatewayUrl: `http://127.0.0.1:${server.port}` });
+      const result = await slow.complete("x", { timeoutMs: 50 });
+      expect(result).toEqual({ ok: false, error: "model timed out after 0.05s" });
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("classifies a model refusal distinctly from invalid output", async () => {
+    const gateway = new Gateway(config);
+    (gateway as unknown as { client: unknown }).client = {
+      messages: {
+        create: async () => ({ stop_reason: "refusal", content: [{ type: "text", text: "I cannot comply." }], usage: { input_tokens: 1, output_tokens: 1 } }),
+      },
+    };
+    const result = await gateway.completeStructured("x", {}, { model: "claude-opus-5", maxTokens: 10, timeoutMs: 100 });
+    expect(result).toMatchObject({ ok: false, error: { kind: "refusal" } });
   });
 });
 
 describe("parseJsonBlock", () => {
+  test("skips bracketed prose before the real JSON block", () => {
+    const result = parseJsonBlock<{ name: string }>('See [note 1] for context.\n{"name": "Sarah"}');
+    expect(result).toEqual({ ok: true, value: { name: "Sarah" } });
+  });
   test("parses a bare array", () => {
     const result = parseJsonBlock<string[]>('["a", "b"]');
     expect(result.ok).toBe(true);

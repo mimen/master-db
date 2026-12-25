@@ -1,6 +1,6 @@
 import type { CanUseTool, Options, PermissionResult, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { continuesTurn, Normalizer, questionItem, turnEndItem } from "./normalize";
+import { continuesTurn, Normalizer, questionItem, turnEndItem, wasCutOff } from "./normalize";
 import type { AgentChatState, Item, AgentQuestion } from "./convex-port";
 import { sameSelection, sdkModel, type Selection } from "./models";
 
@@ -9,7 +9,8 @@ export type UserContent = SDKUserMessage["message"]["content"];
 export type QueryFactory = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) =>
   AsyncIterable<SDKMessage> & Pick<Query, "interrupt" | "close" | "setModel" | "applyFlagSettings">;
 
-type Turn = { id: string; startedAt: number; steerPending: boolean };
+/** pendingSteers: steers sent whose cut-off result has not come back. Each one cuts off a turn of its own. */
+type Turn = { id: string; startedAt: number; pendingSteers: number };
 type PendingQuestion = { questions: AgentQuestion[]; resolve: (result: PermissionResult) => void };
 /** idle, running and waiting_input are live; ended is terminal and the process is gone. */
 export type SessionState =
@@ -26,6 +27,19 @@ export const INTERRUPT_MS = 3_000;
 export const SELECT_MS = 10_000;
 
 export class SelectTimedOut extends Error {}
+
+async function raceTimeout<T>(work: Promise<T>, ms: number, makeError: () => Error): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(makeError()), ms);
+    timer.unref();
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const TURN_OUTPUT = new Set<SDKMessage["type"]>(["stream_event", "assistant", "user", "result"]);
 
@@ -112,8 +126,11 @@ export class AgentSession {
       if (next.model !== this.selection.model) await this.runtime.setModel(sdkModel(next.model));
       await this.runtime.applyFlagSettings({ effortLevel: next.effort });
     })();
-    const unanswered = Bun.sleep(SELECT_MS).then(() => { throw new SelectTimedOut(`the CLI did not answer a switch to ${next.model} at ${next.effort} within ${SELECT_MS} ms`); });
-    await Promise.race([switched, unanswered]);
+    await raceTimeout(
+      switched,
+      SELECT_MS,
+      () => new SelectTimedOut(`the CLI did not answer a switch to ${next.model} at ${next.effort} within ${SELECT_MS} ms`),
+    );
     this.selection = next;
   }
 
@@ -128,7 +145,7 @@ export class AgentSession {
     const steering = steer && "turn" in this.state;
     const starts = this.state.kind === "idle" || steering;
     if (this.state.kind === "idle") this.transition({ kind: "running", turn: this.newTurn() });
-    else if (steering && "turn" in this.state) this.state.turn.steerPending = true;
+    else if (steering && "turn" in this.state) this.state.turn.pendingSteers++;
     if (starts) onOwnTurnStart();
     else this.queuedStarts.push(onOwnTurnStart);
     this.input.push({
@@ -157,8 +174,11 @@ export class AgentSession {
     this.cancelQuestions("User cancelled tool execution.");
     this.deps.onTurnEnd?.();
     this.transition({ kind: "ended", outcome: "interrupted" });
-    const unanswered = Bun.sleep(INTERRUPT_MS).then(() => { throw new Error(`the CLI did not answer an interrupt within ${INTERRUPT_MS} ms`); });
-    await Promise.race([this.runtime.interrupt(), unanswered]).catch(this.deps.onError);
+    await raceTimeout(
+      this.runtime.interrupt(),
+      INTERRUPT_MS,
+      () => new Error(`the CLI did not answer an interrupt within ${INTERRUPT_MS} ms`),
+    ).catch(this.deps.onError);
     this.shutdown();
     const now = this.deps.now();
     this.emit([...this.normalizer.flush(now, "failed"), turnEndItem(`${turn.id}:interrupted`, "interrupted", now - turn.startedAt, reason)]);
@@ -175,7 +195,7 @@ export class AgentSession {
   }
 
   private newTurn(): Turn {
-    return { id: crypto.randomUUID(), startedAt: this.deps.now(), steerPending: false };
+    return { id: crypto.randomUUID(), startedAt: this.deps.now(), pendingSteers: 0 };
   }
 
   private transition(next: SessionState) {
@@ -249,10 +269,10 @@ export class AgentSession {
         // Output with no turn open means a queued send started one the runner did not see begin.
         if (this.state.kind === "idle" && TURN_OUTPUT.has(message.type)) this.transition({ kind: "running", turn: this.newTurn() });
         const turn = "turn" in this.state ? this.state.turn : null;
-        this.emit(this.normalizer.consume(message, now, turn?.steerPending ?? false), turn);
+        this.emit(this.normalizer.consume(message, now, (turn?.pendingSteers ?? 0) > 0), turn);
         if (message.type !== "result" || !turn) continue;
-        const steered = turn.steerPending;
-        turn.steerPending = false;
+        const steered = turn.pendingSteers > 0;
+        turn.pendingSteers = steered && wasCutOff(message) ? turn.pendingSteers - 1 : 0;
         if (continuesTurn(message, steered)) {
           if (!steered) this.queuedStarts.shift()?.();
           continue;

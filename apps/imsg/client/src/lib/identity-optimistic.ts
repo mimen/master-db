@@ -200,7 +200,10 @@ export const identityOptimistic = {
     const computeName = (prev: { display_name?: string; first_name?: string; last_name?: string }) => {
       const nextFirst = first_name !== undefined ? clean(first_name) : prev.first_name;
       const nextLast = last_name !== undefined ? clean(last_name) : prev.last_name;
-      const nextDisplay = clean(display_name) || [nextFirst, nextLast].filter(Boolean).join(" ") || prev.display_name || "";
+      const rederive = display_name !== undefined || first_name !== undefined || last_name !== undefined;
+      const nextDisplay = rederive
+        ? clean(display_name) || [nextFirst, nextLast].filter(Boolean).join(" ") || prev.display_name || ""
+        : prev.display_name || "";
       return { nextFirst, nextLast, nextDisplay };
     };
     let resolvedDisplay: string | undefined;

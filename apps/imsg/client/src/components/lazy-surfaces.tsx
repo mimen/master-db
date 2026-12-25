@@ -19,9 +19,12 @@ function afterFirstPaint(run: () => void): void {
   }
 }
 
+const fill = () => <View style={styles.fill} />;
+const empty = () => <></>;
+
 export function deferred<P extends object>(
   load: () => Promise<ComponentType<P>>,
-  Fallback: (props: P) => JSX.Element = () => <View style={styles.fill} />,
+  Fallback: (props: P) => JSX.Element = fill,
   onLoadError?: () => void,
   waitForPaint = false,
 ) {
@@ -76,7 +79,7 @@ export const TalkPersonDetail = deferred(() => loadTalkPerson().then((m) => m.Ta
 /** Person-only rows in the To talk to lens. Same chunk as TalkPersonDetail so first visit stays lean. */
 export const TalkPersonRow = deferred(
   () => loadTalkPerson().then((m) => m.TalkPersonRow),
-  () => <></>,
+  empty,
 );
 export const ForwardContent = deferred(() => import("@/components/forward-content").then((m) => m.ForwardContent));
 export const NewChatContent = deferred(() => import("@/components/new-chat-content").then((m) => m.NewChatContent));
@@ -85,7 +88,7 @@ export const ScheduledContent = deferred(() => import("@/components/scheduled-co
 /** Loaded on first "Pick date…" tap so LaterPicker and ScheduleEditor stay off the first-visit bundle. */
 export const LaterPicker = deferred(
   () => import("@/components/later-picker").then((m) => m.LaterPicker),
-  () => <></>,
+  empty,
   () => {
     clearPickRequest();
     showToast("Couldn't open date picker. Try again.");
@@ -103,33 +106,33 @@ export const RowPan = deferred(
   ({ children }: ComponentProps<typeof RowPanComponent>) => <>{children}</>,
 );
 /** Off the first-visit path: loads on first long-press or right-click. */
-export const TapbackTray = deferred(() => import("@/components/tapback-tray").then((m) => m.TapbackTray), () => <></>);
+export const TapbackTray = deferred(() => import("@/components/tapback-tray").then((m) => m.TapbackTray), empty);
 /** Loads on first filter open instead of on cold boot, then stays mounted so close animations finish. */
 /** Empty state for To review / Unread once cleared; never shown on the Today first paint. */
 export const EmptyLens = deferred(
   () => import("@/components/empty-lens").then((m) => m.EmptyLens),
-  () => <></>,
+  empty,
 );
 export const ConversationFiltersPanel = deferred(
   () => import("@/components/conversation-filters-panel").then((m) => m.ConversationFiltersPanel),
-  () => <></>,
+  empty,
 );
-export const KeyboardHelp = deferred(() => import("@/components/keyboard-help").then((m) => m.KeyboardHelp), () => <></>);
+export const KeyboardHelp = deferred(() => import("@/components/keyboard-help").then((m) => m.KeyboardHelp), empty);
 export const UnknownSenderBanner = deferred(
   () => import("@/components/unknown-sender-banner").then((m) => m.UnknownSenderBanner),
-  () => <></>,
+  empty,
 );
 export const ActionSheetModal = deferred(
   () => import("@/lib/action-sheet-modal").then((m) => m.ActionSheetModal),
-  () => <></>,
+  empty,
 );
 export const LightboxModal = deferred(
   () => import("@/lib/lightbox-modal").then((m) => m.LightboxModal),
-  () => <></>,
+  empty,
 );
 export const ReleaseUpdateBanners = deferred(
   () => import("@/components/release-update-banners").then((m) => m.ReleaseUpdateBanners),
-  () => <></>,
+  empty,
   undefined,
   true,
 );

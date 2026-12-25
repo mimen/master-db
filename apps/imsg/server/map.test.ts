@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { BBAttachment, BBChat, BBMessage } from "./bb-types";
-import { buildThread, mapChat, mapMessage, visibleAttachments } from "./map";
+import { buildThread, isGenuineUnreadInbound, mapChat, mapMessage, visibleAttachments } from "./map";
 import type { CrmData, NameSource } from "./name-resolver";
 
 /**
@@ -321,5 +321,26 @@ describe("custom-emoji tapbacks", () => {
 
   test("the chat-list preview names the emoji instead of a removal", () => {
     expect(mapMessage(emojiTapback({}), chat, names).text).toBe("Reacted 😍 to a message");
+  });
+
+  test("ignores attributedBody entries missing a string and skips edit-emptied retracted messages in thread and unread counts", () => {
+    const weird: BBMessage = {
+      guid: "M-weird",
+      text: "hi",
+      dateCreated: 1000,
+      isFromMe: false,
+      attributedBody: [{ runs: [] } as never],
+    };
+    expect(mapMessage(weird, chat, names).mentions).toEqual([]);
+    const unsent: BBMessage = {
+      guid: "M-unsent",
+      text: "",
+      dateCreated: 2000,
+      dateEdited: 2100,
+      dateRead: null,
+      isFromMe: false,
+    };
+    expect(buildThread([weird, unsent], chat, names).map((m) => m.guid)).toEqual(["M-weird"]);
+    expect(isGenuineUnreadInbound(unsent)).toBe(false);
   });
 });

@@ -52,6 +52,8 @@ export interface TodaySession {
   threads: Record<string, TodaySessionThread>;
   /** The latest accepted queue's conversationIds. */
   items: string[];
+  /** Every candidate conversationId present at the prior snapshot, so sync-lagged or newly reopened threads enter `fresh`. */
+  seenCandidates?: string[];
 }
 
 export interface TodayUpdatePlan {
@@ -76,9 +78,11 @@ const newestFirst = (a: TodayCandidate, b: TodayCandidate) => b.lastMessageAt - 
  */
 export function planUpdate(session: TodaySession, candidates: readonly TodayCandidate[], lastRead: ReadonlyMap<string, number>, newDay: boolean): TodayUpdatePlan {
   const known = (c: TodayCandidate): TodaySessionThread | undefined => session.threads[c.conversationId];
+  const priorCandidates = session.seenCandidates ? new Set(session.seenCandidates) : null;
   const hasNews = (c: TodayCandidate): boolean => {
     const thread = known(c);
-    return thread ? c.lastMessageAt > thread.lastMessageAt || c.state !== thread.state : c.lastMessageAt > session.arrivalsSince;
+    if (thread) return c.lastMessageAt > thread.lastMessageAt || c.state !== thread.state;
+    return c.lastMessageAt > session.arrivalsSince || (priorCandidates !== null && !priorCandidates.has(c.conversationId));
   };
   const current = new Map<string, TodayCandidate>(candidates.map((c) => [c.conversationId, c]));
   // A pick Milad replied to is a Waiting candidate now, and done in the client, so it frees its slot.

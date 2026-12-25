@@ -122,9 +122,9 @@ async function summarize(ctx: QueryCtx, chat: Doc<"comma_agent_chats">): Promise
   const byOrdinal = () => ctx.db.query("comma_agent_items").withIndex("by_chat_ordinal", (q) => q.eq("chatId", chat._id));
   const newest = await byOrdinal().order("desc").take(PREVIEW_ITEMS);
   const first = chat.title === undefined ? (await byOrdinal().first())?.entry : undefined;
-  const { _id, conversationId, state, model, effort, settledAt, seenAt, lastTurnEndedAt, createdAt, updatedAt } = chat;
+  const { _id, conversationId, state, model, effort, awaitingApproval, settledAt, seenAt, lastTurnEndedAt, createdAt, updatedAt } = chat;
   return {
-    _id, conversationId, state, model, effort, settledAt, seenAt, lastTurnEndedAt, createdAt, updatedAt,
+    _id, conversationId, state, model, effort, awaitingApproval, settledAt, seenAt, lastTurnEndedAt, createdAt, updatedAt,
     title: chat.title ?? askTitle(first?.kind === "user" ? first.text : ""),
     preview: chatPreview(newest.map(({ entry }) => entry), state),
   };
@@ -339,12 +339,15 @@ export const decideSend = mutation({
     const chat = await requireChat(ctx, item.chatId);
     const now = Date.now();
     if (approve) {
-      await enqueueCommand(ctx, { conversationId: chat.conversationId, clientKey: `agent-${item.key}`, payload: { kind: "send", text: item.entry.text } });
+      await enqueueCommand(ctx, { conversationId: chat.conversationId, clientKey: `agent-${chat._id}-${item.key}`, payload: { kind: "send", text: item.entry.text } });
     }
     await ctx.db.patch(itemId, { entry: { ...item.entry, status: approve ? "approved" : "rejected", decidedAt: now }, updatedAt: now });
     let waiting = false;
     for await (const other of ctx.db.query("comma_agent_items").withIndex("by_chat_ordinal", (q) => q.eq("chatId", chat._id))) {
-      if (other.entry.kind === "send_request" && other.entry.status === "pending") waiting = true;
+      if (other.entry.kind === "send_request" && other.entry.status === "pending") {
+        waiting = true;
+        break;
+      }
     }
     if (!waiting) await ctx.db.patch(chat._id, { awaitingApproval: undefined, updatedAt: now });
     return null;
@@ -391,10 +394,10 @@ export const agentRecover = internalMutation({
   handler: async (ctx, { now }) => {
     const queued = new Set((await ctx.db.query("comma_agent_commands").withIndex("by_status_createdAt", (q) => q.eq("status", "pending")).collect())
       .map(({ chatId }) => chatId));
-    const open = (await ctx.db.query("comma_agent_chats")
-      .filter((q) => q.or(q.eq(q.field("state"), "running"), q.eq(q.field("state"), "waiting_input"), q.eq(q.field("state"), "pending")))
-      .collect())
-      .filter((chat) => chat.state !== "pending" || !queued.has(chat._id));
+    const active = (await Promise.all((["running", "waiting_input", "pending"] as const).map((state) =>
+      ctx.db.query("comma_agent_chats").withIndex("by_state", (q) => q.eq("state", state)).collect(),
+    ))).flat();
+    const open = active.filter((chat) => chat.state !== "pending" || !queued.has(chat._id));
     for (const chat of open) {
       for await (const item of ctx.db.query("comma_agent_items").withIndex("by_chat_ordinal", (q) => q.eq("chatId", chat._id))) {
         const { entry } = item;

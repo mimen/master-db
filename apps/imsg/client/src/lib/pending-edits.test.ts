@@ -35,6 +35,14 @@ describe("applyPendingEdits", () => {
     expect(shown?.reactions).toEqual([theirLove, { ...myLike, key: "emoji:🔥", emoji: "🔥" }]);
   });
 
+  test("on Slack, adding a second reaction keeps my other reactions", () => {
+    const [shown] = applyPendingEdits(
+      [message({ platform: "slack", reactions: [theirLove, myLike] })],
+      edits(["m1", { kind: "react", key: "emoji:🔥", remove: false }]),
+    );
+    expect(shown?.reactions).toEqual([theirLove, myLike, { ...myLike, key: "emoji:🔥", emoji: "🔥" }]);
+  });
+
   test("removing my reaction leaves another sender's reaction of the same type", () => {
     const theirLike = { ...theirLove, key: "like" };
     const [shown] = applyPendingEdits([message({ reactions: [theirLike, myLike] })], edits(["m1", { kind: "react", key: "like", remove: true }]));

@@ -116,6 +116,10 @@ export function AgentPane({ conversationId, requestedChatId, onClose }: {
       });
     }
     asked.catch(() => {
+      attachmentPreviews.delete(key);
+      for (const attachment of attachments) {
+        if (attachment.cleanup === "object-url") URL.revokeObjectURL(attachment.uri);
+      }
       setPending((current) => current.filter((ask) => ask.key !== key));
       showToast(attachments.length ? "Couldn't send the files to the agent. Try again." : "Couldn't reach the agent. Try again.");
     });
@@ -185,6 +189,7 @@ export function AgentPane({ conversationId, requestedChatId, onClose }: {
       </ScrollView>
       <AgentInput
         running={running}
+        sendDisabled={!selection}
         history={history}
         choice={choice}
         defaultChoice={agentModelChoice(settings.agentModel, settings.agentEffort)}

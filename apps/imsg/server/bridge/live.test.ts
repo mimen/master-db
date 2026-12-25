@@ -6,7 +6,7 @@ import type { BBMessage } from "../bb-types";
 import { FakeBlueBubbles } from "../bluebubbles-fake";
 import { OverlayDb } from "../db";
 import { FakeIngest } from "./fake-ingest";
-import { LiveBridge, MessageWriter } from "./live";
+import { LiveBridge, mergeMessage, MessageWriter } from "./live";
 import { unnamed } from "./mapper";
 
 const CHAT = "iMessage;-;+15550001111";
@@ -198,4 +198,84 @@ test("rememberOutboxSend persists across a writer restart on the same OverlayDb"
   ]);
   expect(posted.find((m) => m.guid === "echo-1")?.clientKey).toBe("client-key-1");
   expect(posted.find((m) => m.guid === "echo-other")?.clientKey).toBeUndefined();
+});
+
+test("mergeMessage preserves hydrated REST fields over sparse or empty socket fields while keeping newer edits and errors", () => {
+  const hydrated: BBMessage = {
+    guid: "m1",
+    originalROWID: 42,
+    text: "hydrated text",
+    attributedBody: [{ string: "body" }],
+    attachments: [{ guid: "a1", transferState: 5 }],
+    chats: [{ guid: CHAT }],
+    error: 0,
+  };
+  const sparse: BBMessage = {
+    guid: "m1",
+    originalROWID: undefined,
+    text: "",
+    attributedBody: undefined,
+    attachments: [],
+    chats: [],
+    tempGuid: "temp-1",
+    error: 22,
+  };
+  const merged = mergeMessage(hydrated, sparse);
+  expect(merged.originalROWID).toBe(42);
+  expect(merged.text).toBe("hydrated text");
+  expect(merged.attributedBody).toEqual([{ string: "body" }]);
+  expect(merged.attachments).toEqual([{ guid: "a1", transferState: 5 }]);
+  expect(merged.chats).toEqual([{ guid: CHAT }]);
+  expect(merged.tempGuid).toBe("temp-1");
+  expect(merged.error).toBe(22);
+});
+
+test("postMessages skips confirmed 404 chats but never drops messages on transient getChat errors even after 3 tries", async () => {
+  const { bb, db, ingest } = fixture();
+  const writer = new MessageWriter({ bb, db, ingest });
+  const transientGuid = "iMessage;-;+14045551234";
+  spyOn(bb, "getChat").mockImplementation(async (guid) => {
+    if (guid === transientGuid) return { ok: false, error: `503: backend busy for ${transientGuid}` };
+    return { ok: false, error: "404: Chat not found" };
+  });
+  for (let i = 0; i < 4; i++) {
+    await expect(writer.postMessages([{ guid: `t-${i}`, originalROWID: 50 + i, text: "keep", dateCreated: 1000, chats: [{ guid: transientGuid }] }])).rejects.toThrow("503:");
+  }
+  const skipped = await writer.postMessages([{ guid: "gone-1", originalROWID: 60, text: "missing", dateCreated: 1000, chats: [{ guid: "iMessage;-;+15550009999" }] }]);
+  expect(skipped).toEqual([]);
+});
+
+const postedGuids = (ingest: FakeIngest) =>
+  ingest.calls.filter((call) => call.kind === "messages").flatMap((call) => call.body.messages.map((row) => row.guid));
+
+/** A second chat the directory lacks, which BlueBubbles answers with `error` until `recover` is called. */
+function withUnreadableChat(bb: FakeBlueBubbles, message: BBMessage, error = "500: Internal Server Error") {
+  const guid = message.chats![0]!.guid;
+  bb.appendMessage(guid, message);
+  const read = bb.getChat.bind(bb);
+  let broken = true;
+  spyOn(bb, "getChat").mockImplementation(async (asked) => {
+    if (asked !== guid) return read(asked);
+    return broken ? { ok: false, error } : { ok: true, value: { guid, participants: [{ address: "+15550002222" }] } };
+  });
+  return { recover: () => { broken = false; } };
+}
+
+test("a chat BlueBubbles answers with a 500 holds back only its own messages, and they land once it reads", async () => {
+  const { raw, bb, ingest, writer } = fixture();
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const stuck: BBMessage = { guid: "stuck", originalROWID: 9, text: "hi", dateCreated: Date.now(), chats: [{ guid: "iMessage;-;+15550002222" }] };
+  const chat = withUnreadableChat(bb, stuck);
+  const live = new LiveBridge(writer);
+  stops.push(() => { live.stop(); log.mockRestore(); warn.mockRestore(); });
+  await live.flush();
+  bb.emit({ kind: "new-message", message: stuck });
+  bb.emit({ kind: "new-message", message: raw });
+  await live.flush();
+  expect(postedGuids(ingest)).toEqual(["m1"]);
+  chat.recover();
+  await live.flush();
+  expect(postedGuids(ingest)).toEqual(["m1", "stuck"]);
+  expect(live.pending).toBe(0);
 });

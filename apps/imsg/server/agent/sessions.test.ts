@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IDLE_CLOSE_MS, MAX_LIVE, Sessions, type SessionOptionsInput } from "./sessions";
 import { fakeId, fakeQueries, sdkResult, settle } from "./query-fake";
+import { commaTools } from "./tools";
 import type { Chat, Command, CommandRow, ConversationId, Port, Routes, ThreadMessage } from "./convex-port";
 
 const scratchRoot = mkdtempSync(join(tmpdir(), "comma-sessions-"));
@@ -114,6 +115,39 @@ describe("Sessions", () => {
     await failing.ask("chat-a", "hi");
     expect(failing.options[0].append).toContain("Conversation: Jesse Brennan");
     expect(failing.logs).toContain("comma agent: chat-a: person context unavailable: Error: offline");
+  });
+
+  // The agent often attaches a file, asks Milad about the wording and ends its turn, then writes the draft in the next one.
+  test("a file staged in one turn is on the draft written in the next, and never on another chat's draft", async () => {
+    const h = harness();
+    const drafts: Routes["agentDraft"][0][] = [];
+    const port: Port = {
+      post: async (route, body) => {
+        if (route === "agentDraft") drafts.push(body as Routes["agentDraft"][0]);
+        return (route === "agentRecordUpload" ? { storageId: fakeId("storage-1"), size: 4 } : { placed: "composer" }) as never;
+      },
+      upload: async () => fakeId("storage-1"),
+    };
+    const toolsOf = (input: SessionOptionsInput) => {
+      const scratchDir = join(scratchRoot, `tools-${input.chatId}`);
+      mkdirSync(scratchDir, { recursive: true });
+      writeFileSync(join(scratchDir, "flyer.png"), new Uint8Array([1, 2, 3, 4]));
+      const tools = commaTools({ ...input, port, conversationId: input.chat.conversationId, scratchDir, timeZone: "UTC", fetch: async () => new Response("") });
+      return (name: string, args: Record<string, unknown>) => tools.find((tool) => tool.name === name)!.handler(args as never, {});
+    };
+    await h.ask("chat-a", "send them the flyer");
+    await h.ask("chat-b", "say hi");
+    const [a, b] = h.options.map(toolsOf);
+    await a!("attach_file", { path: "flyer.png" });
+    h.queries[0]!.emit(sdkResult("r-a", "Casual or formal?"));
+    await settle();
+    await b!("set_draft", { text: "hi" });
+    await h.ask("chat-a", "casual");
+    await a!("set_draft", { text: "here you go" });
+    expect(drafts.map(({ chatId, conversationId, attachments }) => ({ chatId, conversationId, attachments }))).toEqual([
+      { chatId: fakeId("chat-b"), conversationId: fakeId("conv-chat-b"), attachments: undefined },
+      { chatId: fakeId("chat-a"), conversationId: fakeId("conv-chat-a"), attachments: [fakeId("storage-1")] },
+    ]);
   });
 
   test("a chat with a session id resumes it instead of reserving a new one", async () => {
@@ -392,6 +426,25 @@ describe("Sessions", () => {
       { type: "text", text: `what is this\n\n[Attached image "menu.png" is saved at: ${dir}/menu.png]\n\n[Attached file "notes.txt" is saved at: ${dir}/notes.txt]` },
     ]);
     expect(await Bun.file(join(dir, "notes.txt")).text()).toBe("guest list");
+  });
+
+  test("first-message send failure does not persist sessionId or seenThroughMessageAt and closes the live session", async () => {
+    const h = harness();
+    h.hooks.before = (route) => { if (route === "agentContext") throw new Error("context down"); };
+    await h.ask("a", "hi");
+    expect(h.calls.some((c) => c.route === "agentChat" && "sessionId" in (c.body as object))).toBe(false);
+    expect(h.calls.some((c) => c.route === "agentChat" && "seenThroughMessageAt" in (c.body as object))).toBe(false);
+    expect(h.sessions.liveChatIds).toEqual([]);
+  });
+
+  test("Stop on an idle live session still clears a stuck running state", async () => {
+    const h = harness();
+    await h.ask("a", "first");
+    h.queries[0].emit(sdkResult("r1", "ok"));
+    await settle();
+    expect<string[]>(h.sessions.liveChatIds).toEqual(["a"]);
+    await h.send("a", { kind: "stop" }, { state: "running" });
+    expect(h.calls).toContainEqual({ route: "agentChat", body: { chatId: "a", state: "interrupted" } });
   });
 
   test("closeAll waits for an in-flight dispatch before closing", async () => {

@@ -1,36 +1,15 @@
 "use node";
 
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
-
 import { v } from "convex/values";
 
-import { extractLinkPreview, isPublicPreviewHost, parsePublicPreviewUrl, type LinkPreview } from "../../apps/imsg/shared/link-preview";
+import { extractLinkPreview, type LinkPreview } from "../../apps/imsg/shared/link-preview";
+import { allowedUrl, publicFetch, REDIRECT_STATUSES, type PublicFetchDependencies } from "../../apps/imsg/shared/public-fetch";
 import { action } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 
 const TIMEOUT_MS = 5_000;
 const MAX_HTML_BYTES = 512 * 1024;
 const MAX_REDIRECTS = 3;
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-
-export interface LinkPreviewDependencies {
-  fetch: (url: string, init: RequestInit) => Promise<Response>;
-  resolve: (hostname: string) => Promise<string[]>;
-}
-
-const dependencies: LinkPreviewDependencies = {
-  fetch: (url, init) => fetch(url, init),
-  resolve: async (hostname) => (await lookup(hostname, { all: true })).map(({ address }) => address),
-};
-
-async function allowedUrl(rawUrl: string, resolve: LinkPreviewDependencies["resolve"]): Promise<URL | null> {
-  const url = parsePublicPreviewUrl(rawUrl);
-  if (!url) return null;
-  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  const addresses = isIP(host) ? [host] : await resolve(host);
-  return addresses.length > 0 && addresses.every((address) => isIP(address) && isPublicPreviewHost(address)) ? url : null;
-}
 
 function cancelBody(response: Response): void {
   void response.body?.cancel().catch(() => {});
@@ -60,7 +39,7 @@ async function readHtml(response: Response, signal: AbortSignal): Promise<string
 }
 
 /** Inject both network boundaries so tests never resolve or fetch real hosts. */
-export async function fetchPreview(rawUrl: string, deps: LinkPreviewDependencies): Promise<LinkPreview | null> {
+export async function fetchPreview(rawUrl: string, deps: PublicFetchDependencies): Promise<LinkPreview | null> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -73,8 +52,9 @@ export async function fetchPreview(rawUrl: string, deps: LinkPreviewDependencies
     let nextUrl = rawUrl;
     let originalUrl: string | undefined;
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-      const url = await allowedUrl(nextUrl, deps.resolve);
-      if (!url || controller.signal.aborted) return null;
+      const target = await allowedUrl(nextUrl, deps.resolve);
+      if (!target || controller.signal.aborted) return null;
+      const { url, address } = target;
       originalUrl ??= url.href;
       const response = await deps.fetch(url.href, {
         redirect: "manual",
@@ -83,7 +63,7 @@ export async function fetchPreview(rawUrl: string, deps: LinkPreviewDependencies
           "User-Agent": "Mozilla/5.0 (compatible; CommaLinkPreview/1.0)",
           Accept: "text/html, application/xhtml+xml",
         },
-      });
+      }, address);
       if (controller.signal.aborted) { cancelBody(response); return null; }
       if (REDIRECT_STATUSES.has(response.status)) {
         cancelBody(response);
@@ -120,7 +100,7 @@ export async function fetchPreview(rawUrl: string, deps: LinkPreviewDependencies
   }
 }
 
-export function createLinkPreviewAction(deps: LinkPreviewDependencies) {
+export function createLinkPreviewAction(deps: PublicFetchDependencies) {
   return action({
     args: { url: v.string() },
     returns: v.union(v.null(), v.object({
@@ -134,4 +114,4 @@ export function createLinkPreviewAction(deps: LinkPreviewDependencies) {
   });
 }
 
-export const fetchLinkPreview = createLinkPreviewAction(dependencies);
+export const fetchLinkPreview = createLinkPreviewAction(publicFetch);

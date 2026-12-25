@@ -34,7 +34,7 @@ const listeners = new Set<() => void>();
 
 function recompute(): void {
   const next = rendered && published ? queuePosition(rendered, published.conversationId) : published;
-  if (current?.index === next?.index && current?.total === next?.total) return;
+  if (current?.index === next?.index && current?.total === next?.total && current?.conversationId === next?.conversationId) return;
   current = next;
   for (const listener of listeners) listener();
 }

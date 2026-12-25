@@ -94,3 +94,32 @@ test("health reports bridge progress without waiting on Convex", async () => {
     expect(deps.ingest.calls.map((call) => call.kind)).toContain("scheduled");
   } finally { dispose(); }
 });
+
+test("status reports connected false with fixed detail when BlueBubbles socket is disconnected", async () => {
+  const deps = fixture();
+  Object.defineProperty(deps.bb, "isSocketConnected", { value: false, configurable: true });
+  const bridge = startBridge({ ...deps, config });
+  try {
+    await bridge.flush();
+    const statuses = deps.ingest.calls
+      .filter((call) => call.kind === "ephemeral")
+      .map((call) => (call.body as { state: { connected: boolean; detail?: string } }).state);
+    expect(statuses.at(-1)).toMatchObject({ connected: false, detail: "BlueBubbles stream disconnected" });
+  } finally { bridge.stop(); }
+});
+
+test("stop() during in-flight account startup prevents background modules from starting", async () => {
+  const deps = fixture();
+  let releaseAccount: (id: string) => void = () => {};
+  const origPost = deps.ingest.post.bind(deps.ingest);
+  deps.ingest.post = (async (kind: Parameters<typeof origPost>[0], body: Parameters<typeof origPost>[1]) => {
+    if (kind === "account") return new Promise((resolve) => { releaseAccount = resolve as (id: string) => void; });
+    return origPost(kind, body);
+  }) as typeof deps.ingest.post;
+  const bridge = startBridge({ ...deps, config });
+  await Bun.sleep(5);
+  bridge.stop();
+  releaseAccount("acct-1");
+  await bridge.flush();
+  expect(deps.ingest.calls.some((call) => call.kind === "conversations" || call.kind === "ephemeral")).toBe(false);
+});

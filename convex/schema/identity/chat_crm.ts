@@ -28,7 +28,7 @@ import { v } from "convex/values";
  * NOT-like-Todoist warning).
  */
 export const chat_crm = defineTable({
-  chat_guid: v.string(),
+  chat_guid: v.optional(v.string()),
   conversation_id: v.optional(v.id("comma_conversations")),
   is_favorite: v.optional(v.boolean()),
   priority: v.optional(v.number()),

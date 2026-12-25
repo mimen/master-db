@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 
+import { NOT_SENT_AFTER_MS } from "../shared/pending-send";
 import { BlueBubblesClient, redactBlueBubblesSecret } from "./bluebubbles";
+import { createAndSendFaceTimeLink } from "./facetime";
 
 const originalFetch = globalThis.fetch;
 
@@ -161,7 +163,63 @@ describe("BlueBubblesClient createChat", () => {
 
     returnedPrefix = "iMessage";
     const mismatch = await client.createChat(["+15550002222"], "Hi", "SMS");
-    expect(mismatch).toEqual({ ok: false, error: "created chat is not a one-to-one SMS chat" });
+    expect(mismatch).toEqual({ ok: false, error: "created chat is not a one-to-one SMS chat", unknown: true });
+  });
+});
+
+describe("BlueBubblesClient slow sends", () => {
+  /** The time limits one operation set, in order. */
+  async function limitsOf(run: (client: BlueBubblesClient) => Promise<unknown>): Promise<number[]> {
+    const limits = spyOn(AbortSignal, "timeout");
+    const transport = spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({ status: 200, data: { link: "https://facetime.apple.com/join#x", guid: "m1" } })) as unknown as typeof fetch);
+    try {
+      await run(new BlueBubblesClient("http://127.0.0.1:1234", "test-password"));
+      return limits.mock.calls.map(([ms]) => ms);
+    } finally {
+      limits.mockRestore();
+      transport.mockRestore();
+    }
+  }
+  const sum = (limits: number[]) => limits.reduce((total, ms) => total + ms, 0);
+
+  test("a new chat and a FaceTime link outlast the default limit, but never a text waiting behind them", async () => {
+    const [text] = await limitsOf((client) => client.sendText("chat-guid", "hi"));
+    const newChat = await limitsOf((client) => client.createChat(["+15550001111"], "Hello"));
+    const faceTime = await limitsOf((client) => createAndSendFaceTimeLink(client, "chat-guid"));
+    expect(newChat).toHaveLength(1);
+    expect(newChat[0]).toBeGreaterThan(text!);
+    expect(faceTime).toHaveLength(2);
+    expect(faceTime[0]).toBeGreaterThan(text!);
+    for (const held of [sum(newChat), sum(faceTime)]) expect(held).toBeLessThan(NOT_SENT_AFTER_MS);
+  });
+});
+
+describe("BlueBubblesClient sends Messages already has", () => {
+  /** What a send returns when BlueBubbles answers 500 with this error. */
+  async function answered(error: string, send: (client: BlueBubblesClient) => Promise<unknown>) {
+    const transport = spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({ status: 500, message: "Message Send Error", error: { type: "iMessage Error", message: error } }, { status: 500 })) as unknown as typeof fetch);
+    try {
+      return await send(new BlueBubblesClient("http://127.0.0.1:1234", "test-password"));
+    } finally {
+      transport.mockRestore();
+    }
+  }
+  const file = (client: BlueBubblesClient) => client.sendAttachment("iMessage;-;+15550001111", "a.txt", new Uint8Array([1, 2]));
+  const newChat = (client: BlueBubblesClient) => client.createChat(["+15550001111"], "Hello");
+
+  test("a file or new chat BlueBubbles handed over and then lost sight of is unknown, not failed", async () => {
+    expect(await answered("Failed to send attachment! Attachment not found in database after 60 seconds!", file)).toMatchObject({ ok: false, unknown: true });
+    expect(await answered("Message send timeout", newChat)).toMatchObject({ ok: false, unknown: true });
+    expect(await answered("Failed to create new chat! Message not found after 30 seconds!", newChat)).toMatchObject({ ok: false, unknown: true });
+    expect(await answered("Failed to create new chat! Chat not found!", newChat)).toMatchObject({ ok: false, unknown: true });
+  });
+
+  test("a send Messages refused is still failed", async () => {
+    for (const error of ["Failed to send attachment!", "Failed to send message! See attached message error code."]) {
+      expect(await answered(error, file)).not.toHaveProperty("unknown");
+    }
   });
 });
 
@@ -278,5 +336,28 @@ describe("BlueBubblesClient password redaction", () => {
     expect(caught).toBeInstanceOf(Error);
     assertNoSecret(caught);
     expect((caught as { path?: string }).path).toBe(`http://127.0.0.1:${closedPort}/api/v1/chat/query`);
+  });
+
+  test("starts socketConnected false, throws on post-200 malformed writes, and flags post-PUT reread failure as unknown", async () => {
+    const client = new BlueBubblesClient("http://127.0.0.1:1234", secret);
+    expect(client.isSocketConnected).toBe(false);
+
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () => new Response("null", { status: 200 })) as unknown as typeof fetch;
+      await expect(client.sendText("iMessage;-;+15550001111", "hi")).rejects.toThrow("invalid JSON envelope");
+
+      let calls = 0;
+      globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+        calls++;
+        if (init?.method === "PUT") return Response.json({ status: 200, data: { id: 7 } });
+        return Response.json({ status: 500, error: "readback failed" }, { status: 500 });
+      }) as unknown as typeof fetch;
+      const updated = await client.updateScheduledMessage(7, "iMessage;-;+15550001111", "hi", Date.now() + 5000);
+      expect(calls).toBe(2);
+      expect(updated).toEqual({ ok: false, error: "500: readback failed", unknown: true });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

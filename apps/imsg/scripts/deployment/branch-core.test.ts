@@ -6,6 +6,7 @@ import {
   PREVIEW_EXPIRY_MS,
   allocatePreviewPort,
   backendModeForChanges,
+  branchLockAcquireScript,
   cleanupDecision,
   createBranchManifest,
   deriveBranchIdentity,
@@ -231,6 +232,33 @@ describe("preview port lock cleanup", () => {
       rmSync(resolve(root, "preview"), { recursive: true });
       mkdirSync(resolve(root, ".branch-locks/cccccccccccc"), { recursive: true });
       expect(reserve(root, 9002, "dddddddddddd", 3600)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("releases cleanly when .port-locks directory does not yet exist (L-6)", () => {
+    const root = mkdtempSync(resolve(tmpdir(), "comma-port-lock-"));
+    try {
+      expect(release(root, 9004, "aaaaaaaaaaaa")).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("branch lock allows only one concurrent reclaimer on a stale lock (L-11)", async () => {
+    const root = mkdtempSync(resolve(tmpdir(), "comma-branch-lock-"));
+    const lock = resolve(root, ".branch-locks/aaaaaaaaaaaa");
+    try {
+      const acquire = (staleAfter: number) => Bun.spawn(
+        ["python3", "-c", branchLockAcquireScript(), lock, String(staleAfter)],
+        { stdout: "ignore", stderr: "ignore" },
+      );
+      expect(await acquire(3600).exited).toBe(0);
+      expect(await acquire(3600).exited).toBe(1);
+      writeFileSync(resolve(lock, "created-at"), "0\n");
+      const [a, b] = await Promise.all([acquire(1).exited, acquire(1).exited]);
+      expect([a, b].sort()).toEqual([0, 1]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

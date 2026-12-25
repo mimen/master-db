@@ -7,7 +7,7 @@ import { assertAllowed } from "../_lib/authed";
 import { mutation } from "./changeLog";
 import { slackApi } from "./slackApi";
 import { slackToken } from "./slackAuth";
-import { startChannelBackfill } from "./slackSync";
+import { startChannelBackfill, stopChannelBackfill } from "./slackSync";
 
 /**
  * Channel opt-ins, from Settings' accounts screen. Comma keeps a channel's top-level messages and threads only once
@@ -61,6 +61,7 @@ export const setSlackChannel = mutation({
     if (current.includes(channel) === following) return null;
     await ctx.db.patch(accountId, { slackChannels: following ? [...current, channel] : current.filter((id) => id !== channel) });
     if (following) await startChannelBackfill(ctx, accountId, { id: channel, name });
+    else await stopChannelBackfill(ctx, accountId, channel);
     return null;
   },
 });

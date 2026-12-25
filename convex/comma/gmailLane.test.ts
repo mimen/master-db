@@ -113,6 +113,13 @@ describe("sending email", () => {
     expect(google.sent).toHaveLength(1);
   });
 
+  test("an emoji across the snippet's end is left out whole, since Convex refuses half of one after the email has gone", async () => {
+    const { run } = await connected();
+    const text = `${"a".repeat(199)}\u{1F600} and more`;
+    const row = await run("send-1", { kind: "send", text, email: { subject: "Re: Doors", to: [SAM], cc: [] } });
+    expect(row).toMatchObject({ status: "sent", result: { gmail: { text, snippet: "a".repeat(199) } } });
+  });
+
   test("a subject and a name beyond ASCII go out as RFC 2047 words and land as written", async () => {
     const { run, messages } = await connected();
     expect(await run("s2", reply("Merci", { subject: "Re: Café line-up", to: ["Zoë Ä <zoe@venue.test>"] }))).toMatchObject({ status: "sent" });
@@ -307,6 +314,45 @@ describe("rate-limited sends", () => {
     expect(await run("rl1", reply("hi"))).toMatchObject({ status: "sent" });
     expect(google.sent).toHaveLength(1);
   }, 15_000);
+
+  test("a reply and an archive wait out a rate limit on the read before them", async () => {
+    const { t, as, run, conversationId, thread } = await connected();
+    let refuse = true;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (/\/threads\/t-doors\?/.test(String(input)) && refuse) {
+        refuse = false;
+        globalThis.setImmediate(() => vi.advanceTimersByTime(2_000));
+        return Response.json({ error: { code: 403, status: "PERMISSION_DENIED", errors: [{ reason: "rateLimitExceeded" }] } }, { status: 403 });
+      }
+      return await google.fetch(input, init);
+    });
+    expect(await run("rl2", reply("hi"))).toMatchObject({ status: "sent" });
+    refuse = true;
+    await as.mutation(api.comma.triage.settle, { conversationId });
+    await settle(t);
+    expect(refuse).toBe(false);
+    expect((await thread())!.gmail).toMatchObject({ inInbox: false });
+    expect((await thread())!.gmail?.archiveError).toBeUndefined();
+  }, 15_000);
+});
+
+describe("a rate-limited archive", () => {
+  test("waits when Gmail turns away the archive itself, and the thread stays archived", async () => {
+    const { t, as, conversationId, thread } = await connected();
+    let refused = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/messages/batchModify") && refused++ === 0) {
+        globalThis.setImmediate(() => vi.advanceTimersByTime(2_000));
+        return Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
+      }
+      return await google.fetch(input, init);
+    });
+    await as.mutation(api.comma.triage.settle, { conversationId });
+    await settle(t);
+    expect(refused).toBe(2);
+    expect((await thread())!.gmail).toMatchObject({ inInbox: false });
+    expect((await thread())!.gmail?.archiveError).toBeUndefined();
+  }, 15_000);
 });
 
 describe("unknown sends", () => {
@@ -338,6 +384,131 @@ describe("unknown sends", () => {
     });
     expect(google.sent).toHaveLength(1);
     expect(google.gmailCalls("/messages").filter((call) => call.url.searchParams.get("q") === "rfc822msgid:comma.n1@auf.test")).toHaveLength(1);
+  });
+
+  const invoice = { text: "Invoice attached.", email: { to: ["Carlos <carlos@books.test>"], cc: ["Ana <ana@books.test>"], subject: "Invoice" } };
+
+  test("a new email whose answer is lost is found in Sent when Gmail gave it another Message-ID", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    google.replacesMessageId = true;
+    // The same words to someone else, and an older copy to the same people, are other emails.
+    const headers = { From: MAILBOX, To: "sam@books.test", Subject: "Invoice" };
+    google.deliver({ id: "other-1", threadId: "thread-other-1", labelIds: ["SENT"], text: invoice.text, headers });
+    google.deliver({ id: "older-1", threadId: "thread-older-1", labelIds: ["SENT"], text: invoice.text, internalDate: Date.now() - 3_600_000,
+      headers: { ...headers, To: "carlos@books.test", Cc: "ana@books.test" } });
+    loseSendAnswer(() => new DOMException("The operation timed out.", "TimeoutError"));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload: { kind: "sendEmail", accountId, ...invoice } });
+    await settle(t);
+    expect(await outbox("n1")).toMatchObject({ status: "sent", resultGuid: "sent-1" });
+    expect(google.sent).toHaveLength(1);
+  });
+
+  test("a reply that never left is not taken for the same words in another thread", async () => {
+    const { t, as, conversationId, outbox } = await connected();
+    google.replacesMessageId = true;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/messages/send")) throw new TypeError("fetch failed");
+      return await google.fetch(input, init);
+    });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "r1", conversationId, payload: reply("Thanks!") });
+    google.deliver({ id: "other-1", threadId: "thread-other-1", labelIds: ["SENT"], text: "Thanks!",
+      headers: { From: MAILBOX, To: SAM, Subject: "Re: Doors" } });
+    await settle(t);
+    expect(await outbox("r1")).toMatchObject({ status: "unknown" });
+  });
+
+  test("two emails with the same words and different files are never swapped", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    google.replacesMessageId = true;
+    const withFile = async (filename: string) => ({ kind: "sendEmail" as const, accountId, ...invoice, email: { ...invoice.email, attachments: [
+      { storageId: await t.run((ctx) => ctx.storage.store(new Blob([filename]))), filename, mimeType: "application/pdf" }] } });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes("/messages/send")) return await google.fetch(input, init);
+      if (String(init?.body).includes("february")) await google.fetch(input, init);
+      throw new DOMException("The operation timed out.", "TimeoutError");
+    });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "jan", payload: await withFile("january.pdf") });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "feb", payload: await withFile("february's \"final\" é.pdf") });
+    await settle(t);
+    expect(await outbox("jan")).toMatchObject({ status: "unknown" });
+    expect(await outbox("feb")).toMatchObject({ status: "sent", resultGuid: "sent-1" });
+  });
+
+  test("a new email from an address that looks like bulk mail is still found by its whole text", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    google.replacesMessageId = true;
+    await t.run((ctx) => ctx.db.patch(accountId, { selfHandles: ["marketing@auf.test"] }));
+    loseSendAnswer(() => new DOMException("The operation timed out.", "TimeoutError"));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload: { kind: "sendEmail", accountId, ...invoice, text: "The season's dates. ".repeat(40) } });
+    await settle(t);
+    expect(await outbox("n1")).toMatchObject({ status: "sent", resultGuid: "sent-1" });
+  });
+
+  test("one Sent message that can't be read does not hide the send", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    google.replacesMessageId = true;
+    google.deliver({ id: "other-1", threadId: "thread-other-1", labelIds: ["SENT"], text: "Hi", headers: { From: MAILBOX, To: "sam@books.test", Subject: "Hi" } });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/messages/other-1")) return new Response("{}", { status: 429 });
+      const response = await google.fetch(input, init);
+      if (String(input).endsWith("/messages/send")) throw new DOMException("The operation timed out.", "TimeoutError");
+      return response;
+    });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload: { kind: "sendEmail", accountId, ...invoice } });
+    await settle(t);
+    expect(await outbox("n1")).toMatchObject({ status: "sent", resultGuid: "sent-1" });
+  });
+
+  test("a long forward is found in Sent by the part of its text Comma keeps", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    google.replacesMessageId = true;
+    loseSendAnswer(() => new Response("upstream", { status: 503 }));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload: { kind: "sendEmail", accountId, ...invoice, text: "All the dates\r\n".repeat(2_000) } });
+    await settle(t);
+    expect(await outbox("n1")).toMatchObject({ status: "sent", resultGuid: "sent-1" });
+  });
+
+  test("a new email that never reached Gmail stays unknown, whatever else was sent since", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/messages/send")) throw new TypeError("fetch failed");
+      return await google.fetch(input, init);
+    });
+    google.deliver({ id: "other-1", threadId: "thread-other-1", labelIds: ["SENT"], text: "Invoice attached, sorry for the wait.",
+      headers: { From: MAILBOX, To: "carlos@books.test", Cc: "ana@books.test", Subject: "Invoice" } });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload: { kind: "sendEmail", accountId, ...invoice } });
+    await settle(t);
+    expect(await outbox("n1")).toMatchObject({ status: "unknown" });
+  });
+
+  test("a new email can't be sent again while the first one is still being looked for", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    loseSendAnswer(() => new DOMException("The operation timed out.", "TimeoutError"));
+    const payload = { kind: "sendEmail" as const, accountId, text: "Invoice attached.", email: { to: ["Carlos <carlos@books.test>"], cc: [], subject: "Invoice" } };
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload });
+    vi.advanceTimersToNextTimer();
+    await t.finishInProgressScheduledFunctions();
+    expect(await outbox("n1")).toMatchObject({ status: "unknown" });
+    await expect(as.mutation(api.comma.outbox.enqueue, { clientKey: "n2", payload })).rejects.toThrow("Still checking whether this send went through");
+    // Another email is nobody's repeat.
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n3", payload: { ...payload, text: "And the receipt." } });
+    await settle(t);
+    const first = await outbox("n1");
+    expect(first).toMatchObject({ status: "sent" });
+    expect(google.sent).toHaveLength(2);
+
+    // Any number of archives since then hide neither.
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 60; i++) await ctx.db.insert("comma_outbox", { clientKey: `a${i}`, lane: "gmail", status: "sent", attempts: 1, payload: { kind: "archive" }, createdAt: Date.now(), updatedAt: Date.now() });
+    });
+    // The first one turned up in Sent, so trying again is answered with it, on a replay too.
+    for (let i = 0; i < 2; i++) expect(await as.mutation(api.comma.outbox.enqueue, { clientKey: "n4", payload })).toBe(first._id);
+    await settle(t);
+    expect(google.sent).toHaveLength(2);
+    // Writing it once more after that is a new email.
+    expect(await as.mutation(api.comma.outbox.enqueue, { clientKey: "n5", payload })).not.toBe(first._id);
+    await settle(t);
+    expect(google.sent).toHaveLength(3);
   });
 
   test("a new email whose action died after Gmail took it is found by its Message-ID at its lease's expiry, and never sent again", async () => {
@@ -392,7 +563,8 @@ describe("unknown sends", () => {
     });
     expect(await run("u3", reply("lost"))).toMatchObject({ status: "unknown" });
     expect((await messages()).map((row) => row.sendState)).toEqual([undefined, undefined, "failed"]);
-    expect(google.gmailCalls("/messages").filter((call) => call.url.searchParams.has("q"))).toHaveLength(2);
+    const searches = google.gmailCalls("/messages").flatMap((call) => call.url.searchParams.get("q") ?? []);
+    expect(searches.map((q) => q.split(":")[0])).toEqual(["rfc822msgid", "rfc822msgid"]);
     expect(google.sent).toEqual([]);
   });
 
@@ -500,6 +672,26 @@ describe("archive from Comma", () => {
     const split = (await t.run((ctx) => ctx.db.query("comma_conversations").collect())).find((row) => row.accountId === accountId && row.gmail?.threadId === "t-split");
     expect(split).toMatchObject({ gmail: { threadId: "t-split" }, lastMessage: { guid: "sent-split", isFromMe: true } });
   });
+
+  test("replies from the mailbox alias addressed on the parent email when it is in selfHandles", async () => {
+    const ALIAS = "bookings@auf.test";
+    const { t, as, accountId, conversationId } = await connected();
+    await t.run((ctx) => ctx.db.patch(accountId, { selfHandles: [MAILBOX, ALIAS] }));
+    google.on("GET", /\/users\/me\/settings\/sendAs$/, () => ({
+      body: { sendAs: [{ sendAsEmail: MAILBOX, displayName: "Milad" }, { sendAsEmail: ALIAS, displayName: "AUF Bookings" }] },
+    }));
+    google.deliver({
+      id: "m-alias", threadId: "t-doors", labelIds: ["INBOX"], internalDate: Date.now(), text: "Booking inquiry",
+      headers: { From: `Sam Lee <${SAM}>`, To: ALIAS, Subject: "Re: Doors", "Message-ID": "<sam-alias@venue.test>" },
+    });
+    await as.mutation(api.comma.outbox.enqueue, {
+      clientKey: "alias-reply-1", conversationId,
+      payload: { kind: "send", text: "Available!", replyToGuid: "m-alias", email: { to: [SAM], cc: [], subject: "Re: Doors" } },
+    });
+    await settle(t);
+    const { headers } = parseRfc822(google.sent[0]!.raw);
+    expect(headers.From).toBe(`"AUF Bookings" <${ALIAS}>`);
+  });
 });
 
 describe("two mailboxes", () => {
@@ -552,5 +744,28 @@ describe("two mailboxes", () => {
     await expect(t.action(internal.comma.gmailSync.backstop, {})).rejects.toThrow("1 mailbox(es) failed");
     expect((await personalMessages()).map((row) => row.guid)).toEqual(["m0", "m1", "m2"]);
     expect((await messages()).map((row) => row.guid)).toEqual(["m0", "m1"]);
+  });
+
+  test("unknown reply sent from a secondary alias domain is found by its alias Message-ID and filed into its new thread", async () => {
+    const { t, accountId, conversationId, outbox } = await connected();
+    await t.run((ctx) => ctx.db.patch(accountId, { selfHandles: [MAILBOX, "bookings@alias.test"] }));
+    const now = Date.now();
+    google.deliver({
+      id: "sent-alias", threadId: "thread-moved", labelIds: ["SENT"], internalDate: now, text: "Moved thread reply",
+      headers: { From: "bookings@alias.test", To: SAM, Subject: "New Subject", "Message-ID": "<comma.alias-u1@alias.test>" },
+    });
+    await t.run((ctx) => ctx.db.insert("comma_outbox", {
+      clientKey: "alias-u1", lane: "gmail", conversationId,
+      route: { platform: "gmail", accountId, threadId: "t-doors" },
+      status: "unknown", attempts: 1,
+      payload: reply("Moved thread reply", { subject: "New Subject" }),
+      createdAt: now, updatedAt: now,
+    }));
+    await t.action(internal.comma.gmailLane.findSend, { clientKey: "alias-u1", last: false });
+    expect(await outbox("alias-u1")).toMatchObject({ status: "sent", resultGuid: "sent-alias" });
+    const moved = await t.run((ctx) => ctx.db.query("comma_conversations")
+      .withIndex("by_platform_account_key", (q) => q.eq("platform", "gmail").eq("accountId", accountId).eq("conversationKey", "t:thread-moved"))
+      .unique());
+    expect(moved?.lastMessage?.guid).toBe("sent-alias");
   });
 });

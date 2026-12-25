@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -106,5 +106,44 @@ describe("attachment_transcript", () => {
     expect(migrated.listSuggestionFeedback().map((row) => row.conversation_id)).toEqual(["chat-1"]);
     migrated.setSuggestionCache({ conversation_id: "chat-1", selected_model: "opus", anchor_guid: "msg-2", recipe_version: 3, voice_revision: 1, edit_revision: 2, payload: "{}" });
     expect(new OverlayDb(path).getSuggestionCache("chat-1", "opus")?.anchor_guid).toBe("msg-2");
+  });
+});
+
+describe("comma_media_queue upgrade", () => {
+  /** A queue from before per-stage retries, with one file that had failed twice. */
+  function oldFile(): string {
+    const path = join(mkdtempSync(join(tmpdir(), "overlay-")), "imsg.db");
+    const old = new Database(path, { create: true });
+    old.exec(`PRAGMA journal_mode = WAL; CREATE TABLE comma_media_queue (guid TEXT PRIMARY KEY, mime_type TEXT, filename TEXT, created_at INTEGER NOT NULL,
+      thumb_done INTEGER NOT NULL DEFAULT 0, original_done INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT);
+      INSERT INTO comma_media_queue (guid, created_at, attempts) VALUES ('photo', 1, 2);`);
+    old.close();
+    return path;
+  }
+
+  test("the other process adding a column between this one's check and its own ALTER does not stop it starting", () => {
+    const path = oldFile();
+    const other = new Database(path);
+    const exec = Database.prototype.exec;
+    let raced = false;
+    const spy = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string) {
+      if (!raced && sql.startsWith("ALTER TABLE comma_media_queue")) {
+        raced = true;
+        try { other.query(sql).run(); } catch { /* locked out, which is the fix */ }
+      }
+      return exec.call(this, sql);
+    });
+    try {
+      const upgraded = new OverlayDb(path);
+      expect(raced).toBe(true);
+      expect(upgraded.nextMedia("thumb", 5)).toEqual([{ guid: "photo", mimeType: null, filename: null, attempts: 2 }]);
+    } finally { spy.mockRestore(); other.close(); }
+  });
+
+  test("a process that waited for the other's upgrade finds it done and keeps the counts it carried over", () => {
+    const path = oldFile();
+    const first = new OverlayDb(path);
+    first.markMedia("photo", "thumb", "offline");
+    expect(new OverlayDb(path).nextMedia("thumb", 5)).toEqual([{ guid: "photo", mimeType: null, filename: null, attempts: 3 }]);
   });
 });

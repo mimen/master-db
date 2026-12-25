@@ -37,10 +37,11 @@ function buildProductionCopy(sha: string, extraAssets?: Record<string, string>):
   for (const [rel, body] of Object.entries(extraAssets ?? {})) {
     writeFileSync(join(dir, rel), body);
   }
-  execFileSync("bun", ["client/scripts/post-export.ts", dir], {
+  execFileSync("bun", ["--no-env-file", "client/scripts/post-export.ts", dir], {
     cwd: IMSG_ROOT,
     env: {
       ...process.env,
+      EXPO_PUBLIC_CONVEX_URL: "",
       EXPO_PUBLIC_IMSG_RELEASE_ENVIRONMENT: "production",
       EXPO_PUBLIC_IMSG_WEB_SHA: sha,
     },
@@ -136,6 +137,12 @@ function readSafe(filePath: string): Buffer | null {
     return null;
   }
 }
+
+test.beforeEach(async ({ fixtureOrigin }) => {
+  // These specs use fixtureOrigin directly (without the { desk } fixture), so reset worker state explicitly.
+  const reset = await fetch(`${fixtureOrigin}/__fixture/reset`, { method: "POST" });
+  expect(reset.ok, `fixture reset failed (${reset.status})`).toBe(true);
+});
 
 test("cold offline launch opens Comma with its saved list and every screen never visited online", async ({ browser, fixtureOrigin }) => {
   const distV1 = buildProductionCopy(SHA_V1);
@@ -380,11 +387,14 @@ test("self-removing replacement worker clears cached shells, unregisters itself,
       await reg?.update();
     });
 
-    await expect.poll(async () => page.evaluate(async () => {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      const keys = (await caches.keys()).filter((k) => k.startsWith("comma-shell-"));
-      return { regs: regs.length, keys: keys.length };
-    }), { timeout: 15_000 }).toEqual({ regs: 0, keys: 0 });
+    // The replacement reloads the page once it is done, so a check caught by that reload is asked again.
+    await expect(async () => {
+      expect(await page.evaluate(async () => {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        const keys = (await caches.keys()).filter((k) => k.startsWith("comma-shell-"));
+        return { regs: regs.length, keys: keys.length };
+      })).toEqual({ regs: 0, keys: 0 });
+    }).toPass({ timeout: 15_000 });
   } finally {
     await context.close();
     await server.close().catch(() => undefined);

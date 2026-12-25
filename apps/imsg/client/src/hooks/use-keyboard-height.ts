@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { Keyboard, Platform } from "react-native";
+import { Dimensions, Keyboard, Platform } from "react-native";
 
 function createKeyboardStore<T>(
   initial: T,
@@ -34,7 +34,15 @@ function createKeyboardStore<T>(
  * The reported height already includes the bottom safe-area strip.
  */
 export const useKeyboardHeight = createKeyboardStore(0, (set) => {
-  const change = Keyboard.addListener("keyboardWillChangeFrame", (e) => set(e.endCoordinates.height));
+  const change = Keyboard.addListener("keyboardWillChangeFrame", (e) => {
+    const { height, screenY } = e.endCoordinates;
+    const windowHeight = Dimensions?.get?.("window")?.height;
+    if (typeof screenY === "number" && Number.isFinite(screenY) && typeof windowHeight === "number" && windowHeight > 0) {
+      set(Math.max(0, Math.min(height, Math.round(windowHeight - screenY))));
+      return;
+    }
+    set(height);
+  });
   const hide = Keyboard.addListener("keyboardWillHide", () => set(0));
   return () => {
     change.remove();

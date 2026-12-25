@@ -81,8 +81,18 @@ export function parseSlackMessage(raw: unknown): SlackMessage | null {
   const sent = isObject(raw.metadata) && raw.metadata.event_type === COMMA_SEND_EVENT && isObject(raw.metadata.event_payload)
     ? text(raw.metadata.event_payload.clientKey) : undefined;
   const files = Array.isArray(raw.files) ? raw.files.flatMap(parseSlackFile) : [];
+  // A forwarded message carries the quoted one in `attachments`, where Slack also puts link previews. Beside text the
+  // sender typed, only a forward counts: what is stored is what Edit opens with, and what a lost send is looked for by.
+  const typed = text(raw.text) ?? "";
+  const shared = Array.isArray(raw.attachments)
+    ? raw.attachments.flatMap((item) => {
+        if (!isObject(item) || (typed.trim() && item.is_share !== true)) return [];
+        const body = (text(item.text) ?? text(item.fallback) ?? "").trim();
+        return body ? [body] : [];
+      })
+    : [];
   return {
-    ts, user, text: text(raw.text) ?? "", ...(threadTs ? { threadTs } : {}), ...(editedTs ? { editedTs } : {}), ...(sent ? { clientKey: sent } : {}),
+    ts, user, text: shared.length ? [typed, ...shared].filter((part) => part.trim()).join("\n\n") : typed, ...(threadTs ? { threadTs } : {}), ...(editedTs ? { editedTs } : {}), ...(sent ? { clientKey: sent } : {}),
     ...(files.length ? { files } : {}),
   };
 }
@@ -140,6 +150,10 @@ function parseEvent(event: Json): SlackEvent | null {
   if (event.type !== "message" || !channel) return null;
   if (event.subtype === "message_deleted") {
     const ts = text(event.deleted_ts);
+    return ts ? { kind: "deleted", channel, ts } : null;
+  }
+  if (event.subtype === "message_changed" && isObject(event.message) && text(event.message.subtype) === "tombstone") {
+    const ts = text(event.message.ts) ?? (isObject(event.previous_message) ? text(event.previous_message.ts) : undefined);
     return ts ? { kind: "deleted", channel, ts } : null;
   }
   const type = text(event.channel_type);
@@ -218,26 +232,56 @@ export const handleSlackEvents = httpAction(async (ctx, request) => {
   return new Response(null, { status: 200 });
 });
 
-/** A message deleted in Slack, by anyone, or by Milad from Comma. */
-export async function retractSlackMessage(ctx: MutationCtx, accountId: Doc<"comma_accounts">["_id"], guid: string): Promise<void> {
+/** A message deleted in Slack, by anyone, or by Milad from Comma. Returns whether the message was found. */
+export async function retractSlackMessage(ctx: MutationCtx, accountId: Doc<"comma_accounts">["_id"], guid: string): Promise<boolean> {
   const message = await findMessage(ctx, { platform: "slack", accountId }, guid);
-  if (!message || message.retracted) return;
+  if (!message) return false;
+  if (message.retracted) return true;
   await ctx.db.patch(message._id, { ...MODEL_TEXT_UNSET, retracted: true, text: "", mentions: [], dateRetracted: Date.now(), sourceVersion: Date.now() });
   await refreshLastMessage(ctx, message.conversationId);
   if (message.threadRef) await countReplies(ctx, accountId, message.conversationId);
+  return true;
 }
 
-/** A reaction event on a message Comma keeps. Milad's own, made in Slack or echoed from Comma, is his. */
-async function applySlackReaction(ctx: MutationCtx, account: Doc<"comma_accounts">, event: Extract<SlackEvent, { kind: "reaction" }>) {
+/** A reaction event on a message Comma keeps. Returns whether the target message was found. */
+async function applySlackReaction(ctx: MutationCtx, account: Doc<"comma_accounts">, event: Extract<SlackEvent, { kind: "reaction" }>): Promise<boolean> {
   const message = await findMessage(ctx, { platform: "slack", accountId: account._id }, slack.messageGuid(event.channel, event.ts));
-  if (!message) return;
+  if (!message) return false;
   const emoji = slackNameEmoji(event.name);
   const isFromMe = event.user === selfUserId(account);
   await applyReaction(ctx, {
     platform: "slack", conversationId: message.conversationId, targetKey: messageKey("slack", account._id, message.guid), key: `emoji:${emoji}`, emoji,
     isFromMe, ...(isFromMe ? {} : { senderAddress: `slack:${event.user}` }), at: event.at, removed: event.removed,
   });
+  return true;
 }
+
+const DEFERRED_EVENT_MS = [10_000, 45_000, 120_000];
+
+const deferredSlackEvent = v.union(
+  v.object({ kind: v.literal("deleted"), channel: v.string(), ts: v.string() }),
+  v.object({ kind: v.literal("reaction"), channel: v.string(), ts: v.string(), user: v.string(), name: v.string(), removed: v.boolean(), at: v.number() }),
+);
+
+/** Retries a delete or reaction event whose target message was still being fetched by ingestEvent. */
+export const applyDeferredEvent = internalMutation({
+  args: { accountId: v.id("comma_accounts"), event: deferredSlackEvent, attempt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { accountId, event, attempt }) => {
+    const account = await ctx.db.get(accountId);
+    if (!account?.credentials) return null;
+    const applied = event.kind === "deleted"
+      ? await retractSlackMessage(ctx, account._id, slack.messageGuid(event.channel, event.ts))
+      : await applySlackReaction(ctx, account, event);
+    if (!applied) {
+      const wait = DEFERRED_EVENT_MS[attempt];
+      if (wait !== undefined) {
+        await ctx.scheduler.runAfter(wait, internal.comma.slackEvents.applyDeferredEvent, { accountId, event, attempt: attempt + 1 });
+      }
+    }
+    return null;
+  },
+});
 
 const HEARTBEAT_MS = 60_000;
 
@@ -265,11 +309,15 @@ export const receive = internalMutation({
       return null;
     }
     if (event.kind === "deleted") {
-      await retractSlackMessage(ctx, account._id, slack.messageGuid(event.channel, event.ts));
+      if (!(await retractSlackMessage(ctx, account._id, slack.messageGuid(event.channel, event.ts)))) {
+        await ctx.scheduler.runAfter(DEFERRED_EVENT_MS[0]!, internal.comma.slackEvents.applyDeferredEvent, { accountId: account._id, event, attempt: 1 });
+      }
       return null;
     }
     if (event.kind === "reaction") {
-      await applySlackReaction(ctx, account, event);
+      if (!(await applySlackReaction(ctx, account, event))) {
+        await ctx.scheduler.runAfter(DEFERRED_EVENT_MS[0]!, internal.comma.slackEvents.applyDeferredEvent, { accountId: account._id, event, attempt: 1 });
+      }
       return null;
     }
     const kept = await qualify(ctx, account, event.channel, event.channelType, event.message);

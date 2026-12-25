@@ -72,8 +72,7 @@ fn desktop_shell_identity(app: AppHandle) -> DesktopShellIdentity {
     }
 }
 
-#[tauri::command]
-fn staged_desktop_shell() -> Result<Option<DesktopShellIdentity>, String> {
+fn read_staged_desktop_shell() -> Result<Option<DesktopShellIdentity>, String> {
     let staged = PathBuf::from(format!("{}.staged", app_bundle_path()?.display()));
     if !staged.is_dir() {
         return Ok(None);
@@ -82,11 +81,38 @@ fn staged_desktop_shell() -> Result<Option<DesktopShellIdentity>, String> {
 }
 
 #[tauri::command]
-fn get_shell_release_state() -> Result<ShellReleaseState, String> {
-    Ok(ShellReleaseState {
-        running_sha: SOURCE_SHA.to_owned(),
-        staged_sha: staged_desktop_shell()?.map(|identity| identity.source_sha),
+async fn staged_desktop_shell() -> Result<Option<DesktopShellIdentity>, String> {
+    tauri::async_runtime::spawn_blocking(read_staged_desktop_shell)
+        .await
+        .map_err(|_| "staged shell task failed".to_owned())?
+}
+
+fn is_full_lowercase_sha(sha: &str) -> bool {
+    sha.len() == 40
+        && sha
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn valid_staged_sha(staged: Option<DesktopShellIdentity>, expected_bundle_id: &str) -> Option<String> {
+    staged
+        .filter(|identity| identity.bundle_id == expected_bundle_id && is_full_lowercase_sha(&identity.source_sha))
+        .map(|identity| identity.source_sha)
+}
+
+#[tauri::command]
+async fn get_shell_release_state(app: AppHandle) -> Result<ShellReleaseState, String> {
+    let expected_bundle_id = app.config().identifier.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Degrade missing, unpacked, incomplete, or mismatched staged bundles to None instead of failing the poll.
+        let staged_sha = valid_staged_sha(read_staged_desktop_shell().ok().flatten(), &expected_bundle_id);
+        Ok(ShellReleaseState {
+            running_sha: SOURCE_SHA.to_owned(),
+            staged_sha,
+        })
     })
+    .await
+    .map_err(|_| "shell release state task failed".to_owned())?
 }
 
 fn start_staged_desktop_activation(
@@ -143,11 +169,17 @@ fn start_staged_desktop_activation(
             let _ = fs::remove_file(&ready_file);
             break;
         }
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+        if let Some(status) = child.try_wait().map_err(|error| {
+            let _ = fs::remove_file(&ready_file);
+            error.to_string()
+        })? {
+            let _ = fs::remove_file(&ready_file);
             return Err(format!("Comma activator exited before readiness: {status}"));
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
+            let _ = child.wait();
+            let _ = fs::remove_file(&ready_file);
             return Err("Comma activator did not become ready".to_owned());
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -161,21 +193,22 @@ fn start_staged_desktop_activation(
 }
 
 #[tauri::command]
-fn activate_staged_desktop_shell(
+async fn activate_staged_desktop_shell(
     app: AppHandle,
     expected_source_sha: String,
 ) -> Result<(), String> {
-    if expected_source_sha.len() != 40
-        || !expected_source_sha
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
+    if !is_full_lowercase_sha(&expected_source_sha) {
         return Err("expectedSourceSha must be a full lowercase Git SHA".to_owned());
     }
     if ACTIVATION_STARTED.swap(true, Ordering::AcqRel) {
         return Err("Comma activation is already starting".to_owned());
     }
-    let result = start_staged_desktop_activation(app, &expected_source_sha);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        start_staged_desktop_activation(app, &expected_source_sha)
+    })
+    .await
+    .map_err(|_| "Comma activation task failed".to_owned())
+    .and_then(|inner| inner);
     if result.is_err() {
         ACTIVATION_STARTED.store(false, Ordering::Release);
     }
@@ -183,9 +216,11 @@ fn activate_staged_desktop_shell(
 }
 
 #[tauri::command]
-fn restart_to_staged_shell(app: AppHandle) -> Result<(), String> {
-    let staged = staged_desktop_shell()?.ok_or_else(|| "no staged Comma update".to_owned())?;
-    activate_staged_desktop_shell(app, staged.source_sha)
+async fn restart_to_staged_shell(app: AppHandle) -> Result<(), String> {
+    let staged = staged_desktop_shell()
+        .await?
+        .ok_or_else(|| "no staged Comma update".to_owned())?;
+    activate_staged_desktop_shell(app, staged.source_sha).await
 }
 
 #[tauri::command]
@@ -214,6 +249,16 @@ fn executable_app_bundle(executable_path: &Path) -> Option<&Path> {
 fn production_identity_allowed(identifier: &str, executable_path: &Path) -> bool {
     identifier != PRODUCTION_BUNDLE_ID
         || executable_app_bundle(executable_path) == Some(Path::new(PRODUCTION_APP_PATH))
+}
+
+fn should_close_window_directly(url: Option<&tauri::Url>, target_origin: Option<&str>) -> bool {
+    match url {
+        None => true,
+        Some(url) => {
+            url.scheme() == reach::SCHEME
+                || target_origin.is_some_and(|origin| !reach::matches_origin(url.as_str(), origin))
+        }
+    }
 }
 
 /// The Mini URL the window loads, when the app is a remote shell rather than bundled assets.
@@ -364,6 +409,14 @@ pub fn run() {
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             if let Some(window) = app.get_webview_window("main") {
+                if id == "navigation.close" {
+                    let target_origin = remote_app_url(app.config()).map(|u| reach::origin_prefix(&u));
+                    let current = window.url().ok();
+                    if should_close_window_directly(current.as_ref(), target_origin.as_deref()) {
+                        let _ = window.close();
+                        return;
+                    }
+                }
                 let _ = window.emit("imsg-shortcut", id);
             }
         })
@@ -373,8 +426,12 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{production_identity_allowed, PRODUCTION_BUNDLE_ID};
+    use super::{
+        is_full_lowercase_sha, production_identity_allowed, should_close_window_directly,
+        valid_staged_sha, DesktopShellIdentity, PRODUCTION_BUNDLE_ID,
+    };
     use std::path::Path;
+    use tauri::Url;
 
     #[test]
     fn production_identity_requires_the_canonical_installed_app() {
@@ -397,5 +454,48 @@ mod tests {
             "com.milad.comma.dev.b123456789abc",
             Path::new("/tmp/target/debug/imsg-desktop")
         ));
+    }
+
+    #[test]
+    fn valid_staged_sha_rejects_mismatched_bundle_and_bad_sha() {
+        let good_sha = "0123456789abcdef0123456789abcdef01234567";
+        assert!(is_full_lowercase_sha(good_sha));
+        assert!(!is_full_lowercase_sha("0123456789ABCDEF0123456789abcdef01234567"));
+        assert!(!is_full_lowercase_sha("short"));
+
+        let valid = DesktopShellIdentity {
+            source_sha: good_sha.to_owned(),
+            semver: "0.1.0".to_owned(),
+            bundle_id: PRODUCTION_BUNDLE_ID.to_owned(),
+        };
+        assert_eq!(valid_staged_sha(Some(valid), PRODUCTION_BUNDLE_ID), Some(good_sha.to_owned()));
+
+        let wrong_bundle = DesktopShellIdentity {
+            source_sha: good_sha.to_owned(),
+            semver: "0.1.0".to_owned(),
+            bundle_id: "com.other.app".to_owned(),
+        };
+        assert_eq!(valid_staged_sha(Some(wrong_bundle), PRODUCTION_BUNDLE_ID), None);
+
+        let bad_sha = DesktopShellIdentity {
+            source_sha: "not-a-sha".to_owned(),
+            semver: "0.1.0".to_owned(),
+            bundle_id: PRODUCTION_BUNDLE_ID.to_owned(),
+        };
+        assert_eq!(valid_staged_sha(Some(bad_sha), PRODUCTION_BUNDLE_ID), None);
+        assert_eq!(valid_staged_sha(None, PRODUCTION_BUNDLE_ID), None);
+    }
+
+    #[test]
+    fn close_window_shortcut_closes_directly_on_offline_or_external_pages() {
+        let origin = Some("https://mini.example:8447");
+        let offline = Url::parse("comma-offline://localhost/").unwrap();
+        let app_page = Url::parse("https://mini.example:8447/chat/1").unwrap();
+        let external = Url::parse("https://other.example/").unwrap();
+
+        assert!(should_close_window_directly(None, origin));
+        assert!(should_close_window_directly(Some(&offline), origin));
+        assert!(should_close_window_directly(Some(&external), origin));
+        assert!(!should_close_window_directly(Some(&app_page), origin));
     }
 }

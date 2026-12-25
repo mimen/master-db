@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { BBContact } from "./bb-types";
 import type { BlueBubbles } from "./bluebubbles";
 import { IdentitySync, toContactCard } from "./identity-sync";
@@ -134,6 +134,26 @@ describe("IdentitySync.syncOnce", () => {
     advance(24 * 60 * 60 * 1000);
     await sync.syncOnce();
     expect(posts()).toBe(2);
+  });
+
+  test("BlueBubbles being down is a missed sync, not an unhandled rejection, and the next tick syncs", async () => {
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { posts } = setup([[ana]]);
+      let down = true;
+      const client = {
+        contacts: async () => {
+          if (down) throw new Error("Unable to connect");
+          return { ok: true as const, value: [ana] };
+        },
+      } as unknown as BlueBubbles;
+      const sync = new IdentitySync(client, { convexSiteUrl: "https://x.convex.site", appleContactsIngestSecret: "s" });
+      expect(await sync.syncOnce()).toBeNull();
+      expect(posts()).toBe(0);
+      down = false;
+      expect(await sync.syncOnce()).toMatchObject({ ok: true });
+      expect(posts()).toBe(1);
+    } finally { log.mockRestore(); }
   });
 
   test("a failed push is retried on the next tick", async () => {

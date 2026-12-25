@@ -273,10 +273,13 @@ export class AiService {
       suggestions: validated.ok ? validated.value.suggestions : [],
       event,
     };
+    // An empty set is stored when both attempts were rejected, or every open of the thread would ask the model again. It
+    // never replaces a set already stored for this message, which a manual refresh may fail to better.
+    const store = validated.ok || await this.cachedReplySuggestions(conversationId, currentGuid, selectedModel, voice) === null;
     const latest = await this.deps.fetchThread(conversationId);
     if (!latest.ok) return latest;
     const stale = isStale(currentGuid, lastGuid(latest.value.messages)) || learningEpoch !== this.learningEpoch;
-    if (!stale && validated.ok) this.deps.db.setSuggestionCache({
+    if (!stale && store) this.deps.db.setSuggestionCache({
       conversation_id: conversationId,
       selected_model: selectedModel,
       anchor_guid: currentGuid,
@@ -310,9 +313,13 @@ export class AiService {
     const first = (cooldowns[selectedModel] ?? 0) > now ? alternate : selectedModel;
     const firstResult = await this.completeSuggestionRoute(prompt, schema, first);
     if (firstResult.ok) return { ok: true, value: { value: firstResult.value, servedModel: first } };
-    if (firstResult.error.kind !== "provider") return firstResult;
+    const shouldFallback = firstResult.error.kind === "provider" || firstResult.error.kind === "refusal";
+    if (!shouldFallback) return firstResult;
 
-    this.setRouteCooldown(first, firstResult.error.retryAfterMs);
+    // Only provider outages trigger a global route cooldown; a per-thread refusal tries the alternate without poisoning the route.
+    if (firstResult.error.kind === "provider") {
+      this.setRouteCooldown(first, firstResult.error.retryAfterMs);
+    }
     const fallback = otherModel(first);
     if ((cooldowns[fallback] ?? 0) > now) return firstResult;
     const fallbackResult = await this.completeSuggestionRoute(prompt, schema, fallback);
@@ -416,7 +423,7 @@ export class AiService {
 
   private async completeJsonLimited<T>(
     prompt: string,
-    options: { maxTokens?: number } = {},
+    options: { maxTokens?: number; timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<Result<T>> {
     if (this.aiActive >= this.aiConcurrency) {
       await new Promise<void>((resolve) => this.aiWaiters.push(resolve));
@@ -431,7 +438,7 @@ export class AiService {
   }
 
   /** Who the conversation's first participant is, from the thread, the name Convex knows and the vault. */
-  async identify(conversationId: ConversationId): Promise<Result<ContactSuggestion>> {
+  async identify(conversationId: ConversationId, signal?: AbortSignal): Promise<Result<ContactSuggestion>> {
     const thread = await this.deps.fetchThread(conversationId);
     if (!thread.ok) return thread;
     const participant = thread.value.participants[0];
@@ -440,11 +447,37 @@ export class AiService {
     const vault = await vaultCandidates(address, { search: this.deps.searchVault });
     const candidates = mergeCandidates([contactCandidate(participant.name), vault]);
     const transcript = renderTranscript(thread.value.messages, { limit: 25 });
-    return this.completeJsonLimited<ContactSuggestion>(
+    const raw = await this.completeJsonLimited<unknown>(
       identifyPrompt(address, transcript, candidates),
-      { maxTokens: 400 },
+      { maxTokens: 400, timeoutMs: 30_000, signal },
     );
+    if (!raw.ok) return raw;
+    return parseContactSuggestion(raw.value);
   }
+}
+
+const CONFIDENCE_LEVELS = new Set(["high", "medium", "low"]);
+
+/** Trust boundary before returning to Convex's strict identify validator: projects exact keys and rejects malformed shapes. */
+export function parseContactSuggestion(raw: unknown): Result<ContactSuggestion> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "identify response was not a JSON object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  const name = obj.name === null || obj.name === undefined
+    ? null
+    : typeof obj.name === "string" ? (obj.name.trim() || null) : undefined;
+  if (name === undefined) return { ok: false, error: "identify response had invalid name" };
+  const confidence = typeof obj.confidence === "string" ? obj.confidence.trim().toLowerCase() : "";
+  if (!CONFIDENCE_LEVELS.has(confidence)) {
+    return { ok: false, error: `identify response had invalid confidence (${String(obj.confidence)})` };
+  }
+  const reasoning = typeof obj.reasoning === "string" ? obj.reasoning.trim() : "";
+  if (!reasoning) return { ok: false, error: "identify response had empty reasoning" };
+  return {
+    ok: true,
+    value: { name, confidence: confidence as ContactSuggestion["confidence"], reasoning },
+  };
 }
 
 function emptySuggestions(selectedModel: SuggestionModel, currentGuid: string): ReplySuggestions {

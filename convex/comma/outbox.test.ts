@@ -220,6 +220,21 @@ describe("claim and complete", () => {
     expect(states).toEqual([{ clientKey: "s", status: "failed", error: "BB 500" }]);
   });
 
+  test("an email reply that did not go out says who it was to and what it carried, and one still going says neither", async () => {
+    const { t, as, c } = await setup();
+    const storageId = await t.run((ctx) => ctx.storage.store(new Blob(["%PDF"], { type: "application/pdf" })));
+    const email = { to: ["Sam <sam@venue.test>"], cc: ["pat@agency.test"], subject: "Doors", attachments: [{ storageId, filename: "plan.pdf", mimeType: "application/pdf" }] };
+    const row = { conversationId: c, lane: "gmail" as const, payload: { kind: "send" as const, text: "8 works", email }, attempts: 1, createdAt: 1, updatedAt: 1 };
+    await t.run(async (ctx) => {
+      await ctx.db.insert("comma_outbox", { ...row, clientKey: "lost", status: "failed" });
+      await ctx.db.insert("comma_outbox", { ...row, clientKey: "going", status: "claimed" });
+    });
+    expect(await as.query(api.comma.outbox.outboxStatusFor, { clientKeys: ["lost", "going"] })).toEqual([
+      { clientKey: "lost", status: "failed", email: { to: email.to, cc: email.cc, subject: "Doors", files: [{ storageId, filename: "plan.pdf", mimeType: "application/pdf", size: 4 }] } },
+      { clientKey: "going", status: "claimed" },
+    ]);
+  });
+
   for (const ending of ["failed", "unknown", "lease lost"] as const) {
     test(`a send that ends ${ending} leaves the queue: its bubble shows Not delivered at that moment`, async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -546,6 +561,21 @@ test("an expired side-effect claim cannot overwrite unknown with a late receipt"
   expect((await as.query(api.comma.outbox.getCommand, { commandId }))?.status).toBe("unknown");
   const outsiderId = await t.run((ctx) => ctx.db.insert("users", { email: "outsider@example.com" }));
   await expect(t.withIdentity({ subject: `${outsiderId}|session` }).query(api.comma.outbox.getCommand, { commandId })).rejects.toThrow();
+});
+
+test("claimOutbox skips expired rows ahead of a fresh command even when limit is 1", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1000);
+  const { NOT_SENT_AFTER_MS } = await import("../../apps/imsg/shared/pending-send");
+  const { t, as, c } = await setup();
+  await as.mutation(api.comma.outbox.enqueue, { clientKey: "stale-send", conversationId: c, payload: send });
+  const later = 1000 + NOT_SENT_AFTER_MS + 1000;
+  vi.setSystemTime(later);
+  await as.mutation(api.comma.outbox.enqueue, { clientKey: "fresh-send", conversationId: c, payload: send });
+  const claimed = await t.mutation(internal.comma.outbox.claimOutbox, { now: later, leaseMs: 1000, limit: 1, lane: "imessage" });
+  expect(claimed.map((row) => row.clientKey)).toEqual(["fresh-send"]);
+  const stale = await t.run((ctx) => ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", "stale-send")).unique());
+  expect(stale?.status).toBe("failed");
 });
 
 test("the full cutover schema keeps legacy rows valid and registers new state tables and indexes", async () => {

@@ -1497,6 +1497,17 @@ export declare const api: {
         { clientKeys: Array<string> },
         Array<{
           clientKey: string;
+          email?: {
+            cc: Array<string>;
+            files: Array<{
+              filename: string;
+              mimeType: string;
+              size: number;
+              storageId: Id<"_storage">;
+            }>;
+            subject: string;
+            to: Array<string>;
+          };
           error?: string;
           status: "pending" | "claimed" | "sent" | "failed" | "unknown";
         }>
@@ -2220,7 +2231,7 @@ export declare const api: {
       retrySend: FunctionReference<
         "mutation",
         "public",
-        { clientKey: string; retryKey: string },
+        { clientKey: string; clientSentAt?: number; retryKey: string },
         Id<"comma_outbox">
       >;
     };
@@ -3569,7 +3580,7 @@ export declare const api: {
       searchPeople: FunctionReference<
         "query",
         "public",
-        { key?: string; name: string },
+        { key?: string; limit?: number; name: string },
         any
       >;
       topLinkedPeople: FunctionReference<
@@ -5010,6 +5021,11 @@ export declare const internal: {
             | "state"
             | "drafts"
             | "presence"
+            | "agentChats"
+            | "talkItems"
+            | "chatCrm"
+            | "tags"
+            | "eventLinks"
             | "finalize";
         },
         {
@@ -5025,6 +5041,11 @@ export declare const internal: {
             | "state"
             | "drafts"
             | "presence"
+            | "agentChats"
+            | "talkItems"
+            | "chatCrm"
+            | "tags"
+            | "eventLinks"
             | "finalize";
         }
       >;
@@ -5091,20 +5112,30 @@ export declare const internal: {
         { size: number; storageId: Id<"_storage"> }
       >;
     };
-    gmailFiles: {
+    gmailFileDownload: {
       downloadFiles: FunctionReference<
         "action",
         "internal",
         {
           accountId: Id<"comma_accounts">;
+          attempt?: number;
           messageId: string;
           parts: Array<{
             attachmentId: Id<"comma_attachments">;
             mimeType: string;
             partId: string;
           }>;
+          rateLimits?: number;
         },
         null
+      >;
+    };
+    gmailFiles: {
+      getAccessToken: FunctionReference<
+        "action",
+        "internal",
+        { accountId: Id<"comma_accounts"> },
+        string | null
       >;
     };
     gmailLane: {
@@ -5158,6 +5189,24 @@ export declare const internal: {
       >;
     };
     gmailSync: {
+      beginSync: FunctionReference<
+        "mutation",
+        "internal",
+        { accountId: Id<"comma_accounts"> },
+        string | null
+      >;
+      endSync: FunctionReference<
+        "mutation",
+        "internal",
+        { accountId: Id<"comma_accounts">; id: string; more: boolean },
+        null
+      >;
+      heldThreadHistory: FunctionReference<
+        "query",
+        "internal",
+        { accountId: Id<"comma_accounts">; threadIds: Array<string> },
+        Record<string, string>
+      >;
       backfill: FunctionReference<
         "action",
         "internal",
@@ -5190,7 +5239,7 @@ export declare const internal: {
       filesBackfill: FunctionReference<
         "action",
         "internal",
-        { accountId: Id<"comma_accounts">; cursor: string | null },
+        { accountId: Id<"comma_accounts">; cursor: string | null; rateLimits?: number },
         null
       >;
       forgetThread: FunctionReference<
@@ -5214,14 +5263,15 @@ export declare const internal: {
       inboxThreads: FunctionReference<
         "query",
         "internal",
-        { accountId: Id<"comma_accounts"> },
-        Array<string>
+        { accountId: Id<"comma_accounts">; cursor: string | null },
+        { cursor: string; done: boolean; threadIds: Array<string> }
       >;
       ingestThread: FunctionReference<
         "mutation",
         "internal",
         {
           accountId: Id<"comma_accounts">;
+          headersOnly?: boolean;
           historyId?: string;
           messages: Array<{
             attachments?: Array<{
@@ -5252,7 +5302,7 @@ export declare const internal: {
           quiet: boolean;
           threadId: string;
         },
-        { skipped: number; written: number }
+        { needsBodies?: boolean; skipped: number; written: number }
       >;
       mailboxes: FunctionReference<
         "query",
@@ -5303,7 +5353,7 @@ export declare const internal: {
       startBackfill: FunctionReference<
         "action",
         "internal",
-        { accountId: Id<"comma_accounts">; resync: boolean },
+        { accountId: Id<"comma_accounts">; resync: boolean; tries?: number },
         null
       >;
       startFilesBackfill: FunctionReference<"action", "internal", {}, null>;
@@ -8027,6 +8077,26 @@ export declare const internal: {
       >;
     };
     slackEvents: {
+      applyDeferredEvent: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          accountId: Id<"comma_accounts">;
+          attempt: number;
+          event:
+            | { channel: string; kind: "deleted"; ts: string }
+            | {
+                at: number;
+                channel: string;
+                kind: "reaction";
+                name: string;
+                removed: boolean;
+                ts: string;
+                user: string;
+              };
+        },
+        null
+      >;
       receive: FunctionReference<
         "mutation",
         "internal",
@@ -8087,6 +8157,7 @@ export declare const internal: {
         "internal",
         {
           accountId: Id<"comma_accounts">;
+          attempt?: number;
           downloads: Array<{
             attachmentId: Id<"comma_attachments">;
             mimeType?: string;
@@ -8094,6 +8165,7 @@ export declare const internal: {
             thumbUrl?: string;
             url?: string;
           }>;
+          rateLimits?: number;
         },
         null
       >;
@@ -8174,17 +8246,23 @@ export declare const internal: {
         {},
         Array<{
           accountId: Id<"comma_accounts">;
+          knownDms?: Array<string>;
           refs: Array<
             | { channel: string; type: "im" | "mpim" | "channel" }
             | { channel: string; threadTs: string; type: "thread" }
           >;
           since: number;
+          skip: Array<string>;
         }>
       >;
       finishBackstop: FunctionReference<
         "mutation",
         "internal",
-        { accountId: Id<"comma_accounts">; at: number },
+        {
+          accountId: Id<"comma_accounts">;
+          at: number;
+          knownDms?: Array<string>;
+        },
         null
       >;
       ingestBatch: FunctionReference<
@@ -8282,6 +8360,15 @@ export declare const internal: {
         { accountId: Id<"comma_accounts"> },
         { channels: number; threads: number }
       >;
+      unheldDms: FunctionReference<
+        "query",
+        "internal",
+        {
+          accountId: Id<"comma_accounts">;
+          candidates: Array<{ id: string; type: "im" | "mpim" }>;
+        },
+        Array<string>
+      >;
       unknownUsers: FunctionReference<
         "query",
         "internal",
@@ -8290,6 +8377,12 @@ export declare const internal: {
       >;
     };
     suggestions: {
+      clearBatch: FunctionReference<
+        "mutation",
+        "internal",
+        { clearedAt: number },
+        null
+      >;
       precompute: FunctionReference<
         "mutation",
         "internal",
@@ -8363,6 +8456,7 @@ export declare const internal: {
         "mutation",
         "internal",
         {
+          baseUpdatedAt?: number;
           clientKey?: string;
           conversationId: Id<"comma_conversations">;
           draftId: Id<"comma_drafts">;
@@ -8377,6 +8471,7 @@ export declare const internal: {
             };
             status: "existing";
           }
+        | { status: "changed"; text: string; updatedAt: number }
         | { status: "discarded" }
       >;
       history: FunctionReference<
@@ -8466,6 +8561,7 @@ export declare const internal: {
           clientKey: string;
           conversationId: Id<"comma_conversations">;
           draftId: Id<"comma_drafts">;
+          recipientAddress?: string;
           subject?: string;
           text: string;
         },
@@ -8522,6 +8618,7 @@ export declare const internal: {
         "mutation",
         "internal",
         {
+          baseUpdatedAt?: number;
           clientKey?: string;
           conversationId: Id<"comma_conversations">;
           draftId: Id<"comma_drafts">;
@@ -8537,6 +8634,7 @@ export declare const internal: {
             };
             status: "existing";
           }
+        | { status: "changed"; text: string; updatedAt: number }
         | { status: "saved"; updatedAt: number }
       >;
     };

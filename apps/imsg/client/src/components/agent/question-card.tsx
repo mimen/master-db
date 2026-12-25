@@ -6,6 +6,7 @@ import { Radius, Space, Weight } from "@/constants/tokens";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
 import { useTheme } from "@/hooks/use-theme";
 import { useTypeRamp } from "@/hooks/use-type";
+import { useUnmountRef } from "@/hooks/use-unmount-ref";
 import type { AgentEntry } from "@/lib/agent-api";
 import {
   EMPTY_SELECTION,
@@ -20,10 +21,16 @@ import {
 type QuestionEntry = Extract<AgentEntry, { kind: "question" }>;
 
 /** A card in the transcript: a 1px edge and a soft lift, so it stands off the white pane. */
-export function RaisedCard({ testID, style, children }: { readonly testID: string; readonly style?: StyleProp<ViewStyle>; readonly children: ReactNode }) {
+export function RaisedCard({ testID, style, cardRef, children }: {
+  readonly testID: string;
+  readonly style?: StyleProp<ViewStyle>;
+  readonly cardRef?: (node: View | null) => void;
+  readonly children: ReactNode;
+}) {
   const theme = useTheme();
   return (
     <View
+      ref={cardRef}
       testID={testID}
       style={[
         styles.card,
@@ -64,24 +71,47 @@ export function QuestionCard({ entry, shortcuts, onAnswer }: {
   const pending = entry.status === "pending";
   const editable = pending && !sending;
   const answers = questionAnswers(entry.questions, selections);
+  const autoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sendingRef = useRef(false);
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+
+  const clearAuto = () => {
+    if (autoTimerRef.current !== null) {
+      clearTimeout(autoTimerRef.current);
+      autoTimerRef.current = null;
+    }
+  };
+  const attachCard = useUnmountRef(clearAuto);
 
   const submit = (next: Record<string, string> | null) => {
-    if (!next || sending) return;
+    if (!next || sendingRef.current || !pendingRef.current) return;
+    clearAuto();
+    sendingRef.current = true;
     setSending(true);
     setError(null);
-    onAnswer(next).catch(() => setError("Couldn't send the answer. Try again.")).finally(() => setSending(false));
+    onAnswer(next).catch(() => setError("Couldn't send the answer. Try again.")).finally(() => {
+      sendingRef.current = false;
+      setSending(false);
+    });
   };
 
   const pick = (questionIndex: number, label: string) => {
     const question = entry.questions[questionIndex];
     if (!question || !editable) return;
+    clearAuto();
     const next = { ...selections, [question.question]: toggleOption(question, selections[question.question] ?? EMPTY_SELECTION, label) };
     setSelections(next);
     setActive(questionIndex);
     if (question.multiSelect) return;
     const nextOpen = entry.questions.findIndex((q) => questionAnswer(next[q.question]) === null);
     if (nextOpen >= 0) setActive(nextOpen);
-    else setTimeout(() => submit(questionAnswers(entry.questions, next)), AUTO_ADVANCE_MS);
+    else {
+      autoTimerRef.current = setTimeout(() => {
+        autoTimerRef.current = null;
+        submit(questionAnswers(entry.questions, next));
+      }, AUTO_ADVANCE_MS);
+    }
   };
 
   const pickRef = useRef(pick);
@@ -102,7 +132,7 @@ export function QuestionCard({ entry, shortcuts, onAnswer }: {
   }, [active, editable, entry.questions, shortcuts]);
 
   return (
-    <RaisedCard testID="agent-question" style={styles.questionCard}>
+    <RaisedCard testID="agent-question" style={styles.questionCard} cardRef={attachCard}>
       {entry.questions.map((question, questionIndex) => {
         const selection = selections[question.question] ?? EMPTY_SELECTION;
         if (!pending) {
@@ -145,6 +175,7 @@ export function QuestionCard({ entry, shortcuts, onAnswer }: {
               accessibilityLabel="Other"
               disabled={!editable}
               onPress={() => {
+                clearAuto();
                 setActive(questionIndex);
                 setSelections((current) => ({ ...current, [question.question]: toggleOther(question, current[question.question] ?? EMPTY_SELECTION) }));
               }}
@@ -160,7 +191,10 @@ export function QuestionCard({ entry, shortcuts, onAnswer }: {
                 editable={editable}
                 value={selection.other}
                 onFocus={() => setActive(questionIndex)}
-                onChangeText={(other) => setSelections((current) => ({ ...current, [question.question]: { ...(current[question.question] ?? EMPTY_SELECTION), other } }))}
+                onChangeText={(other) => {
+                  clearAuto();
+                  setSelections((current) => ({ ...current, [question.question]: { ...(current[question.question] ?? EMPTY_SELECTION), other } }));
+                }}
                 onSubmitEditing={() => submit(answers)}
                 placeholder="Type an answer"
                 placeholderTextColor={theme.textTertiary}

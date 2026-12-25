@@ -87,3 +87,64 @@ test("startup and group-change events mirror photos after conversations are inge
     expect(ingest.calls.at(-1)).toMatchObject({ body: { guid: "p2" } });
   } finally { live.stop(); mirror.stop(); download.mockRestore(); chats.mockRestore(); }
 });
+
+test("one failing group photo does not block mirroring subsequent group photos", async () => {
+  const { db, ingest, mirror } = fixture();
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const err = spyOn(console, "error").mockImplementation(() => {});
+  const bad = { guid: "iMessage;+;bad", displayName: "Bad", participants: [{ address: "+15550001111" }, { address: "+15550002222" }], properties: [{ groupPhotoGuid: "bad-photo" }] };
+  const good = { guid: "iMessage;+;good", displayName: "Good", participants: [{ address: "+15550003333" }, { address: "+15550004444" }], properties: [{ groupPhotoGuid: "good-photo" }] };
+  const isolated = new GroupPhotoMirror(
+    {
+      downloadAttachment: async (guid) => guid === "bad-photo" ? new Response("missing", { status: 404 }) : new Response(bytes),
+    },
+    db,
+    ingest,
+  );
+  try {
+    isolated.observe([bad, good]);
+    await isolated.flush();
+    expect(ingest.calls.some((call) => call.kind === "groupPhoto" && (call.body as { chatGuid: string }).chatGuid === "iMessage;+;good")).toBe(true);
+  } finally {
+    mirror.stop();
+    isolated.stop();
+    warn.mockRestore();
+    err.mockRestore();
+  }
+});
+
+test("a photo BlueBubbles can't serve is asked for once an hour, while a dropped connection is retried at once", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const err = spyOn(console, "error").mockImplementation(() => {});
+  let now = 1_000_000;
+  let connected = true;
+  const asked: string[] = [];
+  const mirror = new GroupPhotoMirror({
+    downloadAttachment: async (guid) => {
+      asked.push(guid);
+      if (!connected) throw new Error("Unable to connect");
+      return guid === "bad" ? new Response("missing", { status: 404 }) : new Response(bytes);
+    },
+  }, new OverlayDb(":memory:"), new FakeIngest(), () => now);
+  try {
+    for (let refresh = 0; refresh < 5; refresh++) {
+      mirror.observe([group("bad")]);
+      await mirror.flush();
+      await mirror.flush();
+      now += 2 * 60_000;
+    }
+    expect(asked).toEqual(["bad"]);
+    now += 60 * 60_000;
+    mirror.observe([group("bad")]);
+    await mirror.flush();
+    expect(asked).toEqual(["bad", "bad"]);
+
+    asked.length = 0;
+    connected = false;
+    mirror.observe([group("good")]);
+    await mirror.flush();
+    connected = true;
+    await mirror.flush();
+    expect(asked).toEqual(["good", "good"]);
+  } finally { mirror.stop(); warn.mockRestore(); err.mockRestore(); }
+});

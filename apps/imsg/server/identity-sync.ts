@@ -63,21 +63,22 @@ export class IdentitySync {
     const { convexSiteUrl, appleContactsIngestSecret } = this.config;
     if (!convexSiteUrl || !appleContactsIngestSecret) return null;
 
-    const result = await this.client.contacts();
-    if (!result.ok) {
-      console.error(`identity-sync: failed to fetch contacts: ${result.error}`);
-      return null;
-    }
-
-    const contacts = result.value.map(toContactCard).filter((c) => c.phones.length > 0 || c.emails.length > 0);
-    if (contacts.length === 0) return { ok: true, peopleCreated: 0, peopleReused: 0 };
-    // Every push re-reads each card's identities and person in Convex: about 7.7 MB of database I/O for ~1,500 cards.
-    const fingerprint = contactsFingerprint(contacts);
-    if (this.pushed?.fingerprint === fingerprint && this.now() - this.pushed.at < RESEND_UNCHANGED_MS) {
-      return { ok: true, peopleCreated: 0, peopleReused: 0 };
-    }
-
     try {
+      // A connection error rejects rather than answering, and nothing awaits this: left uncaught it ends the server.
+      const result = await this.client.contacts();
+      if (!result.ok) {
+        console.error(`identity-sync: failed to fetch contacts: ${result.error}`);
+        return null;
+      }
+
+      const contacts = result.value.map(toContactCard).filter((c) => c.phones.length > 0 || c.emails.length > 0);
+      if (contacts.length === 0) return { ok: true, peopleCreated: 0, peopleReused: 0 };
+      // Every push re-reads each card's identities and person in Convex: about 7.7 MB of database I/O for ~1,500 cards.
+      const fingerprint = contactsFingerprint(contacts);
+      if (this.pushed?.fingerprint === fingerprint && this.now() - this.pushed.at < RESEND_UNCHANGED_MS) {
+        return { ok: true, peopleCreated: 0, peopleReused: 0 };
+      }
+
       const res = await fetch(`${convexSiteUrl}/identity/ingest-contacts`, {
         method: "POST",
         headers: {
@@ -86,6 +87,7 @@ export class IdentitySync {
         },
         // contacts() is the whole address book, so a handle missing here has left it.
         body: JSON.stringify({ source: "apple_contact", contacts, complete: true }),
+        signal: AbortSignal.timeout(60_000),
       });
       if (!res.ok) {
         console.error(`identity-sync: ingest failed with status ${res.status}`);

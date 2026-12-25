@@ -23,11 +23,44 @@ export function batches<T>(rows: T[]): T[][] {
   return parts;
 }
 
+export function mergeMessage(base: BBMessage | undefined, overlay: BBMessage): BBMessage {
+  if (!base) return overlay;
+  const merged = { ...base } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(overlay) as [keyof BBMessage, unknown][]) {
+    if (value === undefined || value === null) continue;
+    if ((key === "attachments" || key === "chats") && Array.isArray(value) && value.length === 0) {
+      const prior = base[key];
+      if (Array.isArray(prior) && prior.length > 0) continue;
+    }
+    if (key === "text" && value === "" && !overlay.dateEdited && !overlay.dateRetracted && base.text) {
+      continue;
+    }
+    merged[key] = value;
+  }
+  return merged as unknown as BBMessage;
+}
+
+const CONFIRMED_404 = /^(?:404:|non-JSON response \(404\))/;
+
 export class MessageWriter {
   readonly conversationIds = new Map<string, MessageRow["conversationId"]>();
   private chats = new Map<string, BBChat>();
   private outboxClientKeys = new Set<string>();
-  private unreadableChats = new Map<string, number>();
+  private latestInboundAt = new Map<string, number>();
+  private chatsWarmed = false;
+  private warming: Promise<void> | null = null;
+  private warmed!: () => void;
+  private readonly firstRefresh = new Promise<void>((resolve) => { this.warmed = resolve; });
+
+  /** True when any sibling chat has observed an inbound message newer than `at` (C7). */
+  hasInboundAfter(chatGuids: readonly string[], at: number): boolean {
+    return chatGuids.some((guid) => (this.latestInboundAt.get(guid) ?? -Infinity) > at);
+  }
+
+  private noteInbound(chatGuid: string, dateCreated: number): void {
+    const prev = this.latestInboundAt.get(chatGuid) ?? -Infinity;
+    if (dateCreated > prev) this.latestInboundAt.set(chatGuid, dateCreated);
+  }
 
   rememberOutboxSend(clientKey: string): void {
     this.outboxClientKeys.add(clientKey);
@@ -78,11 +111,32 @@ export class MessageWriter {
     const chats = new Map<string, BBChat>();
     for (let offset = 0; ; offset += 1000) {
       const page = bbValue(await this.deps.bb.queryChats(1000, offset));
-      for (const chat of page) chats.set(chat.guid, chat);
+      for (const chat of page) {
+        chats.set(chat.guid, chat);
+        if (chat.lastMessage && !chat.lastMessage.isFromMe && chat.lastMessage.dateCreated) {
+          this.noteInbound(chat.guid, chat.lastMessage.dateCreated);
+        }
+      }
       if (page.length < 1000) break;
     }
     this.chats = chats;
     await this.upsertChats();
+    this.chatsWarmed = true;
+    this.warmed();
+  }
+
+  /**
+   * Resolves once the chat directory and inbound timestamps have loaded, whoever loads them. The startup reconcile
+   * loads them first and then holds the writer for its whole rescan, so this doesn't wait its turn behind that.
+   */
+  async ensureChatsWarmed(): Promise<void> {
+    if (this.chatsWarmed) return;
+    this.warming ??= this.exclusive(async () => {
+      if (!this.chatsWarmed) await this.refreshChats();
+    }).finally(() => {
+      this.warming = null;
+    });
+    await Promise.race([this.firstRefresh, this.warming]);
   }
 
   /**
@@ -127,11 +181,39 @@ export class MessageWriter {
     await this.upsertChats();
   }
 
-  /** Posts each message whose version Convex has not accepted yet, with its attachments, and returns those rows. */
+  /** Why BlueBubbles could not read a chat the directory lacks, or null once its conversation is known. */
+  private async readChat(chatGuid: string): Promise<string | null> {
+    let fetched: Result<BBChat>;
+    try {
+      fetched = await this.deps.bb.getChat(chatGuid);
+    } catch (error) {
+      return String(error);
+    }
+    if (!fetched.ok) return fetched.error;
+    this.chats.set(chatGuid, fetched.value);
+    await this.upsertChats();
+    return this.conversationIds.has(chatGuid) ? null : `Unresolved conversation ${chatGuid}`;
+  }
+
+  /** Posts messages as postReadable does, and throws when a chat could not be read. */
   async postMessages(raw: BBMessage[]): Promise<MessageRow[]> {
+    const { rows, held } = await this.postReadable(raw);
+    const [reason] = held.values();
+    if (reason !== undefined) throw new Error(`BlueBubbles: ${reason}`);
+    return rows;
+  }
+
+  /**
+   * Posts each message whose version Convex has not accepted yet, with its attachments, and returns those rows. One
+   * chat BlueBubbles can't read holds back only its own messages: `held` has why, by message guid, for the caller to
+   * post again.
+   */
+  async postReadable(raw: BBMessage[]): Promise<{ rows: MessageRow[]; held: Map<string, string> }> {
     this.forgetPostedDaily();
     const messages: MessageRow[] = [];
     const attachments: AttachmentRow[] = [];
+    const held = new Map<string, string>();
+    const unreadableChats = new Map<string, string>();
     for (const message of raw) {
       const base = sourceVersion(message);
       const chatGuid = message.chats?.[0]?.guid;
@@ -139,23 +221,22 @@ export class MessageWriter {
         console.warn(`comma bridge: skipping orphan ${message.guid}`);
         continue;
       }
-      try {
-        await this.ensureChat(chatGuid);
-        this.unreadableChats.delete(chatGuid);
-      } catch (error) {
-        const tries = (this.unreadableChats.get(chatGuid) ?? 0) + 1;
-        this.unreadableChats.set(chatGuid, tries);
-        const text = String(error);
-        // A chat BlueBubbles refuses with 404 (e.g. a chat with no participants) must not halt all ingest.
-        if (text.includes("404") || tries >= 3) {
-          console.warn(`comma bridge: skipping ${message.guid} for unreadable chat ${chatGuid} (${tries} tries): ${text}`);
+      if (!this.conversationIds.has(chatGuid)) {
+        const unreadable = unreadableChats.get(chatGuid) ?? await this.readChat(chatGuid);
+        if (unreadable !== null) {
+          unreadableChats.set(chatGuid, unreadable);
+          // Only a confirmed BlueBubbles 404 (e.g. a deleted or participant-less chat) skips a message; any other error may pass.
+          const gone = CONFIRMED_404.test(unreadable);
+          console.warn(`comma bridge: ${gone ? "skipping" : "holding"} ${message.guid} for ${gone ? "missing" : "unreadable"} chat ${chatGuid}: ${unreadable}`);
+          if (!gone) held.set(message.guid, unreadable);
           continue;
         }
-        throw error;
       }
-      const id = this.conversationIds.get(chatGuid);
-      if (!id) throw new Error(`Unresolved conversation ${chatGuid}`);
+      const id = this.conversationIds.get(chatGuid)!;
       const row = toMessageRow(message, id, 0);
+      if (!row.isFromMe && !row.isGroupEvent && !row.retracted && row.dateCreated > 0) {
+        this.noteInbound(chatGuid, row.dateCreated);
+      }
       // Match echoes against both memory and SQLite so sends still correlate after a Mini restart.
       if (message.tempGuid && (this.outboxClientKeys.has(message.tempGuid) || this.deps.db.hasOutboxSend(message.tempGuid))) {
         row.clientKey = message.tempGuid;
@@ -171,7 +252,7 @@ export class MessageWriter {
     for (const batch of batches(attachments)) await this.deps.ingest.post("attachments", { attachments: batch });
     for (const row of messages) this.postedVersions.set(row.guid, row.sourceVersion);
     if (attachments.length) this.onAttachments?.(attachments, Date.now());
-    return messages;
+    return { rows: messages, held };
   }
 }
 
@@ -207,28 +288,19 @@ export class LiveBridge {
           console.warn(`comma bridge live: reading ${message.guid}: ${String(error)}`);
         }
         if (fetched) {
-          this.unreadable.delete(message.guid);
           read.push(message);
-          hydrated.push({ ...fetched, ...message });
-          continue;
-        }
-        // A message BlueBubbles can't read yet is read again, but never holds up the rest. Reconcile picks up one dropped here.
-        const reads = (this.unreadable.get(message.guid) ?? 0) + 1;
-        if (reads < UNREADABLE_READS) {
-          this.unreadable.set(message.guid, reads);
-          unread.push(message.guid);
-          continue;
-        }
-        console.error(`comma bridge live: dropping ${message.guid}, unreadable after ${reads} reads`);
+          hydrated.push(mergeMessage(fetched, message));
+        } else if (this.readAgain(message)) unread.push(message.guid);
+      }
+      const { rows, held } = await writer.postReadable(hydrated);
+      const landed = read.filter((message) => !held.has(message.guid));
+      if (landed.length) await writer.deps.ingest.post("sync", { key: "continuous", lastEventAt: this.lastEventAt ?? undefined });
+      onMessages?.(rows);
+      for (const message of landed) {
         this.unreadable.delete(message.guid);
         if (this.messages.get(message.guid) === message) this.messages.delete(message.guid);
       }
-      const rows = await writer.postMessages(hydrated);
-      if (read.length) await writer.deps.ingest.post("sync", { key: "continuous", lastEventAt: this.lastEventAt ?? undefined });
-      onMessages?.(rows);
-      for (const message of read) {
-        if (this.messages.get(message.guid) === message) this.messages.delete(message.guid);
-      }
+      for (const message of read) if (held.has(message.guid) && this.readAgain(message)) unread.push(message.guid);
       if (unread.length) throw new Error(`Messages not yet readable: ${unread.join(", ")}`);
     }));
     this.unsubscribe = writer.deps.bb.onEvent((event) => {
@@ -238,7 +310,7 @@ export class LiveBridge {
           ? { ...event.message, error: event.message.error || 1 } : event.message;
         if (event.kind === "message-send-error") console.error(`comma bridge send error: ${message.guid}, ${message.error}`);
         this.lastEventAt = this.now();
-        this.messages.set(message.guid, { ...this.messages.get(message.guid), ...message });
+        this.messages.set(message.guid, mergeMessage(this.messages.get(message.guid), message));
         this.work.request(100);
       } else if (event.kind === "group-changed" || event.kind === "stream-connected") {
         this.lastEventAt = this.now();
@@ -247,6 +319,22 @@ export class LiveBridge {
       }
     });
     this.work.request();
+  }
+
+  /**
+   * Whether a message BlueBubbles could not read yet, or whose chat it could not, stays queued. It never holds up the
+   * rest. One dropped here is still ahead of reconcile's cursor or inside its rescan, so reconcile posts it later.
+   */
+  private readAgain(message: BBMessage): boolean {
+    const reads = (this.unreadable.get(message.guid) ?? 0) + 1;
+    if (reads < UNREADABLE_READS) {
+      this.unreadable.set(message.guid, reads);
+      return true;
+    }
+    console.error(`comma bridge live: dropping ${message.guid}, unreadable after ${reads} reads`);
+    this.unreadable.delete(message.guid);
+    if (this.messages.get(message.guid) === message) this.messages.delete(message.guid);
+    return false;
   }
 
   get pending(): number { return this.messages.size + this.work.pending + this.presence.pending; }

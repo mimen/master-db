@@ -16,6 +16,8 @@ function useSharedChats(knownAddresses: string[]): ChatSummary[] {
 
 export interface PersonView {
   result: WhoIsResult | undefined;
+  /** `result` is the server's answer, not the contact row painted while it loads. */
+  loaded: boolean;
   /** Every chat (1:1 + groups) this person is in, newest activity first. */
   sortedChats: ChatSummary[];
   lastContactedAt: number | undefined;
@@ -73,5 +75,5 @@ export function usePersonView(address: string, name?: string, initialPerson?: Co
     if (phones[0]) Linking.openURL(`tel:${phones[0]}`);
   };
 
-  return { result, sortedChats, lastContactedAt, canCall, handleMessage, handleCall, openChat };
+  return { result, loaded: live !== undefined, sortedChats, lastContactedAt, canCall, handleMessage, handleCall, openChat };
 }

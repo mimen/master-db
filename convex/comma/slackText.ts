@@ -28,7 +28,10 @@ function decode(text: string): string {
 
 /** One control sequence as text: a mention, a channel, a special mention, or a link (with its URL for a model). */
 function control(body: string, names: SlackNames, withUrls: boolean): { text: string; userId?: string } {
-  const [target = "", label] = body.split("|", 2);
+  const pipe = body.indexOf("|");
+  const target = pipe < 0 ? body : body.slice(0, pipe);
+  const rawLabel = pipe < 0 ? undefined : body.slice(pipe + 1);
+  const label = rawLabel ? decode(rawLabel) : undefined;
   if (target.startsWith("@")) {
     const userId = target.slice(1);
     return { text: `@${names(userId) ?? label ?? "Slack user"}`, userId };
@@ -38,8 +41,8 @@ function control(body: string, names: SlackNames, withUrls: boolean): { text: st
   if (target.startsWith("!date^")) return { text: label ?? "a date" };
   if (target.startsWith("!")) return { text: `@${target.slice(1)}` };
   const url = decode(target).replace(/^mailto:/, "");
-  if (!label || decode(label) === url) return { text: url };
-  return { text: withUrls ? `${decode(label)} (${url})` : decode(label) };
+  if (!label || label === url) return { text: url };
+  return { text: withUrls ? `${label} (${url})` : label };
 }
 
 function render(raw: string, names: SlackNames, withUrls: boolean): { text: string; mentions: Mention[] } {

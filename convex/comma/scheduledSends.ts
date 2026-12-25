@@ -9,7 +9,7 @@ import { sendPayload } from "../schema/comma/validators";
 
 import { internalMutation, mutation } from "./changeLog";
 import { sendRoute } from "./conversationIdentity";
-import { enqueueCommand } from "./enqueue";
+import { checkEmailFiles, enqueueCommand } from "./enqueue";
 import { profileRoute, unsupportedReason } from "./routeSupport";
 
 /**
@@ -31,8 +31,11 @@ async function commaRow(ctx: MutationCtx, scheduledId: Id<"comma_scheduled">): P
 async function sendScheduled(ctx: MutationCtx, row: Scheduled & { payload: NonNullable<Scheduled["payload"]> }): Promise<string | null> {
   try {
     if (!row.conversationId) throw new ConvexError("Conversation not found");
-    // One key per row, so the send queues once however many jobs reach it.
-    await enqueueCommand(ctx, { clientKey: `scheduled-${row._id}`, conversationId: row.conversationId, payload: row.payload });
+    // Reuse the base key so duplicate jobs enqueue once; if a prior attempt already failed and the user edited the row, mint a fresh key.
+    const baseKey = `scheduled-${row._id}`;
+    const prior = await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", baseKey)).unique();
+    const clientKey = prior?.status === "failed" ? `${baseKey}-${row.sendAt}` : baseKey;
+    await enqueueCommand(ctx, { clientKey, conversationId: row.conversationId, payload: row.payload });
   } catch (error) {
     const reason = error instanceof ConvexError ? String(error.data) : error instanceof Error ? error.message : String(error);
     await ctx.db.patch(row._id, { status: "failed", error: reason, updatedAt: Date.now() });
@@ -55,6 +58,7 @@ export const schedule = mutation({
     if (!scheduling?.ok) throw new ConvexError(scheduling?.reason ?? "This conversation can't schedule messages");
     const unsupported = unsupportedReason(route, conversation.isGroup, payload);
     if (unsupported) throw new ConvexError(unsupported);
+    if (route.platform === "gmail") await checkEmailFiles(ctx, payload.email);
     const id = await ctx.db.insert("comma_scheduled", {
       platform: route.platform, accountId: route.accountId, conversationId, payload, text: payload.text, sendAt, status: "pending", updatedAt: Date.now(),
     });

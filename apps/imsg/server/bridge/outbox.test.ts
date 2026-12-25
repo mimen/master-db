@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { ConvexClient } from "convex/browser";
 import { ChatCommands } from "../commands";
 import { ContactBook } from "../contacts";
@@ -307,6 +307,164 @@ test("schedule and editScheduled return the persisted scheduler rows", async () 
   } finally { bridge.stop(); }
 });
 
+test("permanent HTTP 400 on complete fails the command and unblocks the lane", async () => {
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("bad-result", { kind: "identify" }), row("after", { kind: "clearSuggestionLearning" }));
+  let badAttempts = 0;
+  const origPost = h.ingest.post.bind(h.ingest);
+  h.ingest.post = (async (kind: Parameters<typeof origPost>[0], body: Parameters<typeof origPost>[1]) => {
+    if (kind === "complete" && (body as { clientKey: string; status: string }).clientKey === "bad-result" && (body as { status: string }).status === "sent") {
+      badAttempts++;
+      throw new Error("Comma ingest complete HTTP 400: ArgumentValidationError");
+    }
+    return origPost(kind, body);
+  }) as typeof h.ingest.post;
+  const bridge = h.start({
+    handlers: {
+      identify: { execute: async () => ({ kind: "identify", contact: { name: "Alex", confidence: "high", reasoning: "ok" } }) },
+      clearSuggestionLearning: { execute: async () => ({ kind: "clearSuggestionLearning", ok: true }) },
+    },
+  });
+  try {
+    await bridge.flush();
+    expect(badAttempts).toBe(1);
+    expect(completions(h.ingest)).toEqual([
+      expect.objectContaining({ clientKey: "bad-result", status: "unknown", error: expect.stringContaining("HTTP 400") }),
+      expect.objectContaining({ clientKey: "after", status: "sent" }),
+    ]);
+  } finally { bridge.stop(); }
+});
+
+/** Convex refusing `complete` for one command, whenever `refuses` says so. */
+function refuseCompletions(ingest: FakeIngest, clientKey: string, error: string, refuses: (body: { status: string; result?: unknown }) => boolean) {
+  const post = ingest.post.bind(ingest);
+  let refused = 0;
+  ingest.post = (async (kind: Parameters<typeof post>[0], body: Parameters<typeof post>[1]) => {
+    const receipt = body as { clientKey: string; status: string; result?: unknown };
+    if (kind === "complete" && receipt.clientKey === clientKey && refuses(receipt)) {
+      refused++;
+      throw new Error(error);
+    }
+    return post(kind, body);
+  }) as typeof ingest.post;
+  return () => refused;
+}
+
+test("a completion Convex keeps answering with a 500 stops blocking the lane, and the text it was for stays sent", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("k1", { kind: "send", text: "first" }), row("k2", { kind: "send", text: "second" }));
+  const refused = refuseCompletions(h.ingest, "k1", "Comma ingest complete HTTP 500", (body) => body.result !== undefined);
+  const bridge = h.start();
+  try {
+    for (let pass = 0; pass < 4; pass++) await bridge.flush();
+    expect(completions(h.ingest)).toEqual([]);
+    await bridge.flush();
+    // Five passes, then once more after Convex answered for the lease.
+    expect(refused()).toBe(6);
+    const [first, second] = completions(h.ingest);
+    expect(first).toEqual({ clientKey: "k1", claimToken: "claim-k1", status: "sent", resultGuid: expect.any(String) });
+    expect(second).toMatchObject({ clientKey: "k2", status: "sent", result: { kind: "send" } });
+    expect(h.bb.sentTexts.map((text) => text.message)).toEqual(["first", "second"]);
+  } finally { bridge.stop(); log.mockRestore(); }
+});
+
+test("a command whose result a client waits on ends unknown, not sent, when Convex keeps refusing its completion", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("link", { kind: "createFaceTimeLink" }));
+  refuseCompletions(h.ingest, "link", "Comma ingest complete HTTP 500", (body) => body.status === "sent");
+  const bridge = h.start();
+  try {
+    for (let pass = 0; pass < 5; pass++) await bridge.flush();
+    expect(completions(h.ingest)).toEqual([expect.objectContaining({ clientKey: "link", status: "unknown", resultGuid: expect.any(String) })]);
+    expect(h.bb.sentTexts).toHaveLength(1);
+  } finally { bridge.stop(); log.mockRestore(); }
+});
+
+/** Convex answering a lane nothing but `error`, until `ends` says the outage is over. */
+function outage(ingest: FakeIngest, error: string, ends: () => boolean) {
+  const post = ingest.post.bind(ingest);
+  let down = true;
+  ingest.post = (async (kind: Parameters<typeof post>[0], body: Parameters<typeof post>[1]) => {
+    if (kind === "complete" || kind === "renew") {
+      down &&= !ends();
+      if (down) throw new Error(error);
+    }
+    return post(kind, body);
+  }) as typeof ingest.post;
+}
+
+test("an outage keeps the receipt however long it lasts, and the send is recorded in full when it ends", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("k1", { kind: "send", text: "once" }));
+  let over = false;
+  outage(h.ingest, "Comma ingest complete HTTP 503", () => over);
+  const bridge = h.start();
+  try {
+    for (let pass = 0; pass < 12; pass++) await bridge.flush();
+    expect(bridge.inFlight).toBe(1);
+    over = true;
+    await bridge.flush();
+    expect(completions(h.ingest)).toEqual([expect.objectContaining({ clientKey: "k1", status: "sent", result: expect.anything() })]);
+    expect(h.bb.sentTexts).toHaveLength(1);
+  } finally { bridge.stop(); log.mockRestore(); }
+});
+
+test("an outage that ends between two receipts never leaves a text that went out as unknown, whichever call it ends at", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (let endsAt = 1; endsAt <= 24; endsAt++) {
+      const h = harness();
+      await h.writer.refreshChats();
+      h.ingest.outboxRows.push(row("k1", { kind: "send", text: "once" }), row("file", { kind: "createFaceTimeLink" }));
+      let calls = 0;
+      outage(h.ingest, "Comma ingest HTTP 500", () => ++calls > endsAt);
+      const bridge = h.start();
+      try {
+        for (let pass = 0; pass < 30; pass++) await bridge.flush();
+        expect(completions(h.ingest).map((done) => [done.clientKey, done.status, "result" in done]), `ends at call ${endsAt}`).toEqual([["k1", "sent", true], ["file", "sent", true]]);
+        expect(h.bb.sentTexts.filter((text) => text.message === "once")).toHaveLength(1);
+      } finally { bridge.stop(); }
+    }
+  } finally { log.mockRestore(); }
+});
+
+test("why BlueBubbles refused a text is still recorded after an outage", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("k1", { kind: "send", text: "once" }));
+  let over = false;
+  outage(h.ingest, "Comma ingest complete HTTP 500", () => over);
+  const bridge = h.start({ handlers: { send: { execute: async () => { throw new Error("Not a phone number"); } } } });
+  try {
+    for (let pass = 0; pass < 12; pass++) await bridge.flush();
+    over = true;
+    await bridge.flush();
+    expect(completions(h.ingest)).toEqual([expect.objectContaining({ clientKey: "k1", status: "failed", error: "Not a phone number" })]);
+  } finally { bridge.stop(); log.mockRestore(); }
+});
+
+test("a command whose every receipt Convex refuses does not hold up the texts behind it", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("k1", { kind: "send", text: "first" }), row("k2", { kind: "send", text: "second" }));
+  refuseCompletions(h.ingest, "k1", "Comma ingest complete HTTP 500", () => true);
+  const bridge = h.start();
+  try {
+    for (let pass = 0; pass < 6; pass++) await bridge.flush();
+    expect(completions(h.ingest)).toEqual([expect.objectContaining({ clientKey: "k2", status: "sent" })]);
+    expect(h.bb.sentTexts.map((text) => text.message)).toEqual(["first", "second"]);
+  } finally { bridge.stop(); log.mockRestore(); }
+});
+
 test("a send completes while a slow AI command is still running on its own lane", async () => {
   const h = harness();
   await h.writer.refreshChats();
@@ -330,4 +488,38 @@ test("a send completes while a slow AI command is still running on its own lane"
     expect(new Set(claims)).toEqual(new Set(["imessage", "ai"]));
     expect(h.lanes().sort()).toEqual(["ai", "imessage"]);
   } finally { bridge.stop(); }
+});
+
+/** Waits for the lane's background drain, up to a quarter of a second. */
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 50 && !done(); i++) await Bun.sleep(5);
+}
+
+test("typing doesn't wait for the chat directory, so a text behind it goes out while startup holds the writer", async () => {
+  const h = harness();
+  const startup = deferred();
+  void h.writer.exclusive(() => startup.promise);
+  h.ingest.outboxRows.push(row("dots", { kind: "typing", active: false, expiresAt: 0 }), row("text", { kind: "send", text: "on my way" }));
+  const bridge = h.start();
+  try {
+    await until(() => completions(h.ingest).length === 2);
+    expect(completions(h.ingest).map((done) => [done.clientKey, done.status])).toEqual([["dots", "sent"], ["text", "sent"]]);
+  } finally { startup.resolve(); bridge.stop(); }
+});
+
+test("a read receipt waits for startup's chat directory, not for the rescan that follows it", async () => {
+  const h = harness();
+  const directory = deferred();
+  const rescan = deferred();
+  void h.writer.exclusive(async () => { await directory.promise; await h.writer.refreshChats(); await rescan.promise; });
+  h.ingest.outboxRows.push(row("read", { kind: "markRead" }), row("text", { kind: "send", text: "on my way" }));
+  const bridge = h.start();
+  try {
+    await Bun.sleep(20);
+    expect(h.bb.markReadCalls).toEqual([]);
+    directory.resolve();
+    await until(() => completions(h.ingest).length === 2);
+    expect(h.bb.markReadCalls).toEqual([CHAT]);
+    expect(completions(h.ingest).map((done) => [done.clientKey, done.status])).toEqual([["read", "sent"], ["text", "sent"]]);
+  } finally { directory.resolve(); rescan.resolve(); bridge.stop(); }
 });

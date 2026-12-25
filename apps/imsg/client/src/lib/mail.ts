@@ -48,14 +48,23 @@ export const EMAIL_SANDBOX = "allow-same-origin allow-popups allow-popups-to-esc
 const QUOTE_SELECTOR = ".comma-quote, .gmail_quote, .yahoo_quoted, blockquote";
 const ATTRIBUTION = /^On\b[\s\S]{1,300}wrote:$/;
 
+/** Whether someone answered inside Gmail's quote: writing between its lines splits the blockquote, and the answers sit beside the pieces. */
+function answered(quote: Element): boolean {
+  if (quote.tagName === "BLOCKQUOTE" || !quote.classList.contains("gmail_quote")) return false;
+  const parts = [...quote.childNodes];
+  const first = parts.findIndex((node) => node.nodeName === "BLOCKQUOTE");
+  return first >= 0 && parts.slice(first).some((node) => node.nodeName !== "BLOCKQUOTE" &&
+    !(node.nodeType === 1 && (node as Element).matches("[class*=gmail_signature]")) && !/^[\s-]*$/.test(node.textContent ?? ""));
+}
+
 /**
  * Folds each outermost quote in the email's document behind a "•••" toggle, as Gmail does, with the "On … wrote:" line
- * just before it. A forward, or a message that is nothing but quote, stays open. Runs in the reader on the sandboxed
+ * just before it. A forward, a message that is nothing but quote, or a quote with answers written in it stays open. Runs in the reader on the sandboxed
  * iframe's document, which holds no scripts; `<details>` toggles without one.
  */
 export function foldQuotes(doc: Document): number {
   const quotes = [...doc.querySelectorAll(QUOTE_SELECTOR)]
-    .filter((quote) => !quote.parentElement?.closest(QUOTE_SELECTOR) && !/^\s*-+\s*Forwarded message/i.test(quote.textContent ?? ""));
+    .filter((quote) => !quote.parentElement?.closest(QUOTE_SELECTOR) && !answered(quote) && !/^\s*-+\s*Forwarded message/i.test(quote.textContent ?? ""));
   const outside = quotes.reduce((text, quote) => text.replace(quote.textContent ?? "", ""), doc.body.textContent ?? "");
   if (!outside.trim()) return 0;
   for (const quote of quotes) {

@@ -30,6 +30,7 @@ import { INPUT_BORDER_W, INPUT_PADDING_H, MIRROR_INSET_H } from "@/lib/composer-
 import { uploadAndSendAttachment } from "@/lib/attachment-upload";
 import { setTyping as sendTyping } from "@/lib/presence-api";
 import { messagingCommandError } from "@/lib/messaging-api";
+import { UnknownCommandError } from "@/lib/command-results";
 import { sendWithSuggestionFeedback } from "@/lib/ai-api";
 import { getDraft, setDraft } from "@/lib/drafts";
 import { draftBubble, pendingSends, SendCancelledError } from "@/lib/pending-sends";
@@ -68,7 +69,7 @@ import { PersonAvatar } from "./avatar";
 import { OverlayShell } from "./overlay-shell";
 import { MorphSendButton, type SendStatus } from "./motion/morph-send-button";
 import { ScheduleEditor } from "./schedule-editor";
-import { scheduleOptions } from "@/lib/scheduled";
+import { scheduleOptions } from "@/lib/schedule-options";
 import { SuggestionAlternates, type SuggestionSource, useReplySuggestions } from "./suggestion-shelf";
 import { useSpring } from "@/constants/springs";
 
@@ -272,7 +273,7 @@ export function Composer({
   chat,
   isGroup,
   participants,
-  replyTo,
+  replyTo: threadReplyTo,
   editing,
   onClearReply,
   onClearEditing,
@@ -280,7 +281,7 @@ export function Composer({
   onOptimistic,
   onSettled,
   onWithdraw,
-  onSent,
+  onSent: _onSent,
   onSending,
   dropTargetRef,
   onDragActiveChange,
@@ -308,10 +309,24 @@ export function Composer({
       setText(editing.text);
       setSelection({ start: editing.text.length, end: editing.text.length });
       setMentions([]);
+    } else {
+      const saved = getDraft(conversationId);
+      setText(saved);
+      setSelection({ start: saved.length, end: saved.length });
+      setMentions([]);
     }
   }
   const textRef = useRef(text);
   textRef.current = text;
+  /** The target of a reply that did not go out whole, back with what is left of it. One chosen in the thread wins. */
+  const [returnedReplyTo, setReturnedReplyTo] = useState<Message | null>(null);
+  const replyTo = threadReplyTo ?? returnedReplyTo;
+  const clearReply = () => {
+    setReturnedReplyTo(null);
+    onClearReply();
+  };
+  /** The thread outlives this composer when the user opens another conversation in it. */
+  const leftRef = useRef(false);
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const pendingRef = useRef<PendingAttachment[]>([]);
   const suggestionAttribution = useRef<SuggestionAttribution | null>(null);
@@ -411,6 +426,8 @@ export function Composer({
   const typingIdle = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderRef = useRef(recorder);
+  recorderRef.current = recorder;
   const recorderState = useAudioRecorderState(recorder);
 
   const scheduleContactSearch = (nextQuery: string): void => {
@@ -447,11 +464,19 @@ export function Composer({
 
   useEffect(
     () => () => {
+      leftRef.current = true;
       for (const attachment of pendingRef.current) cleanupPendingAttachment(attachment);
       if (sentTimerRef.current) clearTimeout(sentTimerRef.current);
       if (typingIdle.current) clearTimeout(typingIdle.current);
       if (contactTimerRef.current) clearTimeout(contactTimerRef.current);
       contactSeqRef.current++;
+      if (recordStartedAt.current !== null) {
+        recordStartedAt.current = null;
+        const activeRecorder = recorderRef.current;
+        void activeRecorder.stop().then(() => {
+          if (Platform.OS === "web" && activeRecorder.uri?.startsWith("blob:")) URL.revokeObjectURL(activeRecorder.uri);
+        }).catch(() => undefined);
+      }
     },
     [],
   );
@@ -523,8 +548,9 @@ export function Composer({
   };
 
   const onChangeText = (value: string) => {
+    const previous = textRef.current;
     textRef.current = value;
-    setMentions((current) => reconcileMentionAnnotations(text, value, current));
+    setMentions((current) => reconcileMentionAnnotations(previous, value, current));
     setText(value);
     // Web: take the caret with the text, so the select event that follows finds it equal and skips a render.
     const node = Platform.OS === "web" ? (inputRef.current as unknown as HTMLTextAreaElement | null) : null;
@@ -608,10 +634,14 @@ export function Composer({
     // text message after them: BlueBubbles' attachment subject carries neither mention runs nor a reply target.
     if (staged.length > 0) {
       const attachments = staged;
-      const textApart = trimmed.length > 0 && (outgoingMentions.length > 0 || replyTo !== null);
+      const activeReplyTo = replyTo;
+      const textApart = trimmed.length > 0 && (outgoingMentions.length > 0 || activeReplyTo !== null);
       const caption = textApart ? undefined : trimmed || undefined;
       replacePending([]);
       clearText();
+      setDraft(conversationId, "");
+      // Let go of now, so what is written while the files upload is no reply, and the same message can be chosen again.
+      if (replyTo) clearReply();
       setBusy(true);
       // Confirm on touch-up, not on upload completion — Apple plays the whoosh
       // when you commit, and a confirmation that waits on the network reads as lag.
@@ -620,8 +650,9 @@ export function Composer({
       setStatus("sending");
       let sent = 0;
       let textSent = false;
+      const together = chat.route.platform === "slack" && attachments.every((a) => !a.contact);
       try {
-        if (chat.route.platform === "slack" && attachments.every((a) => !a.contact)) {
+        if (together) {
           await uploadAssetsTogether(attachments, caption);
           sent = attachments.length;
         } else {
@@ -631,33 +662,34 @@ export function Composer({
           }
         }
         if (textApart) {
-          const textMessage = await api.sendText(conversationId, {
-            text: trimmed,
-            replyToGuid: replyTo?.guid,
-            ...(outgoingMentions.length ? { mentions: outgoingMentions } : {}),
-          });
+          // pendingSends tracks its own bubble, retry, and failure toast (and works on Slack where sendText returns no message).
+          pendingSends.send({ ...chat, isGroup }, { text: trimmed, replyTo: activeReplyTo, mentions: outgoingMentions }).catch(() => undefined);
+          onSending();
           textSent = true;
-          onSent(
-            (textMessage.mentions ?? []).length > 0 || outgoingMentions.length === 0
-              ? textMessage
-              : { ...textMessage, mentions: outgoingMentions },
-          );
         }
-        setDraft(conversationId, "");
-        onClearReply();
         setStatus("sent");
         // No playSend() here — confirmation already fired on touch-up above.
       } catch (error) {
         setStatus("idle");
         hapticFailure();
+        // A file may have gone even though nothing confirmed it. It stays out, with its caption: sent again, it could arrive twice.
+        if (error instanceof UnknownCommandError) sent += together ? attachments.length : 1;
         // What did not go out comes back: the files still to send, and the text unless it already went.
         stage(attachments.slice(sent));
         const textLeft = (caption !== undefined && sent === 0) || (textApart && !textSent);
-        if (textLeft && textRef.current.trim().length === 0) {
+        const wordsBack = textLeft && textRef.current.trim().length === 0;
+        if (wordsBack) {
           textRef.current = trimmed;
           setText(trimmed);
           setMentions(outgoing.mentions);
           setSelection({ start: trimmed.length, end: trimmed.length });
+        }
+        if (textLeft && !getDraft(conversationId)) setDraft(conversationId, trimmed);
+        // Its target comes back with it. One already here, chosen meanwhile or brought back by another reply that failed,
+        // gives way only when these words are in the field.
+        if (activeReplyTo && !leftRef.current && (textLeft || sent < attachments.length)) {
+          if (wordsBack) onClearReply();
+          setReturnedReplyTo((current) => wordsBack || !current ? activeReplyTo : current);
         }
         showToast(messagingCommandError(error, `Couldn't send the attachment. ${checkExecutor}`));
       } finally {
@@ -671,7 +703,7 @@ export function Composer({
     const landed = pendingSends.send({ ...chat, isGroup }, { text: trimmed, replyTo, mentions: outgoingMentions });
     clearText();
     setDraft(conversationId, "");
-    onClearReply();
+    if (replyTo) clearReply();
     onSending();
     playSend();
     hapticSend();
@@ -823,7 +855,8 @@ export function Composer({
       }
       const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       const url = appleMapsLocationUrl(location.coords.latitude, location.coords.longitude);
-      const next = text.trim().length > 0 ? `${text.trimEnd()}
+      const current = textRef.current;
+      const next = current.trim().length > 0 ? `${current.trimEnd()}
 ${url}` : url;
       onChangeText(next);
       setSelection({ start: next.length, end: next.length });
@@ -922,28 +955,35 @@ ${url}` : url;
   // Native: hold to record, release sends, slide off cancels. Web: a click
   // toggles recording on, then explicit Send / Cancel buttons (or Esc) end it.
   const recordStartedAt = useRef<number | null>(null);
+  const startingRecording = useRef(false);
   const micHeld = useRef(false);
 
   const startRecording = async () => {
-    if (recordStartedAt.current !== null) return;
+    if (recordStartedAt.current !== null || startingRecording.current) return;
     const voice = can("voiceMemo");
     if (voice && !voice.ok) {
       showToast(voice.reason);
       return;
     }
+    startingRecording.current = true;
     try {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
+      // Leaving stops a take under way; one still starting has to notice for itself, or the microphone stays on.
+      if (leftRef.current) return;
       if (!perm.granted) {
         showToast("Microphone access is off. Allow it in Settings.");
         return;
       }
       await recorder.prepareToRecordAsync();
+      if (leftRef.current) return;
       recorder.record();
       recordStartedAt.current = Date.now();
       // The hold ended while the permission prompt or prepare was in flight.
       if (Platform.OS !== "web" && !micHeld.current) void finishRecording("cancel");
     } catch {
-      showToast("Couldn't start recording. Check microphone access.");
+      if (!leftRef.current) showToast("Couldn't start recording. Check microphone access.");
+    } finally {
+      startingRecording.current = false;
     }
   };
 
@@ -962,19 +1002,27 @@ ${url}` : url;
       hapticSend();
     }
     let uri: string | null = null;
+    const revokeVoice = (target: string | null) => {
+      if (Platform.OS === "web" && target?.startsWith("blob:")) URL.revokeObjectURL(target);
+    };
     try {
       await recorder.stop();
       uri = recorder.uri;
-      if (!temp) return;
+      if (!temp) {
+        revokeVoice(uri);
+        return;
+      }
       if (!uri) throw new Error("The recorder produced no file");
       onOptimistic({ ...temp, attachments: temp.attachments.map((attachment) => ({ ...attachment, originalUrl: uri })) });
       settleAttachment(temp.guid, await uploadAndSendAttachment(conversationId, {
         uri, filename, mimeType: "audio/mp4", isAudioMessage: true,
       }));
+      revokeVoice(uri);
     } catch (error) {
       if (temp) {
         onWithdraw(temp.guid);
-        if (uri) stage([{ uri, name: filename, mime: "audio/mp4", isImage: false, voice: true, cleanup: Platform.OS === "web" ? "object-url" : null }]);
+        if (uri && error instanceof UnknownCommandError) revokeVoice(uri);
+        else if (uri) stage([{ uri, name: filename, mime: "audio/mp4", isImage: false, voice: true, cleanup: Platform.OS === "web" ? "object-url" : null }]);
       }
       hapticFailure();
       showToast(messagingCommandError(error, `Couldn't send the voice message. ${checkExecutor}`));
@@ -1021,7 +1069,7 @@ ${url}` : url;
           });
           clearText();
           setDraft(conversationId, "");
-          onClearReply();
+          if (replyTo) clearReply();
           showToast(`Scheduled ${option.label.toLowerCase()}`);
         },
       })),
@@ -1276,7 +1324,7 @@ ${url}` : url;
           setCustomScheduleOpen(false);
           clearText();
           setDraft(conversationId, "");
-          onClearReply();
+          if (replyTo) clearReply();
           showToast("Message scheduled");
           void scheduleLater(sendAt).catch((error: unknown) => {
             textRef.current = restore.text;
@@ -1312,7 +1360,7 @@ ${url}` : url;
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Clear reply"
-            onPress={onClearReply}
+            onPress={clearReply}
             hitSlop={8}
             style={({ hovered, pressed }) => [styles.bannerClear, hovered && !pressed && { backgroundColor: theme.backgroundSelected }, pressed && { backgroundColor: theme.backgroundSelected, opacity: HOVER_DIM }]}
           >

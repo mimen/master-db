@@ -12,7 +12,7 @@ import { normalizeModules } from "../test-utils.vitest";
 import { expandFlags } from "./conversationView";
 import { sealCredentials } from "./credentials";
 import { eventCallback, FakeSlack, MILAD, signedEvent, stubSlackEnv, TEAM, TOKEN } from "./fakeSlack.vitest";
-import { parseSlackPayload, parseSlackUser, slackRef } from "./slackEvents";
+import { parseSlackMessage, parseSlackPayload, parseSlackUser, slackRef } from "./slackEvents";
 import { isSlackFileUrl } from "./slackFiles";
 
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
@@ -167,6 +167,20 @@ describe("the Events webhook", () => {
     await settle(t);
     expect((await messages(t))[0]).toMatchObject({ text: "see you at 6", edited: true });
     await post(t, eventCallback("Ev3", { type: "message", subtype: "message_deleted", channel: "D1", channel_type: "im", deleted_ts: ts }));
+    await settle(t);
+    expect((await messages(t))[0]).toMatchObject({ retracted: true, text: "" });
+  });
+
+  test("deleting a thread root via message_changed tombstone retracts the message", async () => {
+    const { t } = await connected();
+    const ts = ago(5);
+    await post(t, eventCallback("EvRoot1", { type: "message", channel: "D1", channel_type: "im", user: SAM, text: "root with replies", ts }));
+    await settle(t);
+    expect((await messages(t))[0]).toMatchObject({ text: "root with replies", retracted: false });
+    await post(t, eventCallback("EvRootTomb", {
+      type: "message", subtype: "message_changed", channel: "D1", channel_type: "im",
+      message: { type: "message", subtype: "tombstone", text: "This message was deleted.", ts, thread_ts: ts },
+    }));
     await settle(t);
     expect((await messages(t))[0]).toMatchObject({ retracted: true, text: "" });
   });
@@ -598,6 +612,25 @@ describe("files", () => {
     expect(await t.run((ctx) => ctx.db.system.query("_storage").collect())).toEqual([]);
   });
 
+  test("a file waits out a rate limit however long it lasts, and still lands", async () => {
+    const { t, as } = await connected();
+    slack.channel({ id: "D1", type: "im", user: SAM });
+    const ts = ago(1);
+    const flyer = slack.file("F1", "flyer.png", "image/png", 2048);
+    let refused = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === flyer.url_private && refused < 15) {
+        refused++;
+        return new Response(null, { status: 429, headers: { "Retry-After": "30" } });
+      }
+      return await slack.fetch(input, init);
+    });
+    await post(t, eventCallback("Ev1", messageEvent("D1", "im", { subtype: "file_share", user: SAM, text: "", ts, files: [flyer] })));
+    await settle(t);
+    expect(refused).toBe(15);
+    expect(await as.query(api.comma.media.attachmentMedia, { guid: `D1:${ts}:F1` })).toMatchObject({ originalUrl: expect.any(String) });
+  });
+
   test("an image lands inline from storage, read with the token, and the lightbox finds it by its guid", async () => {
     const { t, as } = await connected();
     slack.channel({ id: "D1", type: "im", user: SAM });
@@ -737,6 +770,120 @@ describe("the backstop cron", () => {
     const state = await t.run((ctx) => ctx.db.query("comma_sync_state").withIndex("by_account_key", (q) => q.eq("accountId", accountId as Id<"comma_accounts">).eq("key", "slack:backstop")).unique());
     expect(state?.lastReconcileAt).toBeGreaterThan(0);
   });
+
+  test("discovers a brand-new DM whose webhook missed, follows active thread replies, and skips unfollowed channels", async () => {
+    const { t } = await connected();
+    // Existing followed DM with an active thread reply, plus an unfollowed channel, plus a brand-new DM never seen by webhook.
+    const rootTs = ago(15);
+    const dm1 = slack.channel({ id: "D1", type: "im", user: SAM });
+    dm1.messages.push({ ts: rootTs, user: SAM, text: "root", reply_count: 1, latest_reply: ago(2) } as never);
+    await post(t, eventCallback("EvInit", messageEvent("D1", "im", { ts: rootTs, user: SAM, text: "root" })));
+    await settle(t);
+    // Add a thread reply missed by webhook
+    dm1.messages.push({ ts: ago(2), user: SAM, text: "missed reply", thread_ts: rootTs });
+    // Brand-new DM never seen by webhook
+    const dmNew = slack.channel({ id: "D_NEW", type: "im", user: DANA });
+    dmNew.messages.push({ ts: ago(3), user: DANA, text: "brand new dm" });
+    // Unfollowed channel stored in Comma
+    const unfollowed = slack.channel({ id: "C_UNF", type: "channel", name: "noisy" });
+    unfollowed.messages.push({ ts: ago(1), user: SAM, text: "should stay ignored" });
+    await t.run(async (ctx) => {
+      const account = (await ctx.db.query("comma_accounts").collect())[0]!;
+      await ctx.db.insert("comma_conversations", {
+        platform: "slack", accountId: account._id, conversationKey: "channel:C_UNF", displayName: "#noisy", rawDisplayName: "#noisy",
+        kind: "channel", isGroup: true, participants: [], isSpam: false, hasGroupPhoto: false,
+        lastMessageAt: Date.now() - 60_000, updatedAt: Date.now() - 60_000, slack: { channel: "C_UNF" },
+      });
+    });
+
+    await t.action(internal.comma.slackSync.backstop, {});
+    const texts = (await messages(t)).map((m) => m.text);
+    expect(texts).toContain("brand new dm");
+    expect(texts).toContain("missed reply");
+    expect(texts).not.toContain("should stay ignored");
+  });
+
+  test("does not advance lastReconcileAt when Slack returns a transient 5xx during backstop", async () => {
+    const { t, accountId } = await connected();
+    const dm = slack.channel({ id: "D1", type: "im", user: SAM });
+    dm.messages.push({ ts: ago(20), user: SAM, text: "first" });
+    await post(t, eventCallback("EvOld", messageEvent("D1", "im", dm.messages[0]!)));
+    await settle(t);
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (String(input).includes("conversations.history")) return new Response("error", { status: 503 });
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    await expect(t.action(internal.comma.slackSync.backstop, {})).rejects.toThrow("http_503");
+    const state = await t.run((ctx) => ctx.db.query("comma_sync_state").withIndex("by_account_key", (q) => q.eq("accountId", accountId as Id<"comma_accounts">).eq("key", "slack:backstop")).unique());
+    expect(state?.lastReconcileAt).toBeUndefined();
+  });
+
+  test("defers delete and reaction events that arrive before their target message is stored", async () => {
+    const { t, accountId } = await connected();
+    slack.channel({ id: "D1", type: "im", user: SAM });
+    const ts = ago(1);
+    // Delete and reaction arrive BEFORE the message exists in Comma.
+    await post(t, eventCallback("EvReactEarly", { type: "reaction_added", user: SAM, reaction: "+1", item: { type: "message", channel: "D1", ts }, event_ts: ago(0) }));
+    await post(t, eventCallback("EvDelEarly", { type: "message", subtype: "message_deleted", channel: "D1", deleted_ts: ts }));
+    // Now the message lands.
+    await t.mutation(internal.comma.slackSync.ingestBatch, {
+      accountId, users: [{ id: SAM, name: "Sam Lee" }],
+      conversations: [{ ref: { type: "im", channel: "D1" }, members: [SAM], messages: [{ ts, user: SAM, text: "soon deleted" }] }],
+    });
+    await settle(t);
+    const [msg] = await messages(t);
+    expect(msg?.retracted).toBe(true);
+    const reactions = await t.run((ctx) => ctx.db.query("comma_reactions").collect());
+    expect(reactions.map((r) => r.emoji)).toContain("👍");
+  });
+
+  test("parseSlackMessage preserves shared message text inside attachments", () => {
+    const parsed = parseSlackMessage({
+      ts: "100.1", user: SAM, text: "",
+      attachments: [{ text: "Quoted message body" }, { fallback: "Fallback line" }],
+    });
+    expect(parsed?.text).toBe("Quoted message body\n\nFallback line");
+  });
+
+  test("a message forwarded with a comment keeps the comment and the forwarded words, not the previews beside them", () => {
+    const parsed = parseSlackMessage({
+      ts: "100.1", user: SAM, text: "see this <https://news.test/a>",
+      attachments: [
+        { is_share: true, is_msg_unfurl: true, text: "Load-in moved to 3pm" },
+        { is_msg_unfurl: true, text: "A message somebody linked" }, { from_url: "https://news.test/a", text: "A long article description." },
+      ],
+    });
+    expect(parsed?.text).toBe("see this <https://news.test/a>\n\nLoad-in moved to 3pm");
+  });
+
+  test("a link preview is never stored as something the sender typed", () => {
+    const parsed = parseSlackMessage({
+      ts: "100.1", user: SAM, text: "look <https://news.test/a>",
+      attachments: [{ from_url: "https://news.test/a", title: "An article", text: "A long article description.", fallback: "An article" }],
+    });
+    expect(parsed?.text).toBe("look <https://news.test/a>");
+  });
+
+  test("backfill retries a transient network error instead of stopping permanently", async () => {
+    const { t, accountId } = await connected();
+    slack.channel({ id: "D1", type: "im", user: SAM, messages: [{ ts: ago(5), user: SAM, text: "recovered" }] });
+    let failedOnce = false;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (!failedOnce && String(input).includes("conversations.history")) {
+        failedOnce = true;
+        throw new Error("socket reset");
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    await t.mutation(internal.comma.slackSync.startBackfill, { accountId });
+    await settle(t);
+    expect(failedOnce).toBe(true);
+    expect((await messages(t)).map((m) => m.text)).toContain("recovered");
+  });
 });
 
 describe("slackRef", () => {
@@ -785,5 +932,22 @@ describe("a Slack conversation on the per-conversation reads", () => {
       .toMatchObject({ guid: conversation!._id, isGroup: false, participants: [{ address: `slack:${SAM}`, name: "Sam Lee" }] });
     expect(await t.mutation(internal.comma.agentContext.aiThread, { conversationId: conversation!._id }))
       .toMatchObject({ route: { platform: "slack", channel: "D1" }, messages: [{ text: "hi", chatGuid: "" }] });
+  });
+
+  test("a DM thread with only Milad's reply inherits the parent DM's participants", async () => {
+    const { t, accountId } = await connected();
+    slack.channel({ id: "D1", type: "im", user: SAM });
+    const rootTs = ago(2);
+    const replyTs = ago(1);
+    await t.mutation(internal.comma.slackSync.ingestBatch, {
+      accountId,
+      users: [],
+      conversations: [
+        { ref: { type: "im", channel: "D1" }, members: [SAM], messages: [{ ts: rootTs, user: SAM, text: "hello" }] },
+        { ref: { type: "thread", channel: "D1", threadTs: rootTs }, messages: [{ ts: replyTs, threadTs: rootTs, user: MILAD, text: "just me replying" }] },
+      ],
+    });
+    const thread = (await conversations(t)).find((row) => row.conversationKey === `th:D1:${rootTs}`);
+    expect(thread?.participants).toEqual([{ address: `slack:${SAM}`, name: null }]);
   });
 });

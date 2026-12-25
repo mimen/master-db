@@ -84,6 +84,11 @@ describe("a send settles into the optimistic row it started as", () => {
     const inbound = message("in-1", "on my way", 5_100, { isFromMe: false });
     expect(rows(upsertMessage([temp], inbound))).toEqual([["in-1", "in-1", false], ["temp-1", "temp-1", true]]);
   });
+
+  test("two offline sends with identical text stay as two separate pending bubbles", () => {
+    const second = message("temp-2", "on my way", 5_100, { sendState: "queued", clientKey: "temp-2" });
+    expect(rows(upsertMessage([temp], second))).toEqual([["temp-1", "temp-1", true], ["temp-2", "temp-2", true]]);
+  });
 });
 
 describe("a burst of sends in an anchored window", () => {
@@ -156,6 +161,12 @@ describe("reconcile after an event-stream gap", () => {
 
   test("drops a retracted message", () => {
     expect(rows(reconcileWindow([older, sent], [older, { ...sent, retracted: true }]))).toEqual([["m-1", "m-1", false]]);
+  });
+
+  test("preserves a same-millisecond twin at the oldest edge of a refetched page", () => {
+    const twinA = message("m-edge-a", "first", 1_000, { isFromMe: false });
+    const twinB = message("m-edge-b", "second", 1_000, { isFromMe: false });
+    expect(reconcileWindow([twinA, twinB, sent], [twinB, sent]).map((m) => m.guid)).toEqual(["m-edge-a", "m-edge-b", "real-1"]);
   });
 });
 

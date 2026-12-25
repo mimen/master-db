@@ -262,7 +262,8 @@ describe("replySuggestions", () => {
       expect(result.value.noReply).toBe(false);
       expect(result.value.suggestions).toEqual([]);
     }
-    expect(db.getSuggestionCache("chat-1", "terra")).toBeNull();
+    // Stored: an empty shelf is no longer published to Convex, so this is all that stops every open asking the model again.
+    expect(db.getSuggestionCache("chat-1", "terra")?.anchor_guid).toBe("m1");
   });
 
   test("a detected event carries the counterparty's contact email", async () => {
@@ -370,6 +371,32 @@ describe("identify", () => {
     expect(prompts[0]).toContain("Sam Ortiz");
     expect(await makeService({ participants: [] }).service.identify(CHAT_1)).toEqual({ ok: false, error: "no participant address" });
   });
+
+  test("rejects malformed identify JSON instead of accepting invalid confidence values", async () => {
+    const { service } = makeService({
+      messages: [makeMessage({ text: "hey" })],
+      reply: '{"name": "Alex", "confidence": "maybe", "reasoning": "guessed"}',
+    });
+    const result = await service.identify(CHAT_1);
+    expect(result.ok).toBe(false);
+  });
+
+  test("a model refusal does not trip global model cooldown", async () => {
+    const { service } = makeService({ messages: [makeMessage({ guid: "m1", text: "hey" })] });
+    const gateway = (service as unknown as { deps: { gateway: Gateway } }).deps.gateway;
+    let calls = 0;
+    (gateway as unknown as { completeStructured: unknown }).completeStructured = async () => {
+      calls++;
+      return calls === 1
+        ? { ok: false, error: { kind: "refusal", message: "refused", status: null, retryAfterMs: null } }
+        : { ok: true, value: suggestionSet("on it") };
+    };
+    const first = await service.replySuggestions(CHAT_1, true, "opus");
+    const second = await service.replySuggestions(CHAT_2, true, "opus");
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (second.ok) expect(second.value.servedModel).toBe("opus");
+  });
 });
 
 describe("Convex suggestion commands", () => {
@@ -387,6 +414,28 @@ describe("Convex suggestion commands", () => {
     await service.replySuggestions(CHAT_1, true, "opus");
     expect(generations).toBe(3);
     expect(db.getSuggestionCache("chat-1", "terra")).toEqual(terra);
+  });
+
+  test("a thread whose suggestions were all rejected asks the model again only on a manual refresh", async () => {
+    let generations = 0;
+    const rejected = { noReply: false, suggestions: [] };
+    const { service } = makeService({ messages: [makeMessage({ text: "when works?" })], structured: rejected, onGenerate: () => { generations++; } });
+    for (let open = 0; open < 3; open++) {
+      expect(await service.replySuggestions(CHAT_1, false, "opus")).toMatchObject({ ok: true, value: { suggestions: [], noReply: false, stale: false } });
+    }
+    // The first attempt and its one repair.
+    expect(generations).toBe(2);
+    await service.replySuggestions(CHAT_1, true, "opus");
+    expect(generations).toBe(4);
+  });
+
+  test("a manual refresh whose sets are rejected keeps the suggestions already stored", async () => {
+    const db = new OverlayDb(":memory:");
+    const messages = [makeMessage({ text: "when works?" })];
+    await makeService({ messages, db }).service.replySuggestions(CHAT_1, false, "opus");
+    const { service } = makeService({ messages, db, structured: { noReply: false, suggestions: [] } });
+    expect(await service.replySuggestions(CHAT_1, true, "opus")).toMatchObject({ ok: true, value: { suggestions: [] } });
+    expect(await service.replySuggestions(CHAT_1, false, "opus")).toMatchObject({ ok: true, value: { suggestions: [{ text: "what time works?" }] } });
   });
 
   test("returns stale and skips caching when the anchor changes during generation", async () => {

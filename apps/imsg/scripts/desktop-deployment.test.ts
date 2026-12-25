@@ -270,6 +270,7 @@ describeMac("desktop shell staging", () => {
       COMMA_APP: app,
       COMMA_STAGER_LOCK: join(root, "stager.lock"),
       COMMA_STAGER_LOG: join(root, "stager.log"),
+      COMMA_ACTIVATION_STATE: join(root, "activation.json"),
     });
 
     expect(result.status, result.stderr).toBe(0);
@@ -286,6 +287,7 @@ describeMac("desktop shell staging", () => {
       COMMA_APP: app,
       COMMA_STAGER_LOCK: join(root, "stager.lock"),
       COMMA_STAGER_LOG: join(root, "stager.log"),
+      COMMA_ACTIVATION_STATE: join(root, "activation.json"),
     });
     expect(afterActivation.status, afterActivation.stderr).toBe(0);
     expect(await Bun.file(`${app}.staged`).exists()).toBe(false);
@@ -405,6 +407,55 @@ describeMac("desktop shell staging", () => {
       previousSha: oldSha,
     });
     expect(readFileSync(join(root, "notifications.log"), "utf8")).toContain("Comma update rolled back");
+  });
+
+  test("says so when the last update and its rollback both failed, until an update is installed", () => {
+    const root = scratch();
+    const bin = makeFakeTools(root);
+    const failedSha = "a".repeat(40);
+    const releaseSha = "b".repeat(40);
+    const app = join(root, "Comma.app");
+    const sourceApp = join(root, "artifact/Comma.app");
+    const archive = join(root, `Comma-${releaseSha}.app.zip`);
+    const manifest = join(root, "release.json");
+    const activationState = join(root, "activation.json");
+    makeApp(app, "c".repeat(40));
+    makeApp(sourceApp, releaseSha);
+    expect(run(["ditto", "-c", "-k", "--keepParent", sourceApp, archive]).status).toBe(0);
+    const release = (sha: string) => writeFileSync(manifest, JSON.stringify({
+      sourceSha: sha,
+      sha256: run(["shasum", "-a", "256", archive]).stdout.split(" ")[0],
+      size: readFileSync(archive).byteLength,
+      builtAt: "2026-08-22T12:00:00Z",
+      semver: "0.1.0",
+      bundleId: "com.milad.imsg.desktop",
+      artifactUrl: `file://${join(root, `Comma-${sha}.app.zip`)}`,
+    }));
+    writeFileSync(activationState, JSON.stringify({ status: "rollback-failed", sourceSha: failedSha, detail: "both failed", updatedAt: "2026-08-22T12:01:00Z" }));
+    const stage = () => run(["/bin/bash", stager], undefined, {
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      COMMA_RELEASE_URL: `file://${manifest}`,
+      COMMA_ALLOW_INSECURE_URL: "1",
+      COMMA_APP: app,
+      COMMA_STAGER_LOCK: join(root, "stager.lock"),
+      COMMA_STAGER_LOG: join(root, "stager.log"),
+      COMMA_ACTIVATION_STATE: activationState,
+    });
+
+    release(failedSha);
+    const rejected = stage();
+    expect([rejected.status, existsSync(`${app}.staged`)], rejected.stderr).toEqual([75, false]);
+    expect(rejected.stdout).toContain("Comma is not updating");
+    expect(rejected.stdout).toContain("Do not run it from a session");
+    release(releaseSha);
+    // The run that stages the new shell, and every run while it waits.
+    for (let round = 0; round < 2; round++) {
+      const waiting = stage();
+      expect([waiting.status, sourceSha(`${app}.staged`)], waiting.stderr).toEqual([75, releaseSha]);
+    }
+    rmSync(app, { recursive: true });
+    renameSync(`${app}.staged`, app);
+    expect(stage().status).toBe(0);
   });
 
   test("does not re-stage a rejected shell until the Mini current SHA advances", () => {
@@ -824,6 +875,7 @@ describeMac("real macOS temporary Applications activation and rollback", () => {
     return pids;
   }
 
+  // Three real launches and their settle times took 21s on a busy Mac.
   test("activates a new signed arm64 app via a symlinked Applications folder and rolls it back cleanly with real open/ps/codesign", async () => {
     const root = scratch();
     const realApps = join(root, "real-apps");
@@ -952,5 +1004,5 @@ describeMac("real macOS temporary Applications activation and rollback", () => {
         run([lsregister, "-u", `${appReal}.staged`]);
       }
     }
-  });
+  }, 60_000);
 });

@@ -27,6 +27,8 @@ export async function googleApi<T>(url: string, { token, method = "GET", form, j
       ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : json !== undefined ? { "Content-Type": "application/json" } : raw ? { "Content-Type": raw.contentType } : {}),
     },
     ...(form ? { body: new URLSearchParams(form) } : json !== undefined ? { body: JSON.stringify(json) } : raw ? { body: raw.body } : {}),
+    // An upload carries up to 25 MB, and giving up on one Gmail then takes leaves a send nobody can vouch for.
+    signal: AbortSignal.timeout(raw ? 120_000 : 30_000),
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string | { status?: string; errors?: { reason?: string }[] } } | null;

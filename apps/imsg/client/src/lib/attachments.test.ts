@@ -24,6 +24,7 @@ describe("browser attachment staging", () => {
         mime: "image/png",
         isImage: true,
         cleanup: "object-url",
+        size: 5,
       },
       {
         uri: "blob:notes.pdf",
@@ -31,6 +32,7 @@ describe("browser attachment staging", () => {
         mime: "application/pdf",
         isImage: false,
         cleanup: "object-url",
+        size: 5,
       },
     ]);
   });

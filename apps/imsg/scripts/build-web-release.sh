@@ -35,6 +35,7 @@ EXPO_PUBLIC_IMSG_WEB_SHA="$SOURCE_SHA" \
 BUILD_PID=$!
 
 DONE=0
+LAST_SIG=""
 for _ in $(seq 1 72); do
   if ! kill -0 "$BUILD_PID" 2>/dev/null; then
     wait "$BUILD_PID" || { cat "$BUILD_LOG"; fail "Expo export failed"; }
@@ -42,19 +43,36 @@ for _ in $(seq 1 72); do
     DONE=1
     break
   fi
-  if [ -f "$STAGING_DIR/index.html" ] && compgen -G "$STAGING_DIR/_expo/static/js/web/*.js" >/dev/null; then
-    DONE=1
-    break
+  if [ -f "$STAGING_DIR/index.html" ] \
+    && compgen -G "$STAGING_DIR/_expo/static/js/web/entry-*.js" >/dev/null \
+    && /usr/bin/grep -F "Exported:" "$BUILD_LOG" >/dev/null 2>&1; then
+    CUR_SIG="$(find "$STAGING_DIR" -type f -exec stat -f '%z %m %N' {} + 2>/dev/null | LC_ALL=C sort || find "$STAGING_DIR" -type f -printf '%s %T@ %p\n' 2>/dev/null | LC_ALL=C sort)"
+    if [ -n "$LAST_SIG" ] && [ "$CUR_SIG" = "$LAST_SIG" ]; then
+      DONE=1
+      break
+    fi
+    LAST_SIG="$CUR_SIG"
   fi
   sleep 5
 done
 
-sleep 2
-if [ -n "$BUILD_PID" ] && kill -0 "$BUILD_PID" 2>/dev/null; then
-  printf 'Expo export completed its files; stopping the hung exporter\n'
-  kill "$BUILD_PID" 2>/dev/null || true
-  wait "$BUILD_PID" 2>/dev/null || true
-  BUILD_PID=""
+if [ -n "$BUILD_PID" ]; then
+  if ! kill -0 "$BUILD_PID" 2>/dev/null; then
+    wait "$BUILD_PID" || { cat "$BUILD_LOG"; fail "Expo export failed"; }
+    BUILD_PID=""
+    DONE=1
+  elif [ "$DONE" -eq 1 ]; then
+    printf 'Expo export completed its files; stopping the hung exporter\n'
+    pkill -TERM -P "$BUILD_PID" 2>/dev/null || true
+    kill "$BUILD_PID" 2>/dev/null || true
+    wait "$BUILD_PID" 2>/dev/null || true
+    BUILD_PID=""
+  else
+    pkill -TERM -P "$BUILD_PID" 2>/dev/null || true
+    kill "$BUILD_PID" 2>/dev/null || true
+    wait "$BUILD_PID" 2>/dev/null || true
+    BUILD_PID=""
+  fi
 fi
 [ "$DONE" -eq 1 ] || { cat "$BUILD_LOG"; fail "Expo export did not finish in time"; }
 

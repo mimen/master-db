@@ -1,7 +1,9 @@
 import { convexTest, type TestConvex } from "convex-test";
 import { beforeEach, describe, expect, test } from "vitest";
 
+import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
+import { personForAddress } from "../comma/personLookup";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
 
@@ -555,5 +557,89 @@ describe("renamePerson", () => {
     await expect(
       t.mutation(renamePersonRef, { key: TEST_KEY, personId, display_name: "X" }),
     ).rejects.toThrow("Person not found");
+  });
+
+  test("partial first_name update preserves existing last_name, org-only edit does not lock display_name, and tombstones are rejected", async () => {
+    const t = convexTest(schema, modules);
+    const now = new Date().toISOString();
+    const personId = await t.run((ctx) =>
+      ctx.db.insert("people", {
+        display_name: "Chase Petersen",
+        first_name: "Chase",
+        last_name: "Petersen",
+        normalized_phones: [],
+        normalized_emails: [],
+        identity_count: 0,
+        message_count: 0,
+        is_self: false,
+        auto_clustered: false,
+        created_at: now,
+        updated_at: now,
+      }),
+    );
+
+    await t.mutation(renamePersonRef, { key: TEST_KEY, personId, organization: "AUF" });
+    let person = await t.run((ctx) => ctx.db.get(personId));
+    expect(person?.organization).toBe("AUF");
+    expect(person?.display_name_locked).toBeFalsy();
+
+    await t.mutation(renamePersonRef, { key: TEST_KEY, personId, first_name: "Charles" });
+    person = await t.run((ctx) => ctx.db.get(personId));
+    expect(person?.display_name).toBe("Charles Petersen");
+    expect(person?.display_name_locked).toBe(true);
+
+    const keep = await seedPerson(t);
+    await t.run((ctx) => ctx.db.patch(personId, { merged_into: keep }));
+    await expect(t.mutation(renamePersonRef, { key: TEST_KEY, personId, display_name: "X" })).rejects.toThrow("Person not found");
+    await expect(
+      t.mutation(api.identity.mutations.setPrimaryHandle, { key: TEST_KEY, personId, handle: "+16195551234" }),
+    ).rejects.toThrow("Person not found");
+  });
+
+  test("normalizes digit-heavy emails, Slack IDs, and service suffixes without phone corruption, rejects blank handles and bad Airtable IDs", async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(createPersonRef, { key: TEST_KEY, handle: "   " })).rejects.toThrow("Enter a phone number or email");
+    await expect(
+      t.mutation(addPersonFromAirtableRef, { key: TEST_KEY, record_id: "bad-id", phone: "+16195551234" }),
+    ).rejects.toThrow("Invalid Airtable record id");
+
+    const vtext = await t.mutation(createPersonRef, { key: TEST_KEY, handle: "5551234567@vtext.com", display_name: "Gateway" });
+    const vtextPerson = await t.run((ctx) => ctx.db.get(vtext.personId));
+    expect(vtextPerson?.normalized_emails).toEqual(["5551234567@vtext.com"]);
+    expect(vtextPerson?.normalized_phones).toEqual([]);
+
+    const slack = await t.mutation(createPersonRef, { key: TEST_KEY, handle: "slack:U0123456789", display_name: "Slack User" });
+    const slackRows = await t.run((ctx) =>
+      ctx.db.query("identities").withIndex("by_person", (q) => q.eq("person_id", slack.personId)).collect(),
+    );
+    expect(slackRows).toMatchObject([{ kind: "slack", normalized: "slack:U0123456789" }]);
+
+    await t.mutation(api.identity.mutations.addHandle, {
+      key: TEST_KEY,
+      personId: vtext.personId,
+      handle: "alice@example.com (imessage)",
+    });
+    const updated = await t.run((ctx) => ctx.db.get(vtext.personId));
+    expect(updated?.normalized_emails).toContain("alice@example.com");
+    await expect(
+      t.mutation(api.identity.mutations.addHandle, { key: TEST_KEY, personId: vtext.personId, handle: "slack:U0123456789" }),
+    ).rejects.toThrow("Enter a phone number or email");
+    await expect(t.mutation(createPersonRef, { key: TEST_KEY, handle: "not-a-handle" })).rejects.toThrow("Enter a phone number or email");
+    await expect(t.mutation(createPersonRef, { key: TEST_KEY, handle: "slack:" })).rejects.toThrow("Enter a phone number or email");
+  });
+
+  test.each(["72975", "VERIZON", "urn:biz:1b2c3d4e-0000", "5551234"])("a contact can be saved for %s once Comma holds a conversation with it", async (address) => {
+    const t = convexTest(schema, modules);
+    const save = () => t.mutation(createPersonRef, { key: TEST_KEY, handle: address, display_name: "Bank codes" });
+    await expect(save()).rejects.toThrow("Enter a phone number or email");
+    await t.run(async (ctx) => {
+      const accountId = await ctx.db.insert("comma_accounts", { platform: "imessage", externalId: "mini", label: "Messages", selfHandles: [], health: "ok", createdAt: 1 });
+      await ctx.db.insert("comma_conversations", { platform: "imessage", accountId, conversationKey: `dm:${address.toLowerCase()}`, kind: "dm", isGroup: false,
+        primaryChatGuid: `SMS;-;${address}`, chatGuids: [`SMS;-;${address}`], displayName: address, rawDisplayName: "", participants: [{ address, name: null }], isSpam: false, lastMessageAt: 1, updatedAt: 1 });
+    });
+    const saved = await save();
+    expect(saved.created).toBe(true);
+    expect((await t.run((ctx) => personForAddress(ctx, address)))?._id).toBe(saved.personId);
+    expect(await save()).toEqual({ created: false, personId: saved.personId });
   });
 });

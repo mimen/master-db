@@ -10,7 +10,14 @@ import { type MessageCommand, SessionsCore } from "./sessions-core";
 export { IDLE_CLOSE_MS, WAIT_CLOSE_MS } from "./sessions-core";
 export const MAX_LIVE = 4;
 
-export type SessionOptionsInput = { chatId: ChatId; chat: Chat; selection: Selection; sessionId: string; resume: boolean; append: string };
+export type SessionOptionsInput = {
+  chatId: ChatId;
+  chat: Chat;
+  selection: Selection;
+  sessionId: string;
+  resume: boolean;
+  append: string;
+};
 
 export type SessionsDeps = {
   port: Port;
@@ -23,13 +30,20 @@ export type SessionsDeps = {
   options: (input: SessionOptionsInput) => Options;
   /** The chat's working directory; message attachments are saved under it. */
   scratch: (chatId: ChatId) => string;
-  fetch: (url: string) => Promise<Response>;
+  fetch: (url: string, init?: RequestInit) => Promise<Response>;
   /** A title for a chat from its first ask, or null when none came back; a failure rejects with why. */
   title: (firstAsk: string) => Promise<string | null>;
   log?: (message: string) => void;
 };
 
-type Live = { session: AgentSession; conversationId: ConversationId; seenThrough?: number; persistedSeen?: number };
+type Live = {
+  session: AgentSession;
+  conversationId: ConversationId;
+  sessionId: string;
+  sessionPersisted: boolean;
+  seenThrough?: number;
+  persistedSeen?: number;
+};
 
 /** Comma's live sessions: at most four, the longest idle evicted first. The shared core claims, orders and closes. */
 export class Sessions extends SessionsCore<Live> {
@@ -54,9 +68,27 @@ export class Sessions extends SessionsCore<Live> {
     if (!chat.title) this.nameChat(chatId, command.text);
     const selection = resolveSelection(command.model ?? chat.model, command.effort ?? chat.effort);
     const target = await this.selected(chatId, chat, selection, live);
-    const text = await this.withDelta(chatId, target, command.text);
-    const dir = join(this.deps.scratch(chatId), "attachments", _id);
-    await target.session.send(await userContent(text, command.attachments ?? [], { fetch: this.deps.fetch, dir }), command.steer);
+    try {
+      const { text, nextSeen } = await this.readDelta(target, command.text);
+      const dir = join(this.deps.scratch(chatId), "attachments", _id);
+      const content = await userContent(text, command.attachments ?? [], { fetch: this.deps.fetch, dir });
+      await target.session.send(content, command.steer);
+      // Only persist sessionId and seenThroughMessageAt once turn dispatch succeeded, so a failed first send never bricks resume or skips unread messages.
+      if (!target.sessionPersisted) {
+        this.sessionIds.set(chatId, target.sessionId);
+        target.sessionPersisted = true;
+        await this.deps.port.post("agentChat", { chatId, sessionId: target.sessionId }).catch((error) => this.log(`${chatId}: persist sessionId: ${String(error)}`));
+      }
+      target.seenThrough = nextSeen;
+      if (nextSeen !== undefined && nextSeen !== target.persistedSeen) {
+        await this.deps.port.post("agentChat", { chatId, seenThroughMessageAt: nextSeen })
+          .then(() => { target.persistedSeen = nextSeen; })
+          .catch((error) => this.log(`${chatId}: persist seenThrough: ${String(error)}`));
+      }
+    } catch (error) {
+      if (!target.sessionPersisted) await this.closeChat(chatId);
+      throw error;
+    }
   }
 
   /** Runs beside the turn, never ahead of it. */
@@ -83,11 +115,9 @@ export class Sessions extends SessionsCore<Live> {
         return null;
       }),
     ]);
+    await this.evictTo(MAX_LIVE);
     const existing = chat.sessionId ?? this.sessionIds.get(chatId);
     const sessionId = existing ?? await this.deps.reserve(chatId, `Comma · ${context.title}`);
-    this.sessionIds.set(chatId, sessionId);
-    if (!existing) await port.post("agentChat", { chatId, sessionId });
-    await this.evictTo(MAX_LIVE);
     const append = systemAppend({ addendum: this.deps.readAddendum(), conversationId: chat.conversationId, context, elsewhere, now: now(), timeZone: this.deps.timeZone });
     const session = new AgentSession({
       sessionId,
@@ -100,21 +130,20 @@ export class Sessions extends SessionsCore<Live> {
       onError: (error) => this.log(`${chatId}: ${String(error)}`),
     });
     return {
-      session, conversationId: chat.conversationId,
-      seenThrough: newestMessageAt(context.messages, chat.seenThroughMessageAt), persistedSeen: chat.seenThroughMessageAt,
+      session,
+      conversationId: chat.conversationId,
+      sessionId,
+      sessionPersisted: Boolean(existing),
+      seenThrough: newestMessageAt(context.messages, chat.seenThroughMessageAt),
+      persistedSeen: chat.seenThroughMessageAt,
     };
   }
 
-  private async withDelta(chatId: ChatId, live: Live, text: string): Promise<string> {
+  private async readDelta(live: Live, text: string): Promise<{ text: string; nextSeen: number | undefined }> {
     const { port } = this.deps;
     const delta = live.seenThrough === undefined ? [] : (await port.post("agentContext", {
       conversationId: live.conversationId, sinceMessageAt: live.seenThrough, limit: PACKET_MESSAGES,
     })).messages.filter((message) => message.at > live.seenThrough!);
-    live.seenThrough = newestMessageAt(delta, live.seenThrough);
-    if (live.seenThrough !== undefined && live.seenThrough !== live.persistedSeen) {
-      await port.post("agentChat", { chatId, seenThroughMessageAt: live.seenThrough });
-      live.persistedSeen = live.seenThrough;
-    }
-    return withThreadDelta(text, delta, this.deps.timeZone);
+    return { text: withThreadDelta(text, delta, this.deps.timeZone), nextSeen: newestMessageAt(delta, live.seenThrough) };
   }
 }

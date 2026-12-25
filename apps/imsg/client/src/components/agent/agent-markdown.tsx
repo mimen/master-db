@@ -47,6 +47,8 @@ function inline(tokens: readonly Token[] | undefined, theme: Theme): ReactNode[]
       }
       case "image":
         return <Text key={index} style={{ color: theme.textSecondary }}>{token.text || "Image"}</Text>;
+      case "checkbox":
+        return null;
       case "escape":
       case "text":
         return "tokens" in token && token.tokens ? <Text key={index}>{inline(token.tokens, theme)}</Text> : token.text;
@@ -61,6 +63,8 @@ function blocks(tokens: readonly Token[], theme: Theme, body: number): ReactNode
   return tokens.map((token, index) => {
     switch (token.type) {
       case "space":
+      case "checkbox":
+      case "def":
         return null;
       case "heading":
         return (

@@ -37,6 +37,7 @@ export function startBridge(deps: {
   handlers?: Partial<IMessageHandlers>;
 }) {
   const enabled = Boolean(deps.config.commaBridgeSecret) && deps.backgroundServices !== false;
+  let stopped = false;
   let typing: OutboundTyping | null = null;
   let state: StatusPublisher | null = null;
   let live: LiveBridge | null = null;
@@ -56,11 +57,13 @@ export function startBridge(deps: {
     live = null; reconcile = null; scheduled = null; outbox = null; media = null; photos = null;
   }
   const startup = new RetryWork("startup", async () => {
+    if (stopped) return;
     if (!deps.config.convexSiteUrl) throw new Error("CONVEX_SITE_URL is unset");
     const base = deps.ingest ?? new ConvexIngest(deps.config);
     // Every batch names the account it writes for; Convex seeds iMessage's on first use.
     const selfHandles = readSelfHandles(deps.chatDbPath);
     const accountId = await base.post("account", { ...IMESSAGE_ACCOUNT, ...(selfHandles ? { selfHandles } : {}) });
+    if (stopped) return;
     const ingest = withAccount(base, { platform: IMESSAGE_ACCOUNT.platform, accountId });
     const writer = new MessageWriter({ bb: deps.bb, db: deps.db, ingest, now: deps.now });
     try {
@@ -69,7 +72,17 @@ export function startBridge(deps: {
       typing = new OutboundTyping(deps.bb, deps.now);
       // BlueBubbles capabilities can change during its periodic REST reconnect, and a socket reconnect re-reads them.
       state = new StatusPublisher({ key: accountStatusKey("imessage", accountId), ingest, now: deps.now,
-        report: () => ({ connected: true, capabilities: { executor: "imessage", privateApi: deps.bb.hasPrivateApi, emojiReactions: deps.bb.hasEmojiReactions } }),
+        report: () => {
+          const socketDown = deps.bb.isSocketConnected === false;
+          const reconcileBroken = (reconcile?.consecutiveFailures ?? 0) >= 2;
+          const connected = !socketDown && !reconcileBroken;
+          const detail = socketDown ? "BlueBubbles stream disconnected" : reconcileBroken ? "iMessage reconcile failing" : undefined;
+          return {
+            connected,
+            ...(detail ? { detail } : {}),
+            capabilities: { executor: "imessage", privateApi: deps.bb.hasPrivateApi, emojiReactions: deps.bb.hasEmojiReactions },
+          };
+        },
         reconnects: (listener) => deps.bb.onEvent((event) => { if (event.kind === "stream-connected") listener(); }) });
       reconcile = new ReconcileBridge(writer, deps.config, { chatDbPath: deps.chatDbPath, now: deps.now });
       scheduled = new ScheduledMirror(deps.bb, ingest);
@@ -91,6 +104,10 @@ export function startBridge(deps: {
       worker.start();
       void worker.seedFromConvex().catch((error) => console.error(`comma bridge media seed: ${String(error)}`));
       void worker.copyTranscripts().catch((error) => console.error(`comma bridge transcripts: ${String(error)}`));
+      if (stopped) {
+        stopModules();
+        return;
+      }
       console.log(`comma bridge: on (cursor ${reconcile.cursor})`);
     } catch (error) {
       stopModules();
@@ -122,6 +139,6 @@ export function startBridge(deps: {
       await photos?.flush();
       await groupPhotos?.flush();
     },
-    stop: () => { startup.stop(); stopModules(); },
+    stop: () => { stopped = true; startup.stop(); stopModules(); },
   };
 }

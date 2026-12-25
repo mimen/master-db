@@ -115,6 +115,28 @@ test("an original yielded to live traffic wakes on a timer and uploads once idle
   worker.stop();
 });
 
+test("exhausted thumbnail retries do not block uploading the original attachment", async () => {
+  const db = new OverlayDb(":memory:");
+  const ingest = new FakeIngest();
+  const worker = new MediaWorker({
+    bb: bb({ photo: { bytes: 16, type: "image/jpeg" } }),
+    db,
+    ingest,
+    pauseMs: 0,
+    maxAttempts: 2,
+    backoffMs: [0],
+  });
+  db.enqueueMedia([{ guid: "photo", mimeType: "image/jpeg", filename: "photo.jpg", createdAt: 10 }]);
+  db.markMedia("photo", "thumb", "thumbnail conversion failed", 0);
+  db.markMedia("photo", "thumb", "thumbnail conversion failed", 0);
+  expect(db.mediaCounts(Date.now(), 2)).toEqual({ thumbsPending: 0, originalsPending: 1 });
+  worker.start();
+  await worker.flush();
+  const storage: Record<string, string | undefined>[] = ingest.calls.filter((call) => call.kind === "storage").map((call) => call.body);
+  expect(storage).toEqual([{ guid: "photo", originalStorageId: "storage-1" }]);
+  worker.stop();
+});
+
 test("seeding from Convex queues the backlog, and transcripts copy once", async () => {
   const db = new OverlayDb(":memory:");
   const ingest = new FakeIngest();
@@ -127,4 +149,27 @@ test("seeding from Convex queues the backlog, and transcripts copy once", async 
   expect(ingest.calls.filter((call) => call.kind === "transcript").map((call) => call.body))
     .toEqual([{ attachmentGuid: "memo-1", transcript: "hello there" }]);
   worker.stop();
+});
+
+test("failed GIF download schedules retry instead of marking thumb_done permanently", async () => {
+  const db = new OverlayDb(":memory:");
+  const ingest = new FakeIngest();
+  let calls = 0;
+  const worker = new MediaWorker({
+    bb: { downloadAttachment: async () => { calls++; return new Response("unavailable", { status: 503 }); } },
+    db,
+    ingest,
+    pauseMs: 0,
+    backoffMs: [1000],
+    maxAttempts: 3,
+    now: () => 10_000,
+  });
+  worker.enqueue([{ guid: "gif-1", mimeType: "image/gif", filename: "anim.gif", hideAttachment: false, isOnDisk: true }], 1);
+  await worker.flush();
+  worker.stop();
+  expect(calls).toBeGreaterThanOrEqual(1);
+  expect(worker.uploadedToday).toBe(0);
+  expect(worker.lastError).toContain("HTTP 503");
+  expect(db.nextMediaRetryAt(10_000, 3)).toBe(11_000);
+  expect(db.nextMedia("thumb", 10, 11_000, 3).map((item) => item.guid)).toEqual(["gif-1"]);
 });

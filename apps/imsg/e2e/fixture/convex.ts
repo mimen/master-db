@@ -224,7 +224,9 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
   const gmailAccount = { connected: false, ever: false, health: "ok" as "ok" | "needsAttention", staleMs: 0 };
   const personalGmail = { connected: false, ever: false, health: "ok" as "ok" | "needsAttention", staleMs: 0 };
   const mini = { online: true, heartbeat: true, beatAt: new Date().getTime(), notSentAfterMs: NOT_SENT_AFTER_MS, held: new Map<string, { release: () => void; timer: ReturnType<typeof setTimeout> }>() };
-  const strand = (clientKey: string, error: string) => {
+  let resetEpoch = 0;
+  const strand = (clientKey: string, error: string, epoch = resetEpoch) => {
+    if (epoch !== resetEpoch) return;
     const receipt = receipts.get(clientKey);
     if (receipt) receipts.set(clientKey, { ...receipt, status: "failed", error, updatedAt: Date.now() });
     const temp = temps.get(clientKey);
@@ -629,10 +631,10 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
       if (platform === "gmail") {
         const isPersonal = args.accountId === "account-gmail-personal";
         const mailbox = isPersonal ? personalGmail : gmailAccount;
-        if (!mailbox.ever) return null;
+        // Mail works here before Settings connects a mailbox, so only one that was connected can be away.
         return {
           key: `gmail:${isPersonal ? "account-gmail-personal" : "account-gmail"}`,
-          connected: mailbox.connected,
+          connected: !mailbox.ever || mailbox.connected,
           lastSeenAt: new Date().getTime() - mailbox.staleMs,
           capabilities: { executor: "gmail" },
         };
@@ -947,6 +949,7 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
       return null;
     },
     "comma/outbox:enqueue": async (args) => {
+      const myEpoch = resetEpoch;
       const clientKey = String(args.clientKey);
       const existing = receipts.get(clientKey);
       if (existing) return existing.id;
@@ -967,6 +970,7 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
           return queued;
         }
         const conversation = (await conversations()).find((row) => row._id === chatGuid);
+        if (myEpoch !== resetEpoch) return `outbox-${clientKey}`;
         if (payload.kind === "createChat" || payload.kind === "clearSuggestionLearning") {
           if (chatGuid) throw new FixtureError(`${payload.kind} must be global`, 400);
         } else if (!conversation) throw new FixtureError("Conversation not found", 400);
@@ -975,6 +979,7 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
         // Production's enqueue writes this temp row; the bridge's completion retires it.
         if (payload.kind === "send") {
           const primaryChatGuid = (await conversations()).find((row) => row._id === chatGuid)!.primaryChatGuid;
+          if (myEpoch !== resetEpoch) return `outbox-${clientKey}`;
           const now = Date.now();
           temps.set(clientKey, {
             _id: id(pendingGuid(clientKey)), _creationTime: now, guid: pendingGuid(clientKey), sendState: mini.online ? "sending" : "queued",
@@ -990,10 +995,15 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
           // model command holds back only the model work behind it.
           const lane: CommaOutboxLane = isAiKind(payload.kind) ? "ai" : "imessage";
           const ordered = payload.kind === "send" || lane === "ai";
-          const work = () => wait(`outbox:${payload.kind}`).then(() => execute(chatGuid, payload, clientKey));
+          const work = () => wait(`outbox:${payload.kind}`).then(() => {
+            if (myEpoch !== resetEpoch) return undefined;
+            return execute(chatGuid, payload, clientKey);
+          });
           const run = ordered ? (turns.get(lane) ?? Promise.resolve()).then(work) : work();
           if (ordered) turns.set(lane, run.catch(() => undefined));
-          const result = await run.finally(() => temps.delete(clientKey));
+          const result = await run;
+          if (myEpoch !== resetEpoch) return `outbox-${clientKey}`;
+          temps.delete(clientKey);
           const resultGuid = result && "message" in result ? result.message.guid : undefined;
           if (result && "message" in result) triage.replied(chatGuid, conversation?.lastMessage ?? null, result.message.dateCreated);
           if (resultGuid && payload.kind === "send") triage.carry(chatGuid, pendingGuid(clientKey), resultGuid);
@@ -1006,17 +1016,26 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
           receipts.set(clientKey, receipt);
           return receipt.id;
         };
-        if (payload.kind !== "send" || mini.online) return await finish();
+        if (payload.kind !== "send" || mini.online) {
+          try {
+            return await finish();
+          } catch (error) {
+            if (myEpoch === resetEpoch) temps.delete(clientKey);
+            throw error;
+          }
+        }
         const queuedId = `outbox-${clientKey}`;
         receipts.set(clientKey, { id: queuedId, clientKey, status: "pending", updatedAt: Date.now() });
         const timer = setTimeout(() => {
+          if (myEpoch !== resetEpoch) return;
           mini.held.delete(clientKey);
-          strand(clientKey, NOT_SENT_ERROR);
+          strand(clientKey, NOT_SENT_ERROR, myEpoch);
         }, mini.notSentAfterMs);
         mini.held.set(clientKey, { timer, release: () => {
+          if (myEpoch !== resetEpoch) return;
           const temp = temps.get(clientKey);
           if (temp) temps.set(clientKey, { ...temp, sendState: "sending" });
-          finish().catch((error: unknown) => strand(clientKey, error instanceof Error ? error.message : String(error)));
+          finish().catch((error: unknown) => strand(clientKey, error instanceof Error ? error.message : String(error), myEpoch));
         } });
         return queuedId;
       })();
@@ -1141,6 +1160,7 @@ export function registerConvexFixture(app: Hono, controls: FixtureRouteControls 
     }
   });
   return () => {
+    resetEpoch += 1;
     for (const { timer } of mini.held.values()) clearTimeout(timer);
     Object.assign(slackAccount, { connected: false, ever: false });
     Object.assign(gmailAccount, { connected: false, ever: false, health: "ok", staleMs: 0 });

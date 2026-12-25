@@ -5,6 +5,8 @@ import type { Id } from "../_generated/dataModel";
 import { internalAction, type MutationCtx } from "../_generated/server";
 
 import { internalMutation } from "./changeLog";
+import { rateLimitWait } from "./rateLimitWait";
+import { parseRetryAfterSeconds } from "./retryAfter";
 import { SlackApiError } from "./slackApi";
 import { slackToken } from "./slackAuth";
 import type { SlackFile } from "./slackEvents";
@@ -63,22 +65,25 @@ export function isSlackFileUrl(url: string): boolean {
   }
 }
 
-/** The file, or null when it isn't Slack's to give or Slack won't give it: another host, an error, a size over the cap, or its sign-in page in place of the file. */
+/** The file, or null when it isn't Slack's to give or Slack won't give it: another host, a 4xx, a size over the cap, or its sign-in page in place of the file. */
 async function fetchFile(url: string, token: string, mimeType: string | undefined): Promise<Blob | null> {
   if (!isSlackFileUrl(url)) return null;
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  if (response.status === 429) throw new SlackApiError("files", "ratelimited", Number(response.headers.get("Retry-After") ?? "30"));
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });
+  if (response.status === 429) throw new SlackApiError("files", "ratelimited", parseRetryAfterSeconds(response.headers.get("Retry-After")));
+  if (response.status >= 500) throw new SlackApiError("files", `http_${response.status}`);
   if (!response.ok || Number(response.headers.get("Content-Length") ?? 0) > MAX_FILE_BYTES) return null;
   if (response.headers.get("Content-Type")?.startsWith("text/html") && mimeType !== "text/html") return null;
   const blob = await response.blob();
   return blob.size > 0 && blob.size <= MAX_FILE_BYTES ? blob : null;
 }
 
-/** One file at a time, so a burst never hammers Slack. A rate limit hands the rest to a later run, after as long as Slack asks. */
+const SLACK_FILE_RETRY_MS = [30_000, 120_000, 300_000];
+
+/** One file at a time, so a burst never hammers Slack. Rate limits and transient errors hand the rest to a later run. */
 export const downloadFiles = internalAction({
-  args: { accountId: v.id("comma_accounts"), downloads: v.array(download) },
+  args: { accountId: v.id("comma_accounts"), downloads: v.array(download), attempt: v.optional(v.number()), rateLimits: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (ctx, { accountId, downloads }) => {
+  handler: async (ctx, { accountId, downloads, attempt = 0, rateLimits = 0 }) => {
     const token = await slackToken(ctx, accountId);
     if (!token) return null;
     for (const [index, item] of downloads.entries()) {
@@ -93,10 +98,18 @@ export const downloadFiles = internalAction({
           ...(thumb ? { thumbStorageId: await ctx.storage.store(thumb) } : {}),
         });
       } catch (error) {
-        // Any other failure leaves this file a tile, and the rest still download.
-        if (!(error instanceof SlackApiError && error.code === "ratelimited")) continue;
-        await ctx.scheduler.runAfter((error.retryAfterSeconds ?? 30) * 1000, internal.comma.slackFiles.downloadFiles, { accountId, downloads: downloads.slice(index) });
-        return null;
+        const rateLimited = error instanceof SlackApiError && error.code === "ratelimited";
+        const transient = rateLimited || !(error instanceof SlackApiError) || error.code.startsWith("http_5");
+        const wait = rateLimited
+          ? rateLimitWait(rateLimits, parseRetryAfterSeconds(error.retryAfterSeconds !== undefined ? String(error.retryAfterSeconds) : null) * 1000)
+          : SLACK_FILE_RETRY_MS[attempt];
+        if (transient && wait !== undefined) {
+          await ctx.scheduler.runAfter(wait, internal.comma.slackFiles.downloadFiles, {
+            accountId, downloads: downloads.slice(index), attempt: rateLimited ? attempt : attempt + 1,
+            rateLimits: rateLimited ? rateLimits + 1 : rateLimits,
+          });
+          return null;
+        }
       }
     }
     return null;

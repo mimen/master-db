@@ -213,6 +213,8 @@ export class FakeGmail {
       if (place) return (message) => not ? !inThread(message, label) : has(message, label);
       const days = /^newer_than:(\d+)d$/.exec(word)?.[1];
       if (days) return (message) => Date.now() - message.internalDate < Number(days) * 86_400_000;
+      const after = /^after:(\d+)$/.exec(word)?.[1];
+      if (after) return (message) => message.internalDate >= Number(after) * 1000;
       const wanted = /^rfc822msgid:(.+)$/.exec(word)?.[1];
       if (wanted) return (message) => message.headers["Message-ID"] === `<${wanted}>`;
       throw new Error(`FakeGmail: unexpected search word ${word}`);
@@ -303,7 +305,9 @@ export class FakeGmail {
     if (this.replacesMessageId) headers["Message-ID"] = `<gmail-${this.sent.length}@mail.gmail.com>`;
     const mail = this.deliver({
       id: `sent-${this.sent.length}`, threadId: threadId ?? `thread-sent-${this.sent.length}`, labelIds: ["SENT"], headers,
-      text: parts["text/plain"], html: parts["text/html"], files: files.map(({ filename, mimeType, text: data }) => ({ filename, mimeType, data })),
+      text: parts["text/plain"], html: parts["text/html"],
+      // Gmail reads a name back decoded.
+      files: files.map(({ filename, mimeType, disposition, text: data }) => ({ filename: decodeURIComponent(/filename\*=UTF-8''(\S+)/.exec(disposition)?.[1] ?? "") || filename, mimeType, data })),
     });
     return { body: { id: mail.id, threadId: mail.threadId, labelIds: mail.labelIds } };
   }

@@ -210,6 +210,33 @@ describe("identityOptimistic", () => {
     expect(h.shown.people[0]?.events?.map((e) => e.linkId)).toEqual(["link-1"]);
   });
 
+  test("a deliberate display_name override survives an edit to the organization or to one of the names", () => {
+    const h = makeStoreHarness();
+    const alex = h.shown.people.find((p) => p._id === ALEX_ID)!;
+    alex.display_name = "DJ Alex";
+    const who = h.shown.whoIs.get("+16195550101");
+    if (who?.found) who.person.display_name = "DJ Alex";
+
+    identityOptimistic.renamePerson(h.store as never, { personId: ALEX_ID, organization: "AUF" });
+    expect(h.shown.people.find((p) => p._id === ALEX_ID)?.display_name).toBe("DJ Alex");
+    expect(h.shown.people.find((p) => p._id === ALEX_ID)?.organization).toBe("AUF");
+    const whoAfter = h.shown.whoIs.get("+16195550101");
+    expect(whoAfter?.found && whoAfter.person.display_name).toBe("DJ Alex");
+
+    // The person page sends the override along with a changed name. Without it the server rebuilds the name from first
+    // and last, which is how fixing a last name used to turn "DJ Alex" into "Alex Rivera" for good.
+    identityOptimistic.renamePerson(h.store as never, { personId: ALEX_ID, first_name: "Lex", display_name: "DJ Alex" });
+    expect(h.shown.people.find((p) => p._id === ALEX_ID)).toMatchObject({ display_name: "DJ Alex", first_name: "Lex", last_name: "Rivera" });
+  });
+
+  test("a person with only a display name is renamed by filling in first and last", () => {
+    const h = makeStoreHarness();
+    const alex = h.shown.people.find((p) => p._id === ALEX_ID)!;
+    Object.assign(alex, { display_name: "DJ Alex", first_name: undefined, last_name: undefined });
+    identityOptimistic.renamePerson(h.store as never, { personId: ALEX_ID, first_name: "Alex", last_name: "Rivera" });
+    expect(h.shown.people.find((p) => p._id === ALEX_ID)?.display_name).toBe("Alex Rivera");
+  });
+
   test("fallbackWhoIsFromContact paints cached contact details before live whoIs answers", () => {
     const h = makeStoreHarness();
     const fallback = fallbackWhoIsFromContact("+16195550101", h.shown.people[0]);

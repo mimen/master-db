@@ -51,7 +51,14 @@ export async function hydrateInboxFilters(): Promise<void> {
     const parsed = JSON.parse(raw) as Partial<InboxFilterState>;
     const stored = <T extends LensFilters>(filters: T): T => ({ ...filters, refinements: { ...filters.refinements, service: parseServiceFilter(filters.refinements?.service) } });
     const byLens = Object.fromEntries(Object.entries(parsed.byLens ?? {}).map(([lens, filters]) => [lens, filters && stored(filters)]));
-    set({ ...state, byLens, views: Array.isArray(parsed.views) ? parsed.views.map(stored) : [] }, false);
+    const loadedViews = Array.isArray(parsed.views) ? parsed.views.map(stored) : [];
+    // A change made before the stored ones loaded was written alone, so the merged set is written back.
+    const changed = state.views.length > 0 || Object.keys(state.byLens).length > 0;
+    const sessionNames = new Set(state.views.map((v) => v.name));
+    set({
+      byLens: { ...byLens, ...state.byLens },
+      views: [...loadedViews.filter((v) => !sessionNames.has(v.name)), ...state.views],
+    }, changed);
   } catch {
     // storage unavailable or corrupt: filters start empty this session
   }

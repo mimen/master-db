@@ -23,13 +23,19 @@ if (import.meta.main) {
   const argv = process.argv.slice(2);
   const flag = (n: string, d: number) => { const i = argv.indexOf(n); return i < 0 ? d : Number(argv[i + 1]); };
   const model = (JSON.parse(readFileSync(ROLES, "utf8")) as { roles: Record<string, string[]> }).roles["reads and checks"][0];
-  const { items } = await call<{ items: Row[] }>("/saved/untriaged", { limit: flag("--limit", 300) });
+  const limit = flag("--limit", 300);
   const size = flag("--batch", 20);
+  if (!Number.isInteger(limit) || limit <= 0) throw new Error(`--limit must be a positive integer`);
+  if (!Number.isInteger(size) || size <= 0) throw new Error(`--batch must be a positive integer`);
+  const { items } = await call<{ items: Row[] }>("/saved/untriaged", { limit });
   let updated = 0, failedBatches = 0;
   for (let i = 0; i < items.length; i += size) {
     const batch = items.slice(i, i + size);
     try {
       const results = parseResults(await ask(model, batch), batch);
+      if (batch.length > 0 && results.length === 0) {
+        throw new Error("claude returned no valid triage results for batch");
+      }
       updated += (await call<{ updated: number }>("/saved/triage", { results })).updated;
     } catch (e) {
       failedBatches += 1;
@@ -38,7 +44,7 @@ if (import.meta.main) {
     console.error(`triage: ${Math.min(i + size, items.length)}/${items.length}`);
   }
   console.log(`triage (${model}): ${updated} of ${items.length} new items triaged${failedBatches ? `, ${failedBatches} batches failed` : ""}`);
-  if (items.length && !updated) process.exit(1);
+  if (failedBatches > 0 || (items.length && !updated)) process.exit(1);
 }
 
 async function ask(model: string, batch: Row[]): Promise<string> {
@@ -59,9 +65,10 @@ ${JSON.stringify(batch.map(({ platform, platform_id, author, text, links, collec
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   clearTimeout(timer);
   if (code !== 0) throw new Error(`claude exited ${code}: ${(err || out).slice(0, 300)}`);
-  const res = JSON.parse(out) as { result: string; is_error?: boolean };
-  if (res.is_error) throw new Error(`claude: ${res.result.slice(0, 300)}`);
-  return res.result;
+  const res = JSON.parse(out) as { result?: unknown; is_error?: boolean };
+  const text = typeof res.result === "string" ? res.result : "";
+  if (res.is_error || !text) throw new Error(`claude: ${(text || out).slice(0, 300)}`);
+  return text;
 }
 
 /** Keeps only well-formed results for ids that were in the batch. */
@@ -69,9 +76,16 @@ export function parseResults(text: string, batch: Row[]): Result[] {
   const json = text.slice(text.indexOf("["), text.lastIndexOf("]") + 1);
   const byId = new Map(batch.map((r) => [r.platform_id, r.platform]));
   return (JSON.parse(json) as Partial<Result>[]).flatMap((r) => {
-    const platform = r.platform_id ? byId.get(r.platform_id) : undefined;
-    if (!platform || !r.summary || !SUGGESTIONS.includes(r.suggestion as Suggestion)) return [];
-    const tags = (Array.isArray(r.tags) ? r.tags : []).filter((t): t is string => typeof t === "string").map((t) => t.toLowerCase().trim()).slice(0, 4);
-    return [{ platform, platform_id: r.platform_id!, summary: r.summary.trim(), tags, suggestion: r.suggestion as Suggestion }];
+    if (!r || typeof r !== "object") return [];
+    const platform = typeof r.platform_id === "string" ? byId.get(r.platform_id) : undefined;
+    const summary = typeof r.summary === "string" ? r.summary.trim() : "";
+    if (!platform || !summary || !SUGGESTIONS.includes(r.suggestion as Suggestion)) return [];
+    const tags = [...new Set(
+      (Array.isArray(r.tags) ? r.tags : [])
+        .filter((t): t is string => typeof t === "string")
+        .map((t) => t.toLowerCase().trim())
+        .filter(Boolean),
+    )].slice(0, 4);
+    return [{ platform, platform_id: r.platform_id!, summary, tags, suggestion: r.suggestion as Suggestion }];
   });
 }

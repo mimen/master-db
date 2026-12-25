@@ -71,7 +71,8 @@ export const optimisticMarkTalkDone: OptimisticUpdate<MarkDoneArgs> = (store, { 
       if (remaining.length === person.items.length) return [person];
       changed = true;
       if (remaining.length === 0) return [];
-      return [{ ...person, ...summarize(remaining), items: remaining }];
+      const { due: _due, ...rest } = person;
+      return [{ ...rest, ...summarize(remaining), items: remaining }];
     });
     if (changed) store.setQuery(talkItemsApi.listOpenPeople, {}, next);
   }

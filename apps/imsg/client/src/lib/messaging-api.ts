@@ -1,4 +1,4 @@
-import type { ChatSummary, Contact, ConversationId, SendTextRequest } from "@shared/types";
+import type { ChatSummary, Contact, ConversationId, Message, SendTextRequest } from "@shared/types";
 import { fromBridgeMessage } from "@shared/imessage";
 import { UnknownCommandError } from "./command-results";
 import type { RunCommandOptions, runCommand } from "./convex-commands";
@@ -22,11 +22,31 @@ export function messagingCommandError(error: unknown, fallback: string): string 
 
 export function createMessagingApi(run: typeof runCommand) {
   return {
-    // Mentions send through here, and only iMessage sends mentions.
-    sendText: async (conversationId: ConversationId, body: SendTextRequest, options?: RunCommandOptions) => {
+    // Mentions send through here, and only iMessage sends mentions; Slack and Gmail return `{ guid, slack|gmail }` without a BridgeMessage.
+    sendText: async (conversationId: ConversationId, body: SendTextRequest, options?: RunCommandOptions): Promise<Message> => {
       const result = await run(conversationId, { kind: "send", ...body }, options);
-      if (!("message" in result)) throw new Error("This send answered without a message");
-      return fromBridgeMessage(result.message);
+      if ("message" in result) return fromBridgeMessage(result.message);
+      const isSlack = "slack" in result;
+      return {
+        guid: result.guid,
+        platform: isSlack ? "slack" : "gmail",
+        ...(options?.clientKey ? { clientKey: options.clientKey } : {}),
+        text: body.text,
+        dateCreated: isSlack ? Math.round(Number(result.slack.ts) * 1000) : result.gmail.internalDate,
+        dateRead: null,
+        dateDelivered: null,
+        isFromMe: true,
+        sender: null,
+        attachments: [],
+        mentions: body.mentions ? [...body.mentions] : [],
+        reactions: [],
+        replyToGuid: body.replyToGuid ?? null,
+        replyToPreview: null,
+        replyToFromMe: null,
+        isGroupEvent: false,
+        edited: false,
+        retracted: false,
+      };
     },
     sendContactCard: async (conversationId: ConversationId, contact: Contact, caption?: string) =>
       fromBridgeMessage((await run(conversationId, { kind: "sendContact", name: contact.name, address: contact.address, ...(caption !== undefined ? { caption } : {}) })).message),

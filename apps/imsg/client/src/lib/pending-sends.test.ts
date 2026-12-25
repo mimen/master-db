@@ -159,6 +159,20 @@ describe("a send while Convex is reachable", () => {
     expect(shown()).toEqual([["REAL", "landed"]]);
   });
 
+  test("a send recorded as sent without its result leaves no failed bubble and tells no failure listener", async () => {
+    const box = outbox();
+    const failures: unknown[] = [];
+    const unsubscribe = onSendFailure((failure) => failures.push(failure));
+    try {
+      const landed = pendingSends.send(alex, { text: "hi" }, box.client).then(() => "went out", () => "failed");
+      await flush();
+      box.finish(keyOf(), { status: "sent" });
+      expect(await landed).toBe("went out");
+      expect(shown()).toEqual([]);
+      expect(failures).toEqual([]);
+    } finally { unsubscribe(); }
+  });
+
   test("cancel removes a queued send, and is refused once the platform has it", async () => {
     const box = outbox();
     const first = pendingSends.send(alex, { text: "one" }, box.client).catch((error: unknown) => error);
@@ -208,6 +222,23 @@ describe("a send that did not go out", () => {
     await cancelled;
     expect(heard).toHaveLength(1);
     stop();
+  });
+
+  test("a failed send and an identical one still waiting stay two bubbles, and Discard takes back only the failed one", async () => {
+    const box = outbox();
+    const first = pendingSends.send(alex, { text: "hey" }, box.client).catch(() => undefined);
+    void pendingSends.send(alex, { text: "hey" }, box.client).catch(() => undefined);
+    await flush();
+    const [stuck, waiting] = pendingSends.read(ALEX).map((m) => m.clientKey!);
+    box.finish(stuck!, { status: "failed", error: "offline" });
+    await first;
+    const byKey = () => pendingSends.read(ALEX).map((m) => [m.clientKey, m.sendState]).sort();
+    expect(byKey()).toEqual([[stuck, "failed"], [waiting, "queued"]].sort());
+
+    box.rows.delete(stuck!);
+    await pendingSends.cancel(ALEX, pendingSends.read(ALEX).find((m) => m.sendState === "failed")!, box.client);
+    expect(box.calls.at(-1)).toBe(`comma/pendingSends:cancelSend:${stuck}`);
+    expect(byKey()).toEqual([[waiting, "queued"]]);
   });
 
   test("Discard takes a failed send off the thread", async () => {
@@ -295,6 +326,16 @@ describe("a send while Convex is out of reach", () => {
     expect(box.calls).toEqual([`comma/outbox:enqueue:${key}`]);
     box.finish(key, sent("REAL"));
     expect((await retried).guid).toBe("REAL");
+  });
+
+  test("two identical sends that both give up keep a bubble and a key each", async () => {
+    jest.useFakeTimers();
+    const box = outbox(false);
+    const sends = [pendingSends.send(alex, { text: "hey" }, box.client), pendingSends.send(alex, { text: "hey" }, box.client)];
+    const keys = pendingSends.read(ALEX).map((m) => m.clientKey);
+    jest.advanceTimersByTime(NOT_SENT_AFTER_MS);
+    await Promise.allSettled(sends);
+    expect(pendingSends.read(ALEX).map((m) => [m.clientKey, m.sendState]).sort()).toEqual(keys.map((key) => [key, "notSent"]).sort());
   });
 });
 
@@ -460,5 +501,83 @@ describe("a send kept on the device", () => {
     await flush();
     expect(pendingSends.read(ALEX).map((m) => m.text)).toEqual(["theirs"]);
     expect(box.calls).toEqual([`comma/outbox:enqueue:${theirs}`]);
+  });
+
+  test("a send Convex refused at enqueue survives a reload as Not sent", async () => {
+    const box = outbox(true);
+    box.refuseNext(new Error("temporary refusal"));
+    await expect(pendingSends.send(alex, { text: "keep after refusal" }, box.client)).rejects.toThrow("temporary refusal");
+    await flush();
+    expect(disk.records.size).toBe(1);
+    await reload();
+    await pendingSends.restore(outbox(true).client);
+    await flush();
+    expect(pendingSends.read(ALEX).map((m) => [m.text, m.sendState])).toEqual([["keep after refusal", "notSent"]]);
+  });
+
+  test("an expired kept send that Convex already accepted is dropped on restore instead of showing Not sent", async () => {
+    jest.useFakeTimers();
+    const box = outbox(false);
+    void pendingSends.send(alex, { text: "already delivered" }, box.client).catch(() => undefined);
+    await flush();
+    const key = keyOf();
+    await reload();
+    jest.advanceTimersByTime(NOT_SENT_AFTER_MS + 10_000);
+    const online = outbox(true);
+    online.client.query = (async () => [{ clientKey: key, status: "sent", updatedAt: Date.now() }]) as never;
+    await pendingSends.restore(online.client);
+    await flush();
+    expect(pendingSends.read(ALEX)).toEqual([]);
+    expect(disk.records.size).toBe(0);
+  });
+
+  test("failed or offline retry of a server-known send preserves its original clientKey (M1-1)", async () => {
+    const box = outbox(true);
+    const first = pendingSends.send(alex, { text: "check me" }, box.client);
+    await flush();
+    const origKey = keyOf();
+    box.finish(origKey, { status: "failed", error: "network hiccup" });
+    await expect(first).rejects.toThrow("network hiccup");
+
+    // Server refuses retrySend (e.g. inside unknown-send check window): original clientKey must stay intact.
+    const origMutation = box.client.mutation.bind(box.client);
+    box.client.mutation = (async () => { throw new Error("Still checking whether this send went through"); }) as never;
+    const bubble = pendingSends.read(ALEX)[0]!;
+    await expect(pendingSends.retry(ALEX, bubble, box.client)).rejects.toThrow("Still checking");
+    expect(pendingSends.read(ALEX)[0]?.clientKey).toBe(origKey);
+    box.client.mutation = origMutation;
+
+    // Offline retry times out: must still keep original clientKey and call retrySend next time, not enqueue.
+    jest.useFakeTimers();
+    box.setOnline(false);
+    const offlineRetry = pendingSends.retry(ALEX, pendingSends.read(ALEX)[0]!, box.client);
+    await flush();
+    jest.advanceTimersByTime(NOT_SENT_AFTER_MS);
+    await expect(offlineRetry).rejects.toThrow(NOT_SENT_ERROR);
+    expect(pendingSends.read(ALEX)[0]?.clientKey).toBe(origKey);
+
+    box.setOnline(true);
+    const secondRetry = pendingSends.retry(ALEX, pendingSends.read(ALEX)[0]!, box.client);
+    await flush();
+    expect(box.calls.at(-1)).toBe(`comma/pendingSends:retrySend:${origKey}`);
+    const retryKey = [...box.rows.keys()].find((k) => k !== origKey)!;
+    box.finish(retryKey, sent("REAL-2"));
+    expect((await secondRetry).guid).toBe("REAL-2");
+  });
+
+  test("cancelling an offline Not sent bubble succeeds locally without calling Convex (M1-4)", async () => {
+    jest.useFakeTimers();
+    const box = outbox(false);
+    const sending = pendingSends.send(alex, { text: "never queued" }, box.client);
+    await flush();
+    jest.advanceTimersByTime(NOT_SENT_AFTER_MS);
+    await expect(sending).rejects.toThrow(NOT_SENT_ERROR);
+    const bubble = pendingSends.read(ALEX)[0]!;
+    expect(bubble.sendState).toBe("notSent");
+
+    const ok = await pendingSends.cancel(ALEX, bubble, box.client);
+    expect(ok).toBe(true);
+    expect(pendingSends.read(ALEX)).toEqual([]);
+    expect(box.calls).toEqual([]);
   });
 });

@@ -55,13 +55,23 @@ async function fitImage(file: Blob, mime: string): Promise<Blob> {
 async function stageFiles(files: readonly File[]): Promise<StagedAttachment[]> {
   return Promise.all(files.map(async (file, index) => {
     const mime = file.type || "application/octet-stream";
+    const isImage = mime.startsWith("image/");
     const blob = await fitImage(file, mime);
-    return { uri: URL.createObjectURL(blob), blob, name: file.name || `pasted-${index + 1}`, mime, isImage: mime.startsWith("image/"), cleanup: "object-url" as const, size: blob.size };
+    return {
+      uri: isImage ? URL.createObjectURL(blob) : "",
+      blob,
+      name: file.name || `pasted-${index + 1}`,
+      mime,
+      isImage,
+      cleanup: isImage ? ("object-url" as const) : null,
+      size: blob.size,
+    };
   }));
 }
 
-export function AgentInput({ running, history, choice, defaultChoice, onChoice, onSend, onStop }: {
+export function AgentInput({ running, sendDisabled = false, history, choice, defaultChoice, onChoice, onSend, onStop }: {
   readonly running: boolean;
+  readonly sendDisabled?: boolean;
   /** What the user asked before, oldest first, for the up arrow. */
   readonly history: readonly string[];
   readonly choice: AgentModelChoice;
@@ -82,6 +92,7 @@ export function AgentInput({ running, history, choice, defaultChoice, onChoice, 
   const [text, setText] = useState("");
   const [staged, setStaged] = useState<readonly StagedAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
+  const mountedRef = useRef(true);
   const stagedRef = useRef(staged);
   stagedRef.current = staged;
   const textRef = useRef(text);
@@ -92,6 +103,10 @@ export function AgentInput({ running, history, choice, defaultChoice, onChoice, 
 
   const stage = (incoming: readonly StagedAttachment[]) => {
     if (incoming.length === 0) return;
+    if (!mountedRef.current) {
+      for (const item of incoming) if (item.cleanup === "object-url") URL.revokeObjectURL(item.uri);
+      return;
+    }
     const sized = splitOversized(incoming, AGENT_ATTACHMENT_LIMIT);
     const merged = mergePendingAttachments(stagedRef.current, sized.items);
     for (const rejected of [...sized.rejected, ...merged.rejected]) if (rejected.cleanup === "object-url") URL.revokeObjectURL(rejected.uri);
@@ -102,7 +117,7 @@ export function AgentInput({ running, history, choice, defaultChoice, onChoice, 
   const stageRef = useRef(stage);
   stageRef.current = stage;
 
-  const canSend = text.trim() !== "" || staged.length > 0;
+  const canSend = !sendDisabled && (text.trim() !== "" || staged.length > 0);
   const send = (alternate: boolean) => {
     if (!canSend) return;
     setText("");
@@ -149,7 +164,7 @@ export function AgentInput({ running, history, choice, defaultChoice, onChoice, 
       const files = filesFromTransfer(event.clipboardData);
       if (files.length > 0) {
         event.preventDefault();
-        void stageFiles(files).then((assets) => stageRef.current(assets));
+        void stageFiles(files).then((assets) => stageRef.current(assets)).catch(() => showToast("Couldn't attach that file."));
         return;
       }
       const pasted = event.clipboardData?.getData("text/plain") ?? "";
@@ -171,9 +186,14 @@ export function AgentInput({ running, history, choice, defaultChoice, onChoice, 
 
   const attachCard = useCallback((instance: View | null) => {
     cardRef.current = instance;
-    if (Platform.OS !== "web" || !instance) return;
+    mountedRef.current = instance !== null;
+    // Both platforms pass null once the pane closes; react-native-web drops a cleanup returned from here (useUnmountRef).
+    if (!instance) {
+      for (const item of stagedRef.current) if (item.cleanup === "object-url") URL.revokeObjectURL(item.uri);
+      return;
+    }
     const card = instance as unknown as HTMLElement;
-    if (typeof card.addEventListener !== "function") return;
+    if (Platform.OS !== "web" || typeof card.addEventListener !== "function") return;
     const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") === true;
     const onDragOver = (event: DragEvent) => {
       if (!carriesFiles(event) || !event.dataTransfer) return;
@@ -188,23 +208,23 @@ export function AgentInput({ running, history, choice, defaultChoice, onChoice, 
       if (!carriesFiles(event)) return;
       event.preventDefault();
       setDragging(false);
-      void stageFiles(filesFromTransfer(event.dataTransfer)).then((assets) => stageRef.current(assets));
+      void stageFiles(filesFromTransfer(event.dataTransfer))
+        .then((assets) => stageRef.current(assets))
+        .catch(() => showToast("Couldn't attach that file."));
     };
     card.addEventListener("dragover", onDragOver);
     card.addEventListener("dragleave", onDragLeave);
     card.addEventListener("drop", onDrop);
-    return () => {
-      card.removeEventListener("dragover", onDragOver);
-      card.removeEventListener("dragleave", onDragLeave);
-      card.removeEventListener("drop", onDrop);
-      cardRef.current = null;
-    };
   }, []);
 
   const openPicker = () => {
     // Loaded on use: a static import would put the pickers, which the composer shares, in every first visit's bundle.
     type Pickers = typeof import("@/lib/attachment-pickers");
-    const pick = (name: keyof Pickers) => () => void import("@/lib/attachment-pickers").then((pickers) => pickers[name]()).then(stage);
+    const pick = (name: keyof Pickers) => () =>
+      void import("@/lib/attachment-pickers")
+        .then((pickers) => pickers[name]())
+        .then(stage)
+        .catch(() => showToast("Couldn't attach that file."));
     const actions = [{ label: "Photo or Video Library", onPress: pick("pickPhotos") }];
     if (Platform.OS !== "web") {
       actions.unshift({ label: "Take Photo or Video", onPress: pick("takePhoto") });

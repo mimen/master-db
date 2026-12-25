@@ -1,6 +1,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { KeyboardAvoidingView, Platform } from "react-native";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
+import { goBackOrHome } from "@/lib/back-navigation";
 import { SearchContent } from "@/components/lazy-surfaces";
 import type { ConversationId } from "@shared/types";
 
@@ -18,7 +19,7 @@ export default function SearchScreen(): React.JSX.Element | null {
       style={{ flex: 1 }}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <SearchContent initialQuery={initialQuery} scopeConversation={conversation} scopeLabel={name} onClose={() => router.dismiss()} />
+      <SearchContent initialQuery={initialQuery} scopeConversation={conversation} scopeLabel={name} onClose={() => goBackOrHome(router)} />
     </KeyboardAvoidingView>
   );
 }

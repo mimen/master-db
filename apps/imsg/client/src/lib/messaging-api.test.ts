@@ -43,6 +43,14 @@ test("send returns the message and preserves mentions and reply part", async () 
   expect(h.calls[0]?.payload).toEqual({ kind: "send", ...body });
 });
 
+test("sendText handles Slack and Gmail send results that omit a BridgeMessage", async () => {
+  const slackApi = createMessagingApi((async () => ({
+    kind: "send", guid: "C1:1700000000.000100", slack: { channel: "C1", ts: "1700000000.000100", threadTs: "1700000000.000001" },
+  })) as never);
+  const sent = await slackApi.sendText(conv, { text: "with file", replyToGuid: "C1:1700000000.000001" }, { clientKey: "k-slack" });
+  expect(sent).toMatchObject({ guid: "C1:1700000000.000100", platform: "slack", text: "with file", clientKey: "k-slack", isFromMe: true });
+});
+
 test("contact, FaceTime and group adapters preserve their public result shapes", async () => {
   const h = harness();
   expect(await h.api.sendContactCard(conv, { name: "Alex", address: "recipient" }, "caption")).toEqual(fromBridgeMessage(message));

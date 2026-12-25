@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { parseScheduleInput, scheduleInputParts } from "@/lib/scheduled";
+import { convexReason } from "@/lib/messaging-api";
 import { HOVER_DIM, PRESS_DIM } from "@/constants/theme";
 import { OverlayShell } from "./overlay-shell";
 import { useTheme } from "@/hooks/use-theme";
@@ -65,8 +66,8 @@ export function ScheduleEditor({
     try {
       await onSubmit(text.trim(), parsed.value);
       onClose();
-    } catch {
-      setError(failure);
+    } catch (error) {
+      setError(convexReason(error) ?? failure);
     } finally {
       setBusy(false);
     }
@@ -76,6 +77,7 @@ export function ScheduleEditor({
     <OverlayShell
       visible={visible}
       onClose={onClose}
+      accessibilityLabel={title}
       cardStyle={[styles.card, anchor && styles.anchoredCard]}
       backdropStyle={[
         styles.backdrop,

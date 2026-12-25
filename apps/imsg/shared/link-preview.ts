@@ -33,6 +33,18 @@ export function isPublicPreviewHost(rawHost: string): boolean {
       if (words.slice(0, 5).every((word) => word === 0) && words[5] === 0xffff) {
         return publicIpv4([words[6] >>> 8, words[6] & 255, words[7] >>> 8, words[7] & 255]);
       }
+      // Reject IPv6 transition/special ranges that can encapsulate or translate private IPv4 targets:
+      // NAT64 (64:ff9b::/96, 64:ff9b:1::/48), IPv4-translated (::ffff:0:0:0/96), 6to4 (2002::/16),
+      // Teredo (2001::/32), and discard-only (100::/64).
+      if (
+        (words[0] === 0x0064 && words[1] === 0xff9b)
+        || (words[0] === 0 && words[1] === 0 && words[2] === 0 && words[3] === 0 && words[4] === 0xffff && words[5] === 0)
+        || words[0] === 0x2002
+        || (words[0] === 0x2001 && words[1] === 0)
+        || (words[0] === 0x0100 && words[1] === 0 && words[2] === 0 && words[3] === 0)
+      ) {
+        return false;
+      }
       return !words.slice(0, 6).every((word) => word === 0)
         && (words[0] & 0xfe00) !== 0xfc00
         && (words[0] & 0xffc0) !== 0xfe80

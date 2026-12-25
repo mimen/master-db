@@ -1,6 +1,7 @@
 import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { resultFromReceipt } from "../../apps/imsg/client/src/lib/command-results";
 import { NOT_SENT_AFTER_MS, NOT_SENT_ERROR } from "../../apps/imsg/shared/pending-send";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -12,6 +13,7 @@ const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url
 type T = TestConvex<typeof schema>;
 
 afterEach(() => {
+  vi.clearAllTimers();
   vi.useRealTimers();
 });
 
@@ -66,6 +68,104 @@ describe("a pending send", () => {
     await t.mutation(internal.comma.outbox.completeOutbox, { clientKey: "k", claimToken: claim!.claimToken!, status: "unknown" });
     const [bubble] = await t.run((ctx) => ctx.db.query("comma_messages").withIndex("by_guid", (q) => q.eq("guid", "temp-k")).collect());
     expect(bubble).toMatchObject({ sendState: "failed", imessage: { error: 1 } });
+  });
+});
+
+describe("a send whose answer was lost", () => {
+  const CHAT = "iMessage;-;+15550001111";
+  /** What the Mac reports when it reads a message it didn't hear arrive: no key. */
+  const copy = (c: Id<"comma_conversations">, guid: string, text = "hello", isFromMe = true) => ({
+    guid, conversationId: c, chatGuid: CHAT, dateCreated: Date.now(), isFromMe, text, service: "iMessage" as const,
+    error: 0, edited: false, retracted: false, isTapback: false, reactions: [], isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 1000,
+  });
+  const reads = (t: T, ...messages: (ReturnType<typeof copy> & { clientKey?: string })[]) => t.mutation(internal.comma.internal.upsertMessages, { messages });
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+  /** The Mini takes the send, then stops before its receipt. */
+  const claim = async (t: T, as: ReturnType<T["withIdentity"]>, c: Id<"comma_conversations">) => {
+    await send(as, c, false);
+    await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now(), leaseMs: 1000, limit: 1, lane: "imessage" });
+  };
+  const expireLease = async (t: T) => {
+    later(2_000);
+    await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now(), leaseMs: 1000, limit: 0, lane: "imessage" });
+  };
+  const landed = { bubbles: [["real-k", null]], outbox: [["k", "sent"]], last: "real-k" };
+
+  test("lands on the Mac's copy whenever that is read, and the copy takes its key so the app drops its failed bubble", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { t, as, c } = await setup();
+    await claim(t, as, c);
+    const real = copy(c, "real-k");
+    await expireLease(t);
+    expect(await state(t)).toMatchObject({ bubbles: [["temp-k", "failed"]], outbox: [["k", "unknown"]] });
+    await expect(as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k2" })).rejects.toThrow("Still checking");
+    later(10 * 60_000);
+    await reads(t, real);
+    expect(await state(t)).toEqual(landed);
+    expect((await t.run((ctx) => ctx.db.query("comma_messages").withIndex("by_clientKey", (q) => q.eq("clientKey", "k")).unique()))?.guid).toBe("real-k");
+  });
+
+  test("lands on a copy that was read before its lease ran out", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { t, as, c } = await setup();
+    await claim(t, as, c);
+    await reads(t, copy(c, "real-k"));
+    await expireLease(t);
+    expect(await state(t)).toEqual(landed);
+    // The app is still waiting on the command, and a receipt without its message would read as "Couldn't send".
+    const commandId = (await t.run((ctx) => ctx.db.query("comma_outbox").first()))!._id;
+    const receipt = await as.query(api.comma.outbox.getCommand, { commandId });
+    expect(receipt).toMatchObject({ status: "sent", result: { kind: "send", message: { guid: "real-k", text: "hello", clientKey: "k", error: 0 } } });
+    expect(resultFromReceipt(receipt!, "send")).toBeDefined();
+  });
+
+  test("a copy Messages marked as failed keeps that error in the receipt", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { t, as, c } = await setup();
+    await claim(t, as, c);
+    await reads(t, { ...copy(c, "real-k"), clientKey: "k", error: 22 });
+    await expireLease(t);
+    const row = await t.run((ctx) => ctx.db.query("comma_outbox").first());
+    expect(row).toMatchObject({ status: "sent", result: { message: { guid: "real-k", error: 22 } } });
+  });
+
+  test("stays Not delivered when the Mac reports nothing like it, and can then be retried", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { t, as, c } = await setup();
+    await claim(t, as, c);
+    await expireLease(t);
+    await reads(t, copy(c, "theirs", "hello", false), copy(c, "other", "hello?"));
+    later(4 * 60_000);
+    // The same words minutes later are another message.
+    await reads(t, copy(c, "again"));
+    expect((await state(t)).outbox).toEqual([["k", "unknown"]]);
+    await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k2" });
+    expect((await state(t)).outbox).toContainEqual(["k2", "pending"]);
+  });
+
+  test("a send lost in a long outage neither takes the same words from later nor reads the whole outage to find out", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { t, as, c } = await setup();
+    await claim(t, as, c);
+    later(2 * 60 * 60_000);
+    const typedOnThePhone = copy(c, "phone");
+    later(60 * 60_000);
+    await expireLease(t);
+    await reads(t, typedOnThePhone);
+    expect((await state(t)).outbox).toEqual([["k", "unknown"]]);
+  });
+
+  test("never takes a copy another send owns, or one from before it was written", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { t, as, c } = await setup();
+    await reads(t, copy(c, "before"));
+    later(60_000);
+    await t.run((ctx) => ctx.db.insert("comma_outbox", { clientKey: "first", lane: "imessage", status: "sent", attempts: 1, conversationId: c,
+      payload: { kind: "send", text: "hello" }, resultGuid: "owned", createdAt: Date.now(), updatedAt: Date.now() }));
+    await reads(t, copy(c, "owned"));
+    await claim(t, as, c);
+    await expireLease(t);
+    expect((await state(t)).outbox).toEqual([["first", "sent"], ["k", "unknown"]]);
   });
 });
 
@@ -259,6 +359,22 @@ describe("outbox and send integrity regressions", () => {
     const r3 = await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k4" });
     expect(r3).not.toBe(r1);
     expect((await state(t)).outbox.map(([key]) => key)).toEqual(["k", "k2", "k4"]);
+
+    // A device that still shows k as failed asks about k4, the last try, not about k2, which failed.
+    expect(await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k5" })).toBe(r3);
+    expect(await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k2", retryKey: "k6" })).toBe(r3);
+    expect((await state(t)).outbox.map(([key]) => key)).toEqual(["k", "k2", "k4"]);
+  });
+
+  test("a retry tapped on a dead connection is refused when it arrives after the deadline, and the bubble stays", async () => {
+    const { t, as, c } = await setup();
+    await send(as, c);
+    await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now() + NOT_SENT_AFTER_MS, leaseMs: 1000, limit: 10, lane: "imessage" });
+    const before = await state(t);
+    await expect(as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k2", clientSentAt: Date.now() - NOT_SENT_AFTER_MS })).rejects.toThrow(NOT_SENT_ERROR);
+    expect(await state(t)).toEqual(before);
+    await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k2", clientSentAt: Date.now() });
+    expect((await state(t)).outbox).toEqual([["k", "failed"], ["k2", "pending"]]);
   });
 
   test("a failed or expired send stamps sendState onto conversation.lastMessage so it stops looking like Waiting", async () => {
@@ -343,5 +459,73 @@ describe("outbox and send integrity regressions", () => {
     });
     const url = await t.mutation(internal.comma.media.bridgeMedia, { request: { kind: "upload", commandId: cmd2, storageId } });
     expect(typeof url).toBe("string");
+  });
+
+  test("retrySend refuses an unknown Slack send while its verification window is active, and allows it afterwards", async () => {
+    vi.useFakeTimers();
+    const { t, as } = await setup();
+    const accountId = await t.run((ctx) => ctx.db.insert("comma_accounts", {
+      platform: "slack", externalId: "T1", label: "AUF", selfHandles: ["slack:U1"], health: "ok", createdAt: 1,
+    }));
+    const sc = await t.run((ctx) => ctx.db.insert("comma_conversations", {
+      platform: "slack", accountId, conversationKey: "dm:D1", kind: "dm", slack: { channel: "D1" },
+      displayName: "Sam", isGroup: false, participants: [{ address: "slack:U2", name: "Sam" }], lastMessageAt: 1, isSpam: false, updatedAt: 1,
+    }));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "sk-unk", conversationId: sc, payload: { kind: "send", text: "checking" } });
+    const [claim] = await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now(), leaseMs: 1000, limit: 1, lane: "slack" });
+    await t.mutation(internal.comma.outbox.completeOutbox, { clientKey: "sk-unk", claimToken: claim!.claimToken!, status: "unknown", error: "timeout" });
+
+    await expect(as.mutation(api.comma.pendingSends.retrySend, { clientKey: "sk-unk", retryKey: "sk-retry" }))
+      .rejects.toThrow("Still checking whether this send went through");
+
+    // The last check can start at two minutes and wait half a minute on each request it makes.
+    vi.setSystemTime(Date.now() + 2 * 60_000 + 40_000);
+    await expect(as.mutation(api.comma.pendingSends.retrySend, { clientKey: "sk-unk", retryKey: "sk-retry" })).rejects.toThrow("Still checking");
+    vi.setSystemTime(Date.now() + 60_000);
+    const id = await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "sk-unk", retryKey: "sk-retry" });
+    expect(id).toBeDefined();
+  });
+
+  test("cancelling the only pending send clears the conversation preview while un-backfilled snapshots stay intact", async () => {
+    const { t, as } = await setup();
+    const emptyConv = await t.run((ctx) => ctx.db.insert("comma_conversations", {
+      conversationKey: "dm:+15550002222", primaryChatGuid: "iMessage;-;+15550002222", chatGuids: ["iMessage;-;+15550002222"],
+      displayName: "Empty", isGroup: false, participants: [], lastMessageAt: 0, isSpam: false, hasGroupPhoto: false, updatedAt: 1,
+    }));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "only-pending", conversationId: emptyConv, payload: { kind: "send", text: "draft send" } });
+    expect((await t.run((ctx) => ctx.db.get(emptyConv)))?.lastMessage?.guid).toBe("temp-only-pending");
+    expect(await as.mutation(api.comma.pendingSends.cancelSend, { clientKey: "only-pending" })).toBe(true);
+    expect((await t.run((ctx) => ctx.db.get(emptyConv)))?.lastMessage).toBeUndefined();
+
+    const snapConv = await t.run((ctx) => ctx.db.insert("comma_conversations", {
+      conversationKey: "dm:+15550003333", primaryChatGuid: "iMessage;-;+15550003333", chatGuids: ["iMessage;-;+15550003333"],
+      displayName: "Snap", isGroup: false, participants: [], lastMessageAt: 500, isSpam: false, hasGroupPhoto: false, updatedAt: 1,
+      lastMessage: { guid: "unbackfilled-real", text: "old preview", dateCreated: 500, isFromMe: false, senderName: null, hasAttachments: false },
+    }));
+    await t.run(async (ctx) => {
+      const { refreshLastMessage } = await import("./pendingSends");
+      await refreshLastMessage(ctx, snapConv);
+    });
+    expect((await t.run((ctx) => ctx.db.get(snapConv)))?.lastMessage?.guid).toBe("unbackfilled-real");
+  });
+
+  test("a cross-conversation echo retires the old conversation's pending bubble and refreshes its preview", async () => {
+    const { t, as, c } = await setup();
+    const other = await t.run((ctx) => ctx.db.insert("comma_conversations", {
+      conversationKey: "dm:+15550004444", primaryChatGuid: "iMessage;-;+15550004444", chatGuids: ["iMessage;-;+15550004444"],
+      displayName: "Other", isGroup: false, participants: [], lastMessageAt: 1, isSpam: false, hasGroupPhoto: false, updatedAt: 1,
+    }));
+    await send(as, c, false);
+    await t.mutation(internal.comma.internal.upsertMessages, {
+      messages: [{
+        guid: "real-elsewhere", conversationId: other, chatGuid: "iMessage;-;+15550004444", dateCreated: 5000,
+        isFromMe: true, text: "hello", service: "iMessage", error: 0, edited: false, retracted: false,
+        isTapback: false, reactions: [], isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 1,
+        clientKey: "k",
+      }],
+    });
+    expect((await t.run((ctx) => ctx.db.get(c)))?.lastMessage?.guid).toBe("earlier");
+    const leftover = await t.run((ctx) => ctx.db.query("comma_messages").withIndex("by_guid", (q) => q.eq("guid", "temp-k")).unique());
+    expect(leftover).toBeNull();
   });
 });

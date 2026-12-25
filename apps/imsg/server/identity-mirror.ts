@@ -45,6 +45,9 @@ export class IdentityMirror {
   private timer: ReturnType<typeof setInterval> | null = null;
   private warnedNames = false;
   private warnedChatCrm = false;
+  private refreshGen = 0;
+  private appliedNameGen = 0;
+  private appliedChatCrmGen = 0;
   private byKey = new Map<string, MirrorEntry>();
   private chatCrmByGuid = new Map<string, CrmData>();
 
@@ -140,9 +143,10 @@ export class IdentityMirror {
     const { convexCloudUrl, identityKey } = this.config;
     if (!convexCloudUrl || !identityKey) return;
 
+    const gen = ++this.refreshGen;
     await Promise.all([
-      this.refreshNameDirectory(convexCloudUrl, identityKey),
-      this.refreshChatCrm(convexCloudUrl, identityKey),
+      this.refreshNameDirectory(convexCloudUrl, identityKey, gen),
+      this.refreshChatCrm(convexCloudUrl, identityKey, gen),
     ]);
   }
 
@@ -151,7 +155,7 @@ export class IdentityMirror {
    * (once), keeping the last good snapshot rather than going blank on a
    * transient network error.
    */
-  private async refreshNameDirectory(convexCloudUrl: string, identityKey: string): Promise<void> {
+  private async refreshNameDirectory(convexCloudUrl: string, identityKey: string, gen: number): Promise<void> {
     try {
       const res = await fetch(`${convexCloudUrl}/api/query`, {
         method: "POST",
@@ -161,6 +165,7 @@ export class IdentityMirror {
           args: { key: identityKey },
           format: "json",
         }),
+        signal: AbortSignal.timeout(30_000),
       });
       if (!res.ok) {
         console.error(`identity-mirror: nameDirectory query failed with status ${res.status}`);
@@ -171,12 +176,14 @@ export class IdentityMirror {
         console.error(`identity-mirror: nameDirectory query error: ${body.errorMessage ?? "unknown"}`);
         return;
       }
+      if (gen <= this.appliedNameGen) return;
       const next = new Map<string, MirrorEntry>();
       for (const entry of body.value) {
         const key = handleMatchKey(entry.normalized);
         if (key) next.set(key, { name: entry.display_name, terms: entry.terms ?? [], crm: entry.crm ?? {} });
       }
       this.byKey = next;
+      this.appliedNameGen = gen;
     } catch (err) {
       if (!this.warnedNames) {
         console.error(`identity-mirror: ${err instanceof Error ? err.message : String(err)}`);
@@ -193,7 +200,7 @@ export class IdentityMirror {
    * someone actually favorited/prioritized/tagged/linked get a row at all).
    * Same swallow-log-once-keep-last-snapshot failure handling as names.
    */
-  private async refreshChatCrm(convexCloudUrl: string, identityKey: string): Promise<void> {
+  private async refreshChatCrm(convexCloudUrl: string, identityKey: string, gen: number): Promise<void> {
     try {
       const res = await fetch(`${convexCloudUrl}/api/query`, {
         method: "POST",
@@ -203,6 +210,7 @@ export class IdentityMirror {
           args: { key: identityKey },
           format: "json",
         }),
+        signal: AbortSignal.timeout(30_000),
       });
       if (!res.ok) {
         console.error(`identity-mirror: chatCrm query failed with status ${res.status}`);
@@ -213,7 +221,9 @@ export class IdentityMirror {
         console.error(`identity-mirror: chatCrm query error: ${body.errorMessage ?? "unknown"}`);
         return;
       }
+      if (gen <= this.appliedChatCrmGen) return;
       this.chatCrmByGuid = new Map(Object.entries(body.value));
+      this.appliedChatCrmGen = gen;
     } catch (err) {
       if (!this.warnedChatCrm) {
         console.error(`identity-mirror: ${err instanceof Error ? err.message : String(err)}`);

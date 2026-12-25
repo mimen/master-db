@@ -7,18 +7,26 @@ import type { ChatSummary, ConversationId, Message } from "@shared/types";
  */
 export function createInboundReadObserver() {
   let chat: ConversationId | null = null;
+  let initialized = false;
   let newestSeen = -Infinity;
   const seen = new Set<string>();
   return {
     observe(conversationId: ConversationId, messages: readonly Message[], active: boolean, readUntil = -Infinity): boolean {
       if (chat !== conversationId) {
         chat = conversationId;
+        initialized = false;
         newestSeen = -Infinity;
         seen.clear();
       }
+      if (!active) return false;
       const inbound = messages.filter((message) => !message.isFromMe && !message.isGroupEvent && !message.retracted);
-      if (!active || inbound.length === 0) return false;
-      const first = seen.size === 0;
+      if (inbound.length === 0) {
+        // An active outbound-only page still counts as the opening page so the first reply marks read.
+        if (messages.length > 0) initialized = true;
+        return false;
+      }
+      const first = !initialized;
+      initialized = true;
       const added = !first && inbound.some((message) => !seen.has(message.guid) && message.dateCreated >= newestSeen && message.dateCreated > readUntil);
       for (const message of inbound) {
         seen.add(message.guid);

@@ -56,6 +56,10 @@ export const linkEvent = mutation({
       throw new Error("linkEvent requires exactly one of personId, conversationId or chatGuid");
     }
 
+    if (personId) {
+      const person = await ctx.db.get(personId);
+      if (!person || person.merged_into) throw new Error("Person not found");
+    }
     const group = personId ? null : await groupConversation(ctx, { conversationId, chatGuid });
     const existing = group
       ? await groupCrm.events(ctx, group)

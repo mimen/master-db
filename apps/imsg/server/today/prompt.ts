@@ -3,6 +3,7 @@ import type { FunctionReturnType } from "convex/server";
 import type { GenericId } from "convex/values";
 import type { internal } from "../../../../convex/_generated/api";
 import type { TodayGroup, TodayItem } from "../../../../convex/schema/comma/validators";
+import { cutText } from "../../shared/cut-text";
 import { TODAY_LIMITS, TODAY_SETTLE_GROUP, TODAY_TIME_ZONE } from "../../shared/today";
 import { personMessage } from "../agent/context";
 import type { PersonLine, ThreadMessage } from "../agent/convex-port";
@@ -79,7 +80,7 @@ const REDUCE_TAIL = { carded: 3, uncarded: 5 } as const;
 
 /** Correspondent text can carry our own fence tags, `<thread>` among them; neutralize defuses them. */
 export function clean(text: string, max: number): string {
-  return neutralize(text).slice(0, max);
+  return cutText(neutralize(text), max);
 }
 
 /** The full LA date and time, as the prompts state it. */
@@ -240,7 +241,7 @@ export function renderUpdateTurn(input: {
 export type TodayDraft = { brief: string; groups: TodayGroup[]; items: TodayItem[]; dropped: number };
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-export const text = (value: unknown, max: number): string => typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max).trim() : "";
+export const text = (value: unknown, max: number): string => typeof value === "string" ? cutText(value.replace(/\s+/g, " ").trim(), max).trim() : "";
 
 /** The LLM trust boundary: keeps what validates, drops the rest, and never throws. */
 export function parseTodayOutput(raw: unknown, refs: ReadonlyMap<string, ConversationId>):

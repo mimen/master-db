@@ -16,6 +16,7 @@ export const CHATDB_SNAPSHOT_SQL =
 export class ReconcileBridge {
   cursor: number;
   lastReconcileAt: number | null = null;
+  consecutiveFailures = 0;
   private target: string;
   private chatDb: Database | null = null;
   private work: RetryWork;
@@ -37,6 +38,7 @@ export class ReconcileBridge {
     }
     try {
       this.chatDb = new Database(options.chatDbPath ?? Bun.env.CHATDB_PATH ?? `${Bun.env.HOME}/Library/Messages/chat.db`, { readonly: true });
+      this.chatDb.exec("PRAGMA busy_timeout = 5000");
       this.chatDb.query("SELECT ROWID FROM message LIMIT 1").get();
       console.log("comma bridge: chat.db readable");
     } catch (error) {
@@ -46,7 +48,8 @@ export class ReconcileBridge {
     }
     const now = options.now ?? Date.now;
     this.work = new RetryWork("reconcile", () => writer.exclusive(async () => {
-      await writer.refreshChats();
+      try {
+        await writer.refreshChats();
       const latest = bbValue(await writer.deps.bb.queryMessages({ limit: 1, offset: 0, highestRowid: true }))[0];
       if (latest) sourceVersion(latest);
       // Read inventory and MAX(ROWID) in one SQLite statement so max can never advance past a row missing from inventory.
@@ -66,6 +69,7 @@ export class ReconcileBridge {
         if (seq >= this.cursor) max = this.cursor;
         else throw new Error("Source ROWID reset, refusing to move cursor backwards");
       }
+      let complete = true;
       for (let after = this.cursor; after < max; after += 1000) {
         const through = Math.min(after + 1000, max);
         const unique = new Map<string, BBMessage>();
@@ -84,20 +88,26 @@ export class ReconcileBridge {
           if (!fetched) throw new Error(`Missing inventory message ${row.guid}`);
           unique.set(row.guid, { ...fetched, originalROWID: row.originalROWID });
         }
-        await writer.postMessages([...unique.values()]);
-        await this.checkpoint(through);
+        // The cursor waits before the first page with a held message, so a passing error can't skip it; later pages still post.
+        if ((await writer.postReadable([...unique.values()])).held.size) complete = false;
+        if (complete) await this.checkpoint(through);
       }
       // Bound ROWIDs as well as dates so arrivals cannot shift offset pages mid-scan.
       const afterDate = now() - RESCAN_MS - 1;
       for (let offset = 0; ; offset += 1000) {
         const page = bbValue(await writer.deps.bb.queryMessages({ limit: 1000, offset,
           rowidRange: { after: 0, through: max }, dateCreatedAfter: afterDate }));
-        await writer.postMessages([...new Map(page.map((row) => [row.guid, row])).values()]);
+        await writer.postReadable([...new Map(page.map((row) => [row.guid, row])).values()]);
         if (page.length < 1000) break;
       }
       const at = now();
       await writer.deps.ingest.post("sync", { key: "continuous", cursor: String(this.cursor), lastReconcileAt: at });
       this.lastReconcileAt = at;
+      this.consecutiveFailures = 0;
+      } catch (error) {
+        this.consecutiveFailures += 1;
+        throw error;
+      }
     }));
     let connected = false;
     this.unsubscribe = writer.deps.bb.onEvent((event) => {

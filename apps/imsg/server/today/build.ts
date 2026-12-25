@@ -49,6 +49,7 @@ const CARD_BUDGET_MS = 120_000;
 export const FAILURE_COPY: Record<GatewayFailureKind, string> = {
   timeout: "The gateway timed out",
   provider: "Opus 5.6 was unavailable",
+  refusal: "The model refused this request",
   "invalid-output": "The answer didn't parse",
   "schema-unsupported": "The answer didn't parse",
   shared: "The AI gateway is down",
@@ -249,6 +250,7 @@ async function buildFresh(deps: TodayBuildDeps, claim: TodayClaim, signal: Abort
     tokens: sizeAfter(answer, () => estimateTokens(system + prompt + reply)), compactions: 0, nextRef: read.length + 1,
     threads: Object.fromEntries(kept.map((thread) => [thread.candidate.conversationId, sessionThread(thread)])),
     items: draft.items.map((item) => item.conversationId),
+    seenCandidates: candidates.map((c) => c.conversationId),
   };
   deps.log?.(buildLogLine({
     mode: "fresh", read: { recent: selection.recent.length, rotated: selection.rotated.length, waiting: selection.waiting.length },
@@ -302,6 +304,7 @@ async function buildUpdate(deps: TodayBuildDeps, claim: TodayClaim, signal: Abor
     turns: [...session.turns, { role: "user", content: turn }, { role: "assistant", content: reply }],
     tokens: sizeAfter(answer, () => session.tokens + estimateTokens(turn + reply)), nextRef, threads: threadsNow,
     items: draft.items.map((item) => item.conversationId),
+    seenCandidates: candidates.map((c) => c.conversationId),
   };
   deps.log?.(buildLogLine({
     mode: "update", read: { fresh: plan.fresh.length, deeper: plan.deeper.length, gone: plan.gone.length, room: plan.room },

@@ -21,7 +21,7 @@ import { imessage, isGroupKind, PLATFORM_IDENTITY } from "./conversationIdentity
 import { findAlias, findAttachment, findByChatGuid, findByKey, findMessage } from "./conversationLookup";
 import { resurfaceOnMessages } from "./later";
 import { FLAT_ATTACHMENT_UNSET, FLAT_MESSAGE_UNSET, inScope, MODEL_TEXT_UNSET, postedAttachment, postedMessage, type AccountScope } from "./messageShape";
-import { landEcho, refreshLastMessage } from "./pendingSends";
+import { landEcho, landUnkeyedCopy, refreshLastMessage } from "./pendingSends";
 import { schedulePersonSummaries } from "./personSummaries";
 import { fromTapback } from "./reactions";
 import { applyReaction } from "./reactionStore";
@@ -158,6 +158,7 @@ export const upsertMessages = internalMutation({
       if (existing) await ctx.db.patch(existing._id, { ...MODEL_TEXT_UNSET, ...message, ...FLAT_MESSAGE_UNSET });
       else await ctx.db.insert("comma_messages", message);
       await landEcho(ctx, message);
+      if (account.platform === "imessage") await landUnkeyedCopy(ctx, message);
       written++;
       if (!isPendingGuid(message.guid) && !imessage.isAssociatedMessage && !message.retracted && !message.isGroupEvent) real.push(message);
       touchedConversations.add(message.conversationId);
@@ -358,54 +359,132 @@ export const mergeDuplicateConversations = internalMutation({
       }
     }
     const merges: { kept: Id<"comma_conversations">; removed: Id<"comma_conversations">; key: string }[] = [];
+    const remap = new Map<Id<"comma_conversations">, Id<"comma_conversations">>();
     const removed = new Set<string>();
     for (const group of byGuid.values()) {
       if (group.length < 2) continue;
       const [keep, ...rest] = [...group].sort((a, b) => a._creationTime - b._creationTime);
       if (!keep) continue;
+      let currentKeep = keep;
       for (const dup of rest) {
         if (removed.has(dup._id) || dup._id === keep._id) continue;
         removed.add(dup._id);
         merges.push({ kept: keep._id, removed: dup._id, key: dup.conversationKey });
         if (dryRun) continue;
+        remap.set(dup._id, keep._id);
         const id = dup._id;
         const moved = [
           ...(await ctx.db.query("comma_messages").withIndex("by_conversation_date", (q) => q.eq("conversationId", id)).collect()),
           ...(await ctx.db.query("comma_attachments").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
           ...(await ctx.db.query("comma_reactions").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
-          ...(await ctx.db.query("comma_drafts").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
-          ...(await ctx.db.query("comma_suggestions").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
           ...(await ctx.db.query("comma_triage_events").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
-          ...(await ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
+          ...(await ctx.db.query("comma_agent_chats").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
+          ...(await ctx.db.query("comma_talk_items").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
+          ...(await ctx.db.query("comma_chat_aliases").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
         ];
         for (const row of moved) await ctx.db.patch(row._id, { conversationId: keep._id });
-        const crm = [
+
+        // Singleton-per-conversation tables: merge conflicts instead of creating duplicate rows that break .unique().
+        const drafts = [
+          ...(await ctx.db.query("comma_drafts").withIndex("by_conversationId", (q) => q.eq("conversationId", keep._id)).collect()),
+          ...(await ctx.db.query("comma_drafts").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
+        ].sort((a, b) => b.updatedAt - a.updatedAt);
+        if (drafts[0]) {
+          if (drafts[0].conversationId !== keep._id) await ctx.db.patch(drafts[0]._id, { conversationId: keep._id });
+          for (const extra of drafts.slice(1)) await ctx.db.delete(extra._id);
+        }
+
+        const shelves = [
+          ...(await ctx.db.query("comma_suggestions").withIndex("by_conversationId", (q) => q.eq("conversationId", keep._id)).collect()),
+          ...(await ctx.db.query("comma_suggestions").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
+        ];
+        const shelvesByModel = new Map<string, typeof shelves>();
+        for (const shelf of shelves) {
+          const model = shelf.model ?? "opus";
+          shelvesByModel.set(model, [...(shelvesByModel.get(model) ?? []), shelf]);
+        }
+        for (const groupShelves of shelvesByModel.values()) {
+          const sorted = [...groupShelves].sort((a, b) => b.createdAt - a.createdAt);
+          if (sorted[0] && sorted[0].conversationId !== keep._id) await ctx.db.patch(sorted[0]._id, { conversationId: keep._id });
+          for (const extra of sorted.slice(1)) await ctx.db.delete(extra._id);
+        }
+
+        const states = [
+          ...(await ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", keep._id)).collect()),
+          ...(await ctx.db.query("comma_conversation_state").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
+        ].sort((a, b) => b.updatedAt - a.updatedAt);
+        if (states[0]) {
+          const readAt = Math.max(...states.map((s) => s.readAt ?? 0));
+          await ctx.db.patch(states[0]._id, {
+            conversationId: keep._id,
+            pinned: states.some((s) => s.pinned),
+            mutedUnresponded: states.some((s) => s.mutedUnresponded),
+            markedUnread: states.some((s) => s.markedUnread),
+            ...(readAt > 0 ? { readAt } : {}),
+          });
+          for (const extra of states.slice(1)) await ctx.db.delete(extra._id);
+        }
+
+        const presences = [
+          ...(await ctx.db.query("comma_presence").withIndex("by_conversationId", (q) => q.eq("conversationId", keep._id)).collect()),
+          ...(await ctx.db.query("comma_presence").withIndex("by_conversationId", (q) => q.eq("conversationId", id)).collect()),
+        ];
+        if (presences[0]) {
+          if (presences[0].conversationId !== keep._id) await ctx.db.patch(presences[0]._id, { conversationId: keep._id });
+          for (const extra of presences.slice(1)) await ctx.db.delete(extra._id);
+        }
+
+        const chatCrmRows = [
+          ...(await ctx.db.query("chat_crm").withIndex("by_conversation", (q) => q.eq("conversation_id", keep._id)).collect()),
           ...(await ctx.db.query("chat_crm").withIndex("by_conversation", (q) => q.eq("conversation_id", id)).collect()),
+        ];
+        if (chatCrmRows[0]) {
+          const priorities = chatCrmRows.flatMap((r) => (r.priority !== undefined ? [r.priority] : []));
+          await ctx.db.patch(chatCrmRows[0]._id, {
+            conversation_id: keep._id,
+            is_favorite: chatCrmRows.some((r) => r.is_favorite) || undefined,
+            ...(priorities.length ? { priority: Math.min(...priorities) } : {}),
+          });
+          for (const extra of chatCrmRows.slice(1)) await ctx.db.delete(extra._id);
+        }
+
+        const crm = [
           ...(await ctx.db.query("tags").withIndex("by_conversation", (q) => q.eq("conversation_id", id)).collect()),
           ...(await ctx.db.query("event_links").withIndex("by_conversation", (q) => q.eq("conversation_id", id)).collect()),
         ];
         for (const row of crm) await ctx.db.patch(row._id, { conversation_id: keep._id });
-        for (const alias of await ctx.db.query("comma_chat_aliases").withIndex("by_conversationId", (q) => q.eq("conversationId", dup._id)).collect()) {
-          await ctx.db.patch(alias._id, { conversationId: keep._id });
-        }
-        // Outbox and scheduled have no conversationId index; both stay small.
-        for (const row of [...(await ctx.db.query("comma_scheduled").collect()), ...(await ctx.db.query("comma_outbox").collect())]) {
-          if (row.conversationId === dup._id) await ctx.db.patch(row._id, { conversationId: keep._id });
-        }
+
+        const mergedChatGuids = [...new Set([...(currentKeep.chatGuids ?? []), ...(dup.chatGuids ?? [])])].sort();
+        const dupIsNewer = dup.lastMessageAt > currentKeep.lastMessageAt;
+        const nextLastMessage = dupIsNewer ? (dup.lastMessage ?? currentKeep.lastMessage) : (currentKeep.lastMessage ?? dup.lastMessage);
+        const nextLastMessageAt = Math.max(currentKeep.lastMessageAt, dup.lastMessageAt);
         await ctx.db.patch(keep._id, {
           conversationKey: dup.conversationKey,
-          lastMessage: keep.lastMessage ?? dup.lastMessage,
-          lastMessageAt: Math.max(keep.lastMessageAt, dup.lastMessageAt),
+          ...(mergedChatGuids.length ? { chatGuids: mergedChatGuids } : {}),
+          lastMessage: nextLastMessage,
+          lastMessageAt: nextLastMessageAt,
           updatedAt: Date.now(),
         });
+        currentKeep = { ...currentKeep, chatGuids: mergedChatGuids, lastMessage: nextLastMessage, lastMessageAt: nextLastMessageAt };
         await ctx.db.delete(dup._id);
+      }
+    }
+    if (!dryRun && remap.size > 0) {
+      // Unindexed secondary references: scan once per mutation only when duplicates were actually merged.
+      for (const row of [...(await ctx.db.query("comma_scheduled").collect()), ...(await ctx.db.query("comma_outbox").collect())]) {
+        const target = row.conversationId ? remap.get(row.conversationId) : undefined;
+        if (target) await ctx.db.patch(row._id, { conversationId: target });
+      }
+      for (const row of await ctx.db.query("comma_person_summaries").collect()) {
+        const target = row.conversationId ? remap.get(row.conversationId) : undefined;
+        if (target) await ctx.db.patch(row._id, { conversationId: target });
       }
     }
     return merges;
   },
 });
 
-/** Bridge media seeding: on-disk attachments still missing Convex storage, a page at a time. */
+/** Bridge media seeding: iMessage attachments still missing Convex storage, a page at a time. Convex downloads the other platforms' files itself. */
 export const mediaBacklog = internalMutation({
   args: { cursor: v.union(v.string(), v.null()), limit: v.number() },
   returns: v.object({
@@ -423,7 +502,7 @@ export const mediaBacklog = internalMutation({
   handler: async (ctx, { cursor, limit }) => {
     const page = await ctx.db.query("comma_attachments").paginate({ cursor, numItems: Math.min(limit, 500) });
     const items = page.page
-      .filter((a) => !a.hideAttachment && (!a.thumbStorageId || !a.originalStorageId))
+      .filter((a) => inScope(a, BRIDGE_MEDIA_SCOPE) && !a.hideAttachment && (!a.thumbStorageId || !a.originalStorageId))
       .map((a) => ({
         guid: a.guid,
         mimeType: a.mimeType,
@@ -444,13 +523,16 @@ export const setSuggestions = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const existing = await ctx.db
+    const model = args.payload.selectedModel;
+    const shelves = await ctx.db
       .query("comma_suggestions")
       .withIndex("by_conversationId", (q) => q.eq("conversationId", args.conversationId))
-      .unique();
-    const row = { ...args, createdAt: Date.now() };
-    if (existing) await ctx.db.replace(existing._id, row);
+      .collect();
+    const matching = shelves.filter((row) => (row.model ?? "opus") === model);
+    const row = { ...args, model, createdAt: Date.now() };
+    if (matching[0]) await ctx.db.replace(matching[0]._id, row);
     else await ctx.db.insert("comma_suggestions", row);
+    for (const extra of matching.slice(1)) await ctx.db.delete(extra._id);
     return null;
   },
 });

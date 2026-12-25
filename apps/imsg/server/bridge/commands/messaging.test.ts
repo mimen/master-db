@@ -206,3 +206,40 @@ test("FaceTime creates and sends the link and returns the message", async () => 
   spyOn(h.bb, "sendText").mockRejectedValue(new Error("socket closed"));
   await expect(messagingHandlers.createFaceTimeLink.execute(h.context)).rejects.toBeInstanceOf(UnknownSendError);
 });
+
+test("markRead skips BlueBubbles when an inbound message arrived after the read was queued", async () => {
+  const h = harness();
+  await h.writer.refreshChats();
+  const markRead = spyOn(h.commands, "markRead");
+  const context = { ...h.context, row: { ...h.context.row, createdAt: 10_000 } };
+  await h.writer.postMessages([
+    { guid: "late-in", originalROWID: 99, text: "just arrived", dateCreated: 15_000, isFromMe: false, chats: [{ guid: CHAT }] },
+  ]);
+  expect(await messagingHandlers.markRead.execute(context)).toEqual({ kind: "markRead", ok: true });
+  expect(markRead).not.toHaveBeenCalled();
+});
+
+test("react sends tapback to the sibling chat that actually owns the target message and unsend/edit/delete transport errors throw UnknownSendError", async () => {
+  const h = harness();
+  const SIBLING = "SMS;-;+15550001111";
+  const bb = new FakeBlueBubbles({
+    chats: [
+      { guid: CHAT, messages: [] },
+      { guid: SIBLING, messages: [{ guid: "sms-msg", originalROWID: 2, text: "from sms", dateCreated: 5000, isFromMe: false, chats: [{ guid: SIBLING }] }] },
+    ],
+  });
+  const writer = new MessageWriter({ bb, db: new OverlayDb(":memory:"), ingest: h.ingest });
+  await writer.refreshChats();
+  const commands = new ChatCommands(bb, new ContactBook(bb));
+  const reactSpy = spyOn(bb, "react");
+  const ctx = { ...h.context, chatGuid: CHAT, commands, writer };
+  await messagingHandlers.react.execute(ctx, { kind: "react", messageGuid: "sms-msg", reaction: "love", remove: false });
+  expect(reactSpy).toHaveBeenCalledWith(SIBLING, "sms-msg", "love", 0);
+
+  spyOn(bb, "unsend").mockRejectedValue(new Error("socket dropped"));
+  spyOn(bb, "edit").mockRejectedValue(new Error("socket dropped"));
+  spyOn(bb, "deleteMessage").mockRejectedValue(new Error("socket dropped"));
+  await expect(messagingHandlers.unsend.execute(ctx, { kind: "unsend", messageGuid: "sms-msg" })).rejects.toBeInstanceOf(UnknownSendError);
+  await expect(messagingHandlers.edit.execute(ctx, { kind: "edit", messageGuid: "sms-msg", text: "edited" })).rejects.toBeInstanceOf(UnknownSendError);
+  await expect(messagingHandlers.delete.execute(ctx, { kind: "delete", messageGuid: "sms-msg" })).rejects.toBeInstanceOf(UnknownSendError);
+});

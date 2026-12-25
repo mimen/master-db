@@ -43,10 +43,8 @@ export const comma_conversations = defineTable(conversationFields)
   .index("by_platform_account_lastMessageAt", ["platform", "accountId", "lastMessageAt"])
   /** The Messages list: every conversation it can show, newest first. */
   .index("by_unlisted_lastMessageAt", ["unlisted", "lastMessageAt"])
-  .index("by_kind_lastMessageAt", ["kind", "lastMessageAt"])
   /** The Mail workspace's list: email threads in the inbox, newest first. */
   .index("by_gmailInbox_lastMessageAt", ["gmail.inInbox", "lastMessageAt"])
-  .index("by_primaryChatGuid", ["primaryChatGuid"])
   .index("by_unreadCount", ["unread.count"]);
 
 export const comma_chat_aliases = defineTable(chatAliasFields)
@@ -86,10 +84,15 @@ export const comma_triage_events = defineTable(triageEventFields)
   .index("by_conversationId", ["conversationId"])
   .index("by_conversation_message", ["conversationId", "messageGuid"]);
 
-export const comma_outbox = defineTable(outboxFields)
+export const comma_outbox = defineTable({
+  ...outboxFields,
+  /** When a send whose answer was lost turned up in Slack or Gmail, so a second try at it is answered with this one. Only sent rows have it. */
+  foundAt: v.optional(v.number()),
+})
   .index("by_clientKey", ["clientKey"])
   .index("by_status_createdAt", ["status", "createdAt"])
   .index("by_lane_status_createdAt", ["lane", "status", "createdAt"])
+  .index("by_conversation_createdAt", ["conversationId", "createdAt"])
   .index("by_resultGuid", ["resultGuid"]);
 
 export const comma_drafts = defineTable(draftFields).index("by_conversationId", ["conversationId"]).index("by_updatedAt", ["updatedAt"]);
@@ -97,7 +100,9 @@ export const comma_drafts = defineTable(draftFields).index("by_conversationId", 
 export const comma_talk_items = defineTable(talkItemFields)
   .index("by_bot_itemId", ["bot", "itemId"])
   .index("by_personId", ["personId"])
+  .index("by_person_doneAt", ["personId", "doneAt"])
   .index("by_conversationId", ["conversationId"])
+  .index("by_conversation_doneAt", ["conversationId", "doneAt"])
   .index("by_doneAt", ["doneAt"]);
 
 export const comma_scheduled = defineTable(scheduledFields)
@@ -113,16 +118,19 @@ export const comma_sync_state = defineTable(syncStateFields).index("by_key", ["k
 export const comma_presence = defineTable(presenceFields).index("by_conversationId", ["conversationId"]);
 export const comma_bridge_state = defineTable(v.union(v.object(executorStatusFields), v.object(legacyBridgeStateFields), v.object(agentBridgeStateFields)))
   .index("by_key", ["key"]);
-export const comma_uploads = defineTable(uploadFields).index("by_storageId", ["storageId"]).index("by_commandId", ["commandId"]);
+export const comma_uploads = defineTable(uploadFields).index("by_storageId", ["storageId"]);
 
 export const comma_agent_chats = defineTable(agentChatFields)
   .index("by_conversationId", ["conversationId"])
-  .index("by_settledAt", ["settledAt"]);
+  .index("by_settledAt", ["settledAt"])
+  .index("by_state", ["state"]);
 export const comma_agent_items = defineTable(agentItemFields)
   .index("by_chat_ordinal", ["chatId", "ordinal"])
   .index("by_chat_key", ["chatId", "key"])
   .index("by_key", ["key"]);
-export const comma_agent_commands = defineTable(agentCommandFields).index("by_status_createdAt", ["status", "createdAt"]);
+export const comma_agent_commands = defineTable(agentCommandFields)
+  .index("by_status_createdAt", ["status", "createdAt"])
+  .index("by_chatId", ["chatId"]);
 
 export const comma_today_queue = defineTable(todayQueueFields).index("by_day", ["day"]);
 

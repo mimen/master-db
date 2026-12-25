@@ -164,6 +164,30 @@ function isQuoteOrSignature(element: Element): boolean {
     (element.tagName === "blockquote" && attr(element, "type") === "cite");
 }
 
+/** The first words inside, trimmed where they are found and not again at every level around them. */
+function firstText(node: Node): string {
+  if (defaultTreeAdapter.isTextNode(node)) return node.value.trimStart();
+  if (!defaultTreeAdapter.isElementNode(node)) return "";
+  for (const child of node.childNodes) {
+    const text = firstText(child);
+    if (text) return text;
+  }
+  return "";
+}
+
+/**
+ * What was written under a quoted part inside Gmail's quote: answering between the lines splits its blockquote, and
+ * leaves the answers beside the pieces.
+ */
+function answersIn(element: Element): Node[] {
+  if (element.tagName === "blockquote" || !/ gmail_quote /.test(` ${attr(element, "class") ?? ""} `)) return [];
+  const quoted = (node: Node) => defaultTreeAdapter.isElementNode(node) && node.tagName === "blockquote";
+  // A forward's dashes head the same wrapper, and everything under them is somebody else's.
+  if (firstText(element).startsWith("-----")) return [];
+  const first = element.childNodes.findIndex(quoted);
+  return first < 0 ? [] : element.childNodes.slice(first).filter((node) => !quoted(node));
+}
+
 /** HTML as plain text, block by block. With `newOnly`, quoted history and signatures are left out. */
 export function htmlToText(html: string, { newOnly = false }: { newOnly?: boolean } = {}): string {
   const parts: string[] = [];
@@ -174,7 +198,10 @@ export function htmlToText(html: string, { newOnly = false }: { newOnly?: boolea
     }
     if (!defaultTreeAdapter.isElementNode(node) && node.nodeName !== "#document") return;
     const element = defaultTreeAdapter.isElementNode(node) ? node : null;
-    if (element && (SKIPPED.has(element.tagName) || (newOnly && isQuoteOrSignature(element)))) return;
+    if (element && (SKIPPED.has(element.tagName) || (newOnly && isQuoteOrSignature(element)))) {
+      if (newOnly) for (const answer of answersIn(element)) walk(answer);
+      return;
+    }
     const block = element !== null && BLOCKS.has(element.tagName);
     if (block) parts.push("\n");
     for (const child of (node as ParentNode).childNodes) walk(child);

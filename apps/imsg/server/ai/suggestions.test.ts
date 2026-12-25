@@ -166,9 +166,10 @@ describe("extractEventSuggestion", () => {
     expect(extractEventSuggestion(found(), vague, now)).toBeNull();
   });
 
-  test("drops a start in the past or with a malformed shape", () => {
+  test("drops a start in the past, with a malformed shape, or with an impossible calendar date", () => {
     expect(extractEventSuggestion(found({ start: "2026-08-28T18:00" }), agreed, now)).toBeNull();
     expect(extractEventSuggestion(found({ start: "sunday 6pm" }), agreed, now)).toBeNull();
+    expect(extractEventSuggestion(found({ start: "2027-02-31T18:00" }), agreed, now)).toBeNull();
   });
 
   test("coerces an out-of-range duration to an hour", () => {

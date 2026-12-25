@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 
+import { extractInstagramPage } from "./saved-instagram";
 import { takeUntilKnown } from "./saved-lib";
 import { parseResults } from "./saved-triage";
+import { parseFromFileArg } from "./saved-x";
 
 describe("takeUntilKnown", () => {
   const id = (s: string) => s;
@@ -32,5 +34,50 @@ describe("parseResults", () => {
     expect(parseResults(text, batch)).toEqual([
       { platform: "x", platform_id: "1", summary: "A tool", tags: ["ai agents", "x"], suggestion: "try this tool" },
     ]);
+  });
+
+  test("drops non-string, whitespace-only, or null rows without throwing (L-15)", () => {
+    const text = `[null, {"platform_id":"1","summary":123,"tags":[],"suggestion":"drop"}, {"platform_id":"C","summary":"   ","tags":[],"suggestion":"drop"}]`;
+    expect(parseResults(text, batch)).toEqual([]);
+  });
+
+  test("strips empty tags, deduplicates case-insensitively, and caps at four unique tags", () => {
+    const text = `[{"platform_id":"1","summary":"Tool","tags":["  ","AI","ai","","Tools","music","dj","extra"],"suggestion":"try this tool"}]`;
+    expect(parseResults(text, batch)).toEqual([
+      { platform: "x", platform_id: "1", summary: "Tool", tags: ["ai", "tools", "music", "dj"], suggestion: "try this tool" },
+    ]);
+  });
+});
+
+describe("extractInstagramPage", () => {
+  test("drops null items and entries without a media code", () => {
+    const seen = new Set<string>();
+    const out = extractInstagramPage(
+      { items: [null, {}, { media: null }, { media: {} }, { media: { code: "ABC" } }], more_available: true, next_max_id: "cur1" },
+      seen,
+    );
+    expect(out.batch.map((m) => m.code)).toEqual(["ABC"]);
+    expect(out.nextMaxId).toBe("cur1");
+    expect(seen.has("cur1")).toBe(true);
+  });
+
+  test("stops paging when more_available is false, next_max_id is empty, or cursor repeats", () => {
+    const seen = new Set<string>(["cur1"]);
+    expect(extractInstagramPage({ items: [], more_available: true, next_max_id: "cur1" }, seen).nextMaxId).toBeNull();
+    expect(extractInstagramPage({ items: [], more_available: true, next_max_id: "" }, seen).nextMaxId).toBeNull();
+    expect(extractInstagramPage({ items: [], more_available: false, next_max_id: "cur2" }, seen).nextMaxId).toBeNull();
+    expect(extractInstagramPage(undefined, seen)).toEqual({ batch: [], nextMaxId: null });
+  });
+});
+
+describe("parseFromFileArg", () => {
+  test("returns undefined when absent and the path when provided", () => {
+    expect(parseFromFileArg(["--max", "50"])).toBeUndefined();
+    expect(parseFromFileArg(["--from-file", "bookmarks.json"])).toBe("bookmarks.json");
+  });
+
+  test("throws when --from-file has no value or is followed by another flag", () => {
+    expect(() => parseFromFileArg(["--from-file"])).toThrow("--from-file requires a file path");
+    expect(() => parseFromFileArg(["--from-file", "--max", "10"])).toThrow("--from-file requires a file path");
   });
 });
