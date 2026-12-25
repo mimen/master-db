@@ -2,6 +2,7 @@ import { ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
 import type { Hono } from "hono";
 
+import { CONVEX_TOKEN_CALLER_HEADER } from "../shared/convex-token-request";
 import type { Config } from "./config";
 
 // Declared locally: importing @convex-dev/auth/server pulls its DOM-flavoured
@@ -41,17 +42,15 @@ function extractHostname(hostValue: string): string | null {
 }
 
 /**
- * Rejects DNS-rebinding hosts and cross-site browser subresource requests while permitting
- * loopback, Tailscale Serve (*.ts.net), Tauri, native iOS, and CLI callers (which omit Sec-Fetch-Site).
+ * The request came to loopback or Tailscale Serve (*.ts.net) by name, which a rebound DNS name does not, and its caller
+ * meant to ask: Comma's own page, which the browser marks same-origin, or a caller that names itself. A redirect can do
+ * neither. Tailscale's login header is no proof of that, because it says whose machine asked, and the Mini is signed in too.
  */
-export function isAllowedTokenRequest(
-  hostHeader: string | undefined,
-  requestUrl: string,
-  secFetchSite: string | undefined,
-): boolean {
-  if (secFetchSite?.trim().toLowerCase() === "cross-site") return false;
-  const rawHost = hostHeader !== undefined ? hostHeader : new URL(requestUrl).host;
-  const hostname = extractHostname(rawHost);
+export function isAllowedTokenRequest({ headers, url }: Pick<Request, "headers" | "url">): boolean {
+  const site = headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (site === "cross-site") return false;
+  if (site !== "same-origin" && !headers.get(CONVEX_TOKEN_CALLER_HEADER)?.trim()) return false;
+  const hostname = extractHostname(headers.get("host") ?? new URL(url).host);
   if (!hostname) return false;
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || TAILNET_HOST.test(hostname);
 }
@@ -87,7 +86,7 @@ export function registerConvexTokenRoute(
 
   app.get("/api/convex-token", async (c) => {
     c.header("Cache-Control", "no-store");
-    if (!isAllowedTokenRequest(c.req.header("host"), c.req.url, c.req.header("sec-fetch-site"))) {
+    if (!isAllowedTokenRequest(c.req.raw)) {
       return c.json({ error: "Forbidden" }, 403);
     }
     const secret = config.commaBridgeSecret;

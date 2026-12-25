@@ -2,6 +2,7 @@
 // and that Convex itself still rejects callers without a session.
 // Usage: bun scripts/verify-convex-only.ts [origin]
 
+import { CONVEX_TOKEN_HEADERS } from "../shared/convex-token-request";
 import { productionUrl } from "./deployment/runtime";
 
 const origin = process.argv[2] ?? await productionUrl();
@@ -26,7 +27,7 @@ function check(ok: boolean, label: string): void {
 }
 
 for (const path of retained) {
-  const response = await fetch(origin + path);
+  const response = await fetch(origin + path, { headers: CONVEX_TOKEN_HEADERS });
   check(response.ok, `retained ${path} -> ${response.status}`);
 }
 for (const path of removed) {
@@ -39,7 +40,7 @@ const events = await fetch(`${origin}/events`, { signal: AbortSignal.timeout(500
 check(!events?.headers.get("content-type")?.includes("text/event-stream"), `removed /events stream -> ${events?.headers.get("content-type") ?? "no response"}`);
 await events?.body?.cancel();
 
-const tokenResponse = await fetch(`${origin}/api/convex-token`);
+const tokenResponse = await fetch(`${origin}/api/convex-token`, { headers: CONVEX_TOKEN_HEADERS });
 const { token } = (await tokenResponse.json()) as { token?: string };
 const listConversations = (authorization?: string) => fetch(`${convexUrl}/api/query`, {
   method: "POST",

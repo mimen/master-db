@@ -1,3 +1,5 @@
+import { CONVEX_TOKEN_HEADERS } from "@shared/convex-token-request";
+
 /**
  * The Convex socket upgrade takes 200 to 330 ms, and the token request needs the bundle
  * first. index.html starts both before the bundle downloads (scripts/post-export.ts), and
@@ -18,7 +20,7 @@ export function bootScript(socketUrl: string, tokenTimeoutMs: number = BOOT_TOKE
   return `(function(){var b=window.${GLOBAL}={};try{b.socket=new WebSocket(${JSON.stringify(socketUrl)})}catch(e){}` +
     `var c=typeof AbortController!="undefined"?new AbortController:null;` +
     `var t=c?setTimeout(function(){c.abort()},${tokenTimeoutMs}):0;` +
-    `b.token=fetch("/api/convex-token",c?{signal:c.signal}:undefined);` +
+    `b.token=fetch("/api/convex-token",{headers:${JSON.stringify(CONVEX_TOKEN_HEADERS)},signal:c?c.signal:undefined});` +
     `b.token.then(function(){clearTimeout(t)},function(){clearTimeout(t)})})()`;
 }
 

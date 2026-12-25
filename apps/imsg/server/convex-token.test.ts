@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 
+import { CONVEX_TOKEN_HEADERS } from "../shared/convex-token-request";
 import { registerConvexTokenRoute, type ConvexAuthClient } from "./convex-token";
 
 const HOUR = 60 * 60 * 1000;
@@ -36,8 +37,9 @@ function harness(options: {
   return {
     calls,
     advance: (ms: number) => { clock += ms; },
-    get: async (path = "/api/convex-token", headers?: Record<string, string>) => {
-      const response = await app.request(path, headers ? { headers } : undefined);
+    fetch: app.fetch,
+    get: async (path = "/api/convex-token", headers: Record<string, string> = CONVEX_TOKEN_HEADERS) => {
+      const response = await app.request(path, { headers });
       return { status: response.status, body: await response.json() as { token?: string; error?: string } };
     },
   };
@@ -110,14 +112,41 @@ describe("GET /api/convex-token", () => {
     expect(h.calls).toEqual([{ provider: "tailnet", secret: "s3cret" }, { provider: "tailnet", secret: "s3cret" }]);
   });
 
-  test("rejects DNS-rebinding Host headers and cross-site Sec-Fetch-Site requests while allowing tailnet and loopback", async () => {
+  test("refuses a rebound name and another site's page, and answers on loopback and the tailnet", async () => {
     const h = harness({ respond: async (_call, now) => ({ tokens: { token: jwt(now + HOUR, "a"), refreshToken: "r1" } }) });
-    expect((await h.get("/api/convex-token?session=1", { Host: "evil.example:8377" })).status).toBe(403);
-    expect((await h.get("/api/convex-token?session=1", { Host: "" })).status).toBe(403);
-    expect((await h.get("/api/convex-token?session=1", { Host: "127.0.0.1:8377", "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+    const named = (headers: Record<string, string>) => h.get("/api/convex-token?session=1", { ...CONVEX_TOKEN_HEADERS, ...headers });
+    expect((await named({ Host: "evil.example:8377" })).status).toBe(403);
+    expect((await named({ Host: "" })).status).toBe(403);
+    expect((await named({ Host: "127.0.0.1:8377", "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
     expect(h.calls).toEqual([]);
-    expect((await h.get("/api/convex-token", { Host: "milads-mac-mini.taild31e9a.ts.net:8447", "Sec-Fetch-Site": "same-origin" })).status).toBe(200);
-    expect((await h.get("/api/convex-token", { Host: "[::1]:8377" })).status).toBe(200);
+    expect((await named({ Host: "comma.example.ts.net:8447" })).status).toBe(200);
+    expect((await named({ Host: "[::1]:8377" })).status).toBe(200);
+  });
+
+  test("answers Comma's own page without the header, and no other request that leaves it out", async () => {
+    const h = harness({ respond: async (_call, now) => ({ tokens: { token: jwt(now + HOUR, "a"), refreshToken: "r1" } }) });
+    const Host = "comma.example.ts.net:8447";
+    const refused: Array<Record<string, string>> = [
+      { Host }, { Host: "127.0.0.1:8377" }, { Host, "Tailscale-User-Login": "owner@example.com" }, { Host, "X-Comma-Client": " " },
+      { Host, "Sec-Fetch-Site": "none" }, { Host, "Sec-Fetch-Site": "same-site" },
+    ];
+    for (const headers of refused) expect((await h.get("/api/convex-token?session=1", headers)).status).toBe(403);
+    expect(h.calls).toEqual([]);
+    expect((await h.get("/api/convex-token", { Host, "Sec-Fetch-Site": "same-origin" })).status).toBe(200);
+  });
+
+  test("a program tricked into following a redirect to the route gets no session", async () => {
+    const h = harness({ respond: async (_call, now) => ({ tokens: { token: jwt(now + HOUR, "a"), refreshToken: "r1" } }) });
+    const mini = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: h.fetch });
+    const trap = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.redirect(`http://127.0.0.1:${mini.port}/api/convex-token?session=1`, 302) });
+    try {
+      const response = await fetch(`http://127.0.0.1:${trap.port}/feed`);
+      expect([response.redirected, response.status, await response.json()]).toEqual([true, 403, { error: "Forbidden" }]);
+      expect(h.calls).toEqual([]);
+      expect((await fetch(`http://127.0.0.1:${mini.port}/api/convex-token`, { headers: CONVEX_TOKEN_HEADERS })).status).toBe(200);
+    } finally {
+      await Promise.all([mini.stop(true), trap.stop(true)]);
+    }
   });
 
   test("returns 503 when unconfigured or when Convex refuses", async () => {
