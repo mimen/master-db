@@ -12,6 +12,7 @@ import type { Question } from "@/device-copy/port";
 import { usePendingRenames } from "@/lib/pending-renames";
 import { useDirectoryWithPendingSends } from "@/lib/pending-sends";
 import { useAgentSettings } from "@/lib/settings";
+import { signIn } from "@/lib/sign-in";
 import { computeCounts, matchesFilters } from "@shared/chat-state";
 import type { ChatSummary, StateCounts, StateFilter, TypeFilter } from "@shared/types";
 import { ChatDirectoryContext, useChatDirectory } from "./use-chat-directory";
@@ -124,7 +125,8 @@ export function useChats(state: StateFilter, type: TypeFilter, freezeMembership 
   // Without a network the device copy still fills the screen, so a start on a plane says so too, and so does one on
   // Wi-Fi that reaches nothing, once a first try to connect has failed.
   const tried = connection.hasEverConnected || connection.connectionRetries > 0;
-  const error = !browserOnline || (tried && !isCaughtUp(connection)) ? "offline" : null;
+  const unreachable = useSyncExternalStore(signIn.subscribe, () => signIn.state() === "unreachable", () => false);
+  const error = !browserOnline || unreachable || (tried && !isCaughtUp(connection)) ? "offline" : null;
 
   // Passive review lenses (Unread, Settled) freeze membership so an item does
   // not jump while it is being inspected. The active triage queues enumerated

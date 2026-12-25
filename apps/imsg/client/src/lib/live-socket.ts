@@ -33,6 +33,11 @@ export interface LiveSocketHost {
   reconnectNow(): void;
   /** Runs when the app finds its connection dead. */
   onDropped(): void;
+  /**
+   * False while a new connection would go out without a sign-in. Convex holds its first one back until it has a token,
+   * but after a minute without a network it gives that one up, and it doesn't hold back the next.
+   */
+  mayOpen?(): boolean;
 }
 
 type Handler<E> = ((event: E) => void) | null;
@@ -59,6 +64,7 @@ class LiveSocket {
     private readonly host: LiveSocketHost,
     /** Runs before a frame counts, because a frame can be handled before the first tick after sleep. */
     private readonly noticeSleep: () => void,
+    private readonly first: boolean,
   ) {
     this.lastHeardAt = host.now();
     this.attempt();
@@ -126,7 +132,7 @@ class LiveSocket {
 
   /** Two tries at most: the oldest, given time to get through, and a fresh one that finds a network that just came back. */
   private attempt(): void {
-    if (this.ended || this.open) return;
+    if (this.ended || this.open || (!this.first && this.host.mayOpen?.() === false)) return;
     const now = this.host.now();
     this.lastTryAt = now;
     const [oldest, ...newer] = this.tries;
@@ -195,7 +201,7 @@ export function liveWebSocket(Socket: typeof WebSocket, host: LiveSocketHost): t
     // Convex leaves a socket it gave up on while connecting to open later; this one must not keep trying.
     current?.close();
     // A hidden page's timers are throttled while its frames still arrive, so there a late tick isn't sleep.
-    current = new LiveSocket(String(url), Socket, host, () => { if (!host.hidden()) noticeSleep(); });
+    current = new LiveSocket(String(url), Socket, host, () => { if (!host.hidden()) noticeSleep(); }, current === null);
     return current;
   } as unknown as typeof WebSocket;
 }

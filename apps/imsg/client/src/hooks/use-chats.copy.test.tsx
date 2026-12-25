@@ -32,6 +32,7 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
   const { createCopyRuntime } = await import("@/device-copy/boot");
   const { createSideBySide } = await import("@/device-copy/side-by-side");
   const { resetCopyForTests, setCopyRuntimeForTests } = await import("@/lib/copy-start");
+  const { resetSignInForTests, signIn } = await import("@/lib/sign-in");
   const { useChats, useConvexChats } = await import("./use-chats");
 
   const LIST: Question = { ask: "conversations" };
@@ -93,6 +94,7 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
   afterEach(async () => {
     await act(async () => { root.unmount(); });
     resetCopyForTests();
+    resetSignInForTests();
     if (online) Object.defineProperty(navigator, "onLine", online); else Reflect.deleteProperty(navigator, "onLine");
   });
 
@@ -128,6 +130,17 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
     expect(shown).toEqual(["from yesterday"]);
     expect(error).toBe("offline");
     await convex.connection(connected);
+    expect(error).toBeNull();
+  });
+
+  test("it says so as soon as neither the Mini nor Convex could be asked for a sign-in, though no connection has failed", async () => {
+    setOnline(true);
+    setCopyRuntimeForTests(createCopyRuntime(fakeCopy(behind, { value: rows("from yesterday"), complete: true }).link, null));
+    await open(fakeConvex(never, () => undefined).client);
+    expect(error).toBeNull();
+    await act(async () => { signIn.set("unreachable"); });
+    expect(error).toBe("offline");
+    await act(async () => { signIn.set("answered"); });
     expect(error).toBeNull();
   });
 

@@ -1,4 +1,5 @@
 import { isCaughtUp } from "@/lib/live-socket";
+import { signIn } from "@/lib/sign-in";
 import type { CopyLink } from "./link";
 import type { Answer, CopyStatus, Question } from "./port";
 import type { CompareInput, SideBySide } from "./side-by-side";
@@ -167,5 +168,6 @@ export async function bootCopy(): Promise<CopyRuntime | null> {
   if (!link) return null;
   const sideBySide = sharedSideBySide();
   hearServerTerms(convexClient, sideBySide);
-  return createCopyRuntime(link, sideBySide, () => isCaughtUp(convexClient.connectionState()) && navigator.onLine !== false);
+  // Before the sign-in Convex calls itself connected, but it has no answers that the copy could give way to.
+  return createCopyRuntime(link, sideBySide, () => signIn.state() === "answered" && isCaughtUp(convexClient.connectionState()) && navigator.onLine !== false);
 }

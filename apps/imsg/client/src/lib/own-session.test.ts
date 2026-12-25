@@ -14,7 +14,6 @@ function harness(overrides: Partial<OwnSessionDeps> = {}) {
     storage: {
       getItem: async (key) => items.get(key) ?? null,
       setItem: async (key, value) => { items.set(key, value); },
-      removeItem: async (key) => { items.delete(key); },
     },
     mint: async () => { mints.push(clock); n++; return { token: `minted-${n}`, refreshToken: `r${n}` }; },
     refresh: async (refreshToken) => { refreshes.push(refreshToken); n++; return { token: `renewed-${n}`, refreshToken: `r${n}` }; },
@@ -30,7 +29,7 @@ function harness(overrides: Partial<OwnSessionDeps> = {}) {
 
 test("without a stored session there is nothing to renew", async () => {
   const h = harness();
-  expect(await h.session.renew()).toBeNull();
+  expect(await h.session.renew()).toBeUndefined();
   expect(h.refreshes).toEqual([]);
 });
 
@@ -58,16 +57,28 @@ test("replaces the session after a week so it never reaches Convex's 30-day limi
   expect(h.mints).toHaveLength(2);
 });
 
-test("a revoked session is dropped, but an unreachable Convex keeps it for the next try", async () => {
-  const unreachable = harness({ refresh: async () => { throw new Error("offline"); } });
-  await unreachable.session.keepFresh();
-  expect(await unreachable.session.renew()).toBeNull();
-  expect(unreachable.stored()?.refreshToken).toBe("r1");
+test("an unreachable Convex has not refused the session, which is kept for the next try", async () => {
+  const h = harness({ refresh: async () => { throw new Error("offline"); } });
+  await h.session.keepFresh();
+  expect(await h.session.renew()).toBeUndefined();
+  expect(h.stored()?.refreshToken).toBe("r1");
+});
 
-  const revoked = harness({ refresh: async () => null });
-  await revoked.session.keepFresh();
-  expect(await revoked.session.renew()).toBeNull();
-  expect(revoked.stored()).toBeNull();
+test("a revoked session is refused again after a reload, until the Mini replaces it", async () => {
+  const h = harness({ refresh: async (refreshToken) => (refreshToken === "r1" ? null : { token: "renewed", refreshToken: "r9" }) });
+  await h.session.keepFresh();
+  expect(await h.session.renew()).toBeNull();
+  expect(await h.session.renew(), "what the next page load asks").toBeNull();
+  await h.session.keepFresh();
+  expect(h.mints).toHaveLength(2);
+  expect(await h.session.renew()).toBe("renewed");
+});
+
+test("two that ask at once share one renewal, so no refresh token is used twice", async () => {
+  const h = harness();
+  await h.session.keepFresh();
+  expect(await Promise.all([h.session.renew(), h.session.renew()])).toEqual(["renewed-2", "renewed-2"]);
+  expect(h.refreshes).toEqual(["r1"]);
 });
 
 test("a Mini that can't mint leaves the stored session alone", async () => {
