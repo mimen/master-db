@@ -847,6 +847,17 @@ describe("the backstop cron", () => {
     expect(parsed?.text).toBe("Quoted message body\n\nFallback line");
   });
 
+  test("a message forwarded with a comment keeps the comment and the forwarded words, not the previews beside them", () => {
+    const parsed = parseSlackMessage({
+      ts: "100.1", user: SAM, text: "see this <https://news.test/a>",
+      attachments: [
+        { is_share: true, is_msg_unfurl: true, text: "Load-in moved to 3pm" },
+        { is_msg_unfurl: true, text: "A message somebody linked" }, { from_url: "https://news.test/a", text: "A long article description." },
+      ],
+    });
+    expect(parsed?.text).toBe("see this <https://news.test/a>\n\nLoad-in moved to 3pm");
+  });
+
   test("a link preview is never stored as something the sender typed", () => {
     const parsed = parseSlackMessage({
       ts: "100.1", user: SAM, text: "look <https://news.test/a>",

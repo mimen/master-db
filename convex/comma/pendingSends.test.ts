@@ -260,6 +260,22 @@ describe("outbox and send integrity regressions", () => {
     const r3 = await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k4" });
     expect(r3).not.toBe(r1);
     expect((await state(t)).outbox.map(([key]) => key)).toEqual(["k", "k2", "k4"]);
+
+    // A device that still shows k as failed asks about k4, the last try, not about k2, which failed.
+    expect(await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k5" })).toBe(r3);
+    expect(await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k2", retryKey: "k6" })).toBe(r3);
+    expect((await state(t)).outbox.map(([key]) => key)).toEqual(["k", "k2", "k4"]);
+  });
+
+  test("a retry tapped on a dead connection is refused when it arrives after the deadline, and the bubble stays", async () => {
+    const { t, as, c } = await setup();
+    await send(as, c);
+    await t.mutation(internal.comma.outbox.claimOutbox, { now: Date.now() + NOT_SENT_AFTER_MS, leaseMs: 1000, limit: 10, lane: "imessage" });
+    const before = await state(t);
+    await expect(as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k2", clientSentAt: Date.now() - NOT_SENT_AFTER_MS })).rejects.toThrow(NOT_SENT_ERROR);
+    expect(await state(t)).toEqual(before);
+    await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "k", retryKey: "k2", clientSentAt: Date.now() });
+    expect((await state(t)).outbox).toEqual([["k", "failed"], ["k2", "pending"]]);
   });
 
   test("a failed or expired send stamps sendState onto conversation.lastMessage so it stops looking like Waiting", async () => {
@@ -363,7 +379,10 @@ describe("outbox and send integrity regressions", () => {
     await expect(as.mutation(api.comma.pendingSends.retrySend, { clientKey: "sk-unk", retryKey: "sk-retry" }))
       .rejects.toThrow("Still checking whether this send went through");
 
-    vi.setSystemTime(Date.now() + 2 * 60_000 + 20_000);
+    // The last check can start at two minutes and wait half a minute on each request it makes.
+    vi.setSystemTime(Date.now() + 2 * 60_000 + 40_000);
+    await expect(as.mutation(api.comma.pendingSends.retrySend, { clientKey: "sk-unk", retryKey: "sk-retry" })).rejects.toThrow("Still checking");
+    vi.setSystemTime(Date.now() + 60_000);
     const id = await as.mutation(api.comma.pendingSends.retrySend, { clientKey: "sk-unk", retryKey: "sk-retry" });
     expect(id).toBeDefined();
   });

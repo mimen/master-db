@@ -271,7 +271,7 @@ async function relabelInbox(token: string, threadId: string, anchor: string | nu
   }
   const ids = ((await call<RawThread>(`${thread}?format=minimal`, { token })).messages ?? []).map((message) => message.id);
   const through = anchor === null ? -1 : ids.indexOf(anchor);
-  await googleApi(`${GMAIL_API}/messages/batchModify`, { token, json: { ids: through < 0 ? ids : ids.slice(0, through + 1), removeLabelIds: ["INBOX"] } });
+  await call(`${GMAIL_API}/messages/batchModify`, { token, json: { ids: through < 0 ? ids : ids.slice(0, through + 1), removeLabelIds: ["INBOX"] } });
 }
 
 /** A sent message, written as the thread's next read would write it. Replying lifts a thread out of bulk mail. */
@@ -415,7 +415,7 @@ export const landFoundSend = internalMutation({
       const owner = await ctx.db.query("comma_outbox").withIndex("by_resultGuid", (q) => q.eq("resultGuid", message.id)).first();
       if (owner && owner.clientKey !== clientKey) continue;
       if (row.payload.kind === "sendEmail") {
-        const sent = { status: "sent" as const, error: undefined, resultGuid: message.id, result: { kind: "sendEmail" as const, guid: message.id, gmail: message }, updatedAt: Date.now() };
+        const sent = { status: "sent" as const, error: undefined, resultGuid: message.id, result: { kind: "sendEmail" as const, guid: message.id, gmail: message }, foundAt: Date.now(), updatedAt: Date.now() };
         await ctx.db.patch(row._id, sent);
         await applyGmailResult(ctx, { ...row, ...sent });
         return true;

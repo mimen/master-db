@@ -2220,7 +2220,7 @@ export declare const api: {
       retrySend: FunctionReference<
         "mutation",
         "public",
-        { clientKey: string; retryKey: string },
+        { clientKey: string; clientSentAt?: number; retryKey: string },
         Id<"comma_outbox">
       >;
     };
@@ -5342,7 +5342,7 @@ export declare const internal: {
       startBackfill: FunctionReference<
         "action",
         "internal",
-        { accountId: Id<"comma_accounts">; resync: boolean },
+        { accountId: Id<"comma_accounts">; resync: boolean; tries?: number },
         null
       >;
       startFilesBackfill: FunctionReference<"action", "internal", {}, null>;

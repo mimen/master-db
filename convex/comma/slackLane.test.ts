@@ -455,8 +455,20 @@ describe("sending attachments to Slack", () => {
     await t.finishInProgressScheduledFunctions();
     const row = () => t.run(async (ctx) => (await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", "unk-att")).unique())!);
     expect(await row()).toMatchObject({ status: "unknown" });
+    // The same picture uploaded again is the same send. Another picture under that name isn't.
+    const again = async (clientKey: string, picture: string) => await as.mutation(api.comma.outbox.enqueue, {
+      clientKey, conversationId: dm,
+      payload: {
+        kind: "sendAttachment", storageId: await storeBlob(t, picture, "image/png"), filename: "poster.png", mimeType: "image/png", caption: "A & B", isAudioMessage: false,
+        extraFiles: [{ storageId: await storeBlob(t, "zip-data", "application/zip"), filename: "assets.zip", mimeType: "application/zip" }],
+      },
+    });
+    await expect(again("unk-again", "png-data")).rejects.toThrow("Still checking whether this send went through");
+    const other = await again("unk-other", "another-png");
+    await t.run((ctx) => ctx.db.delete(other));
 
     await settle(t);
+    expect(await again("unk-again", "png-data")).toBe((await row())._id);
     const [sent] = slackDm().slice(-1);
     expect(await row()).toMatchObject({ status: "sent", resultGuid: `D1:${sent!.ts}`, result: { kind: "sendAttachment", ok: true, guid: `D1:${sent!.ts}` } });
     expect(slack.calls.filter((c) => c.method === "files.completeUploadExternal")).toHaveLength(1);
