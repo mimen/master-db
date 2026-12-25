@@ -141,6 +141,14 @@ export interface BlueBubbles {
   onEvent(cb: (event: BBEvent) => void): () => void;
 }
 
+/**
+ * How long one slow send may hold the iMessage lane. BlueBubbles gives itself longer (20 minutes for an attachment, two
+ * and a half for a new chat), but the lane runs one command at a time and a text behind it is given up after three.
+ */
+const SLOW_SEND_TIMEOUT_MS = 120_000;
+/** A FaceTime link is made first and then texted under the default limit, so both fit in the time of one slow send. */
+const FACETIME_LINK_TIMEOUT_MS = 90_000;
+
 function tempGuid(): string {
   return `temp-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -565,7 +573,7 @@ export class BlueBubblesClient implements BlueBubbles {
       // creation requires the private API. Use it whenever available.
       method: this.sendMethod(),
       service,
-    });
+    }, false, undefined, SLOW_SEND_TIMEOUT_MS);
     if (!result.ok) return result;
     const sent = selectCreatedChatMessage(result.value, clientGuid, message);
     // BlueBubbles returned 200, so the message may already have gone out; flag unknown so callers never retry blindly.
@@ -588,7 +596,7 @@ export class BlueBubblesClient implements BlueBubbles {
     form.append("method", this.sendMethod());
     for (const [k, v] of Object.entries(extra)) form.append(k, v);
     form.append("attachment", new Blob([bytes.slice().buffer]), filename);
-    const res = await this.request("/api/v1/message/attachment", { method: "POST", body: form }, {}, false, 120_000);
+    const res = await this.request("/api/v1/message/attachment", { method: "POST", body: form }, {}, false, SLOW_SEND_TIMEOUT_MS);
     return this.unwrap<BBMessage>(res, true, "/api/v1/message/attachment");
   }
 
@@ -694,7 +702,7 @@ export class BlueBubblesClient implements BlueBubbles {
   }
 
   async createFaceTimeLink(): Promise<Result<string>> {
-    const result = await this.post<{ link: string }>("/api/v1/facetime/session", null);
+    const result = await this.post<{ link: string }>("/api/v1/facetime/session", null, false, undefined, FACETIME_LINK_TIMEOUT_MS);
     return result.ok ? { ok: true, value: result.value.link } : result;
   }
 

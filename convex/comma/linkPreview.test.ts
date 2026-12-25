@@ -5,19 +5,20 @@ import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { LinkPreview } from "../../apps/imsg/shared/link-preview";
+import { pinnedFetch, type PublicFetchDependencies } from "../../apps/imsg/shared/public-fetch";
 import { ALLOWED_EMAIL } from "../_lib/authed";
 import schema from "../schema";
 import { normalizeModules } from "../test-utils.vitest";
 
-import { createLinkPreviewAction, fetchPreview, pinnedFetch, type LinkPreviewDependencies } from "./linkPreview";
+import { createLinkPreviewAction, fetchPreview } from "./linkPreview";
 
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
 const previewRef = makeFunctionReference<"action", { url: string }, LinkPreview | null>("comma/linkPreview:fetchLinkPreview");
 const url = "https://example.com/page";
 const html = (body = "<title>Example</title>") => new Response(body, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 const network = () => ({
-  fetch: vi.fn<LinkPreviewDependencies["fetch"]>(async () => html()),
-  resolve: vi.fn<LinkPreviewDependencies["resolve"]>(async () => ["93.184.215.14"]),
+  fetch: vi.fn<PublicFetchDependencies["fetch"]>(async () => html()),
+  resolve: vi.fn<PublicFetchDependencies["resolve"]>(async () => ["93.184.215.14"]),
 });
 afterEach(() => vi.useRealTimers());
 

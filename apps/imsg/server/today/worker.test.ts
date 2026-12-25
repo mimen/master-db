@@ -220,6 +220,42 @@ describe("startTodayWorker", () => {
     } finally { worker.stop(); }
   });
 
+  test("saving the session failing after a retried finish leaves the worker up for the next request", async () => {
+    let finishCalls = 0;
+    const accepted: number[] = [];
+    let receive: (pending: PendingBuild | null) => void = () => undefined;
+    const logs: string[] = [];
+    const worker = startTodayWorker({
+      subscribe: (r) => { receive = r; return () => undefined; },
+      retryDelayMs: 5,
+      log: (line) => logs.push(line),
+      port: {
+        post: async <K extends keyof TodayRoutes>(route: K) => {
+          if (route === "todayClaim") return { startedAt: 10, mode: "update", basis: null } as TodayRoutes[K][1];
+          finishCalls++;
+          if (finishCalls === 1) throw new Error("HTTP 503");
+          return true as TodayRoutes[K][1];
+        },
+      },
+      build: async ({ attempt }) => ({
+        outcome: { ok: true, queue },
+        accept: () => {
+          if (attempt === 1) throw new Error("database or disk is full");
+          accepted.push(attempt);
+        },
+      }),
+    });
+    try {
+      receive({ day: "d", attempt: 1 });
+      for (let i = 0; i < 40 && finishCalls < 2; i++) await Bun.sleep(5);
+      await worker.idle();
+      expect(logs.at(-1)).toBe("today: d attempt 1 finish failed: database or disk is full");
+      receive({ day: "d", attempt: 2 });
+      await worker.idle();
+      expect(accepted).toEqual([2]);
+    } finally { worker.stop(); }
+  });
+
   test("stop during todayClaim posts failed and does not start the build", async () => {
     let releaseClaim!: () => void;
     const gate = new Promise<void>((resolve) => { releaseClaim = resolve; });
