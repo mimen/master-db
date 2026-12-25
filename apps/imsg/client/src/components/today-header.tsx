@@ -52,7 +52,7 @@ export function InfoTip({ text, onPress }: { readonly text: string; readonly onP
   const colors = useTheme();
   const tooltip = useDomTitle(text);
   return (
-    <Pressable ref={tooltip} accessibilityRole="button" accessibilityLabel={text} onPress={onPress} hitSlop={8}>
+    <Pressable ref={tooltip} accessibilityRole="button" accessibilityLabel={text} onPress={(e) => { e.stopPropagation(); onPress(); }} hitSlop={8}>
       <Ionicons aria-hidden name="information-circle-outline" size={13} color={colors.textTertiary} />
     </Pressable>
   );

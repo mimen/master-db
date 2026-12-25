@@ -273,10 +273,13 @@ export class AiService {
       suggestions: validated.ok ? validated.value.suggestions : [],
       event,
     };
+    // An empty set is stored when both attempts were rejected, or every open of the thread would ask the model again. It
+    // never replaces a set already stored for this message, which a manual refresh may fail to better.
+    const store = validated.ok || await this.cachedReplySuggestions(conversationId, currentGuid, selectedModel, voice) === null;
     const latest = await this.deps.fetchThread(conversationId);
     if (!latest.ok) return latest;
     const stale = isStale(currentGuid, lastGuid(latest.value.messages)) || learningEpoch !== this.learningEpoch;
-    if (!stale && validated.ok) this.deps.db.setSuggestionCache({
+    if (!stale && store) this.deps.db.setSuggestionCache({
       conversation_id: conversationId,
       selected_model: selectedModel,
       anchor_guid: currentGuid,

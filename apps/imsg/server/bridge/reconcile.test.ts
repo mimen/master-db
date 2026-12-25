@@ -50,6 +50,28 @@ test("reconcile catches missed live messages and persists only a fully uploaded 
   expect(ingest.calls.at(-1)?.body).toEqual({ key: "continuous", cursor: "2", lastReconcileAt: NOW });
 });
 
+test("a chat BlueBubbles can't read holds the cursor for its own message while every other message posts", async () => {
+  const { writer, bb, ingest } = fixture();
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  stops.push(() => warn.mockRestore());
+  const OTHER = "iMessage;-;+15550002222";
+  bb.appendMessage(OTHER, { guid: "stuck", originalROWID: 3, text: "hi", dateCreated: NOW - 500, chats: [{ guid: OTHER }] });
+  bb.appendMessage(CHAT, { guid: "after", originalROWID: 1500, text: "later", dateCreated: NOW - 400, chats: [{ guid: CHAT }] });
+  let broken = true;
+  spyOn(bb, "getChat").mockImplementation(async (guid) => broken
+    ? { ok: false, error: "500: Internal Server Error" } : { ok: true, value: { guid, participants: [{ address: "+15550002222" }] } });
+  const posted = () => ingest.calls.filter((call) => call.kind === "messages").flatMap((call) => call.body.messages.map((row) => row.guid));
+  const reconcile = start(writer);
+  await reconcile.flush();
+  expect(posted().toSorted()).toEqual(["after", "old", "recent"]);
+  expect(reconcile.cursor).toBe(0);
+  broken = false;
+  reconcile.request();
+  await reconcile.flush();
+  expect(posted()).toContain("stuck");
+  expect(reconcile.cursor).toBe(1500);
+});
+
 test("the 24h rescan catches edits and receipts below the cursor, not old history", async () => {
   const { writer, bb, db, ingest } = fixture();
   db.setBridgeCursor("http://convex|http://bb", 2);

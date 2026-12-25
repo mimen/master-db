@@ -1,5 +1,6 @@
 import { v, type Infer } from "convex/values";
 
+import { cutText } from "../../apps/imsg/shared/cut-text";
 import { NOT_SENT_ERROR, pendingGuid } from "../../apps/imsg/shared/pending-send";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
@@ -61,7 +62,7 @@ const command = (ctx: QueryCtx, clientKey: string) =>
 export type Part = { row: Command; part: number; delivery: Delivery };
 
 async function partDelivery(ctx: QueryCtx, row: Command, attempt: number): Promise<Delivery> {
-  const as = (state: Delivery["state"], reason?: string, at = row.updatedAt): Delivery => ({ state, at, attempt, ...(reason ? { reason: reason.slice(0, 200) } : {}) });
+  const as = (state: Delivery["state"], reason?: string, at = row.updatedAt): Delivery => ({ state, at, attempt, ...(reason ? { reason: cutText(reason, 200) } : {}) });
   const landed = (message: Message): Delivery => {
     if (messageImessage(message)?.error) return as("failed", "Messages could not deliver it");
     return message.dateDelivered ? as("delivered", undefined, message.dateDelivered) : as("sent");

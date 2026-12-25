@@ -1,5 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { GenericId } from "convex/values";
+import { NOT_SENT_AFTER_MS } from "../../../shared/pending-send";
+import { BlueBubblesClient } from "../../bluebubbles";
 import { ChatCommands, UnknownSendError } from "../../commands";
 import { ContactBook } from "../../contacts";
 import { FakeBlueBubbles } from "../../bluebubbles-fake";
@@ -38,6 +40,20 @@ test("attachment handlers download Convex bytes and preserve caption and voice f
   expect(requests[0]).toEqual({ kind: "upload", commandId: "command", storageId: "storage" });
   expect(h.ingest.calls.filter((a) => a.kind === "messages")).toHaveLength(2);
   
+});
+
+test("an attachment that uses all its time still leaves the text queued behind it time to go out", async () => {
+  const h = await harness();
+  const limits = spyOn(AbortSignal, "timeout");
+  const network = spyOn(globalThis, "fetch").mockImplementation((async () => Response.json({ status: 200, data: { guid: "sent-file", originalROWID: 1, isFromMe: true, dateCreated: 5 } })) as unknown as typeof fetch);
+  try {
+    const commands = new ChatCommands(new BlueBubblesClient("http://127.0.0.1:1234", "test-password"), h.context.commands.names);
+    const handlers = createMediaHandlers({ fetch: (async () => new Response("bytes")) as unknown as typeof fetch, post: async () => "https://convex.test/file" });
+    await handlers.sendAttachment.execute({ ...h.context, commands }, { ...payload, caption: undefined });
+    const held = limits.mock.calls.map(([ms]) => ms);
+    expect(held).toHaveLength(2);
+    expect(held.reduce((sum, ms) => sum + ms, 0)).toBeLessThan(NOT_SENT_AFTER_MS);
+  } finally { limits.mockRestore(); network.mockRestore(); }
 });
 
 test("failed downloads and missing uploads never send; transport failures are unknown", async () => {

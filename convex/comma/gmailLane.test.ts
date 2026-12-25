@@ -113,6 +113,13 @@ describe("sending email", () => {
     expect(google.sent).toHaveLength(1);
   });
 
+  test("an emoji across the snippet's end is left out whole, since Convex refuses half of one after the email has gone", async () => {
+    const { run } = await connected();
+    const text = `${"a".repeat(199)}\u{1F600} and more`;
+    const row = await run("send-1", { kind: "send", text, email: { subject: "Re: Doors", to: [SAM], cc: [] } });
+    expect(row).toMatchObject({ status: "sent", result: { gmail: { text, snippet: "a".repeat(199) } } });
+  });
+
   test("a subject and a name beyond ASCII go out as RFC 2047 words and land as written", async () => {
     const { run, messages } = await connected();
     expect(await run("s2", reply("Merci", { subject: "Re: Café line-up", to: ["Zoë Ä <zoe@venue.test>"] }))).toMatchObject({ status: "sent" });

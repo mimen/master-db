@@ -77,6 +77,9 @@ export interface Results {
   personSummaryPublish: FunctionReturnType<typeof internal.comma.personSummaries.personSummaryPublish>;
 }
 
+/** Convex refuses a whole body for half an emoji anywhere in it, so that half goes as U+FFFD. */
+const wholeCharacters = (_key: string, value: unknown) => typeof value === "string" ? value.replace(/\p{Surrogate}/gu, "\uFFFD") : value;
+
 /** The kinds whose batches write for one account. */
 const SCOPED_KINDS: ReadonlySet<keyof Bodies> = new Set(["conversations", "messages", "attachments", "unread", "scheduled", "sync"]);
 
@@ -130,7 +133,7 @@ export class ConvexIngest {
         response = await fetch(`${convexSiteUrl}/comma/ingest/${kind}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${commaBridgeSecret}` },
-          body: JSON.stringify(body),
+          body: JSON.stringify(body, wholeCharacters),
           signal: AbortSignal.timeout(kind === "renew" ? 10_000 : 60_000),
         });
       } catch (error) {

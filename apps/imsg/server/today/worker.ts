@@ -128,17 +128,19 @@ export function startTodayWorker(deps: {
       if (latest && (latest.day !== pendingFinish.day || latest.attempt !== pendingFinish.attempt)) {
         pendingFinish = null;
       } else {
+        // finish() lets go of pendingFinish once Convex has the outcome, and can still throw after that.
+        const { day, attempt } = pendingFinish;
         try {
           await finish(pendingFinish);
           failures = 0;
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           if (/\bHTTP 400\b/.test(message)) {
-            log(`today: ${pendingFinish.day} attempt ${pendingFinish.attempt} rejected permanently: ${message}`);
+            log(`today: ${day} attempt ${attempt} rejected permanently: ${message}`);
             pendingFinish = null;
             failures = 0;
           } else {
-            log(`today: ${pendingFinish.day} attempt ${pendingFinish.attempt} finish failed: ${message}`);
+            log(`today: ${day} attempt ${attempt} finish failed: ${message}`);
             scheduleRetry();
             return;
           }

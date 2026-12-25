@@ -198,10 +198,13 @@ export function parseGmailMessage(raw: RawGmailMessage, { sent = false }: { sent
   }
 }
 
+/** The character a number names, or U+FFFD where it names none: Convex refuses half an emoji. */
+const characterAt = (code: number) => code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? "\uFFFD" : String.fromCodePoint(code);
+
 /** Gmail's snippet arrives HTML-escaped. */
 function decodeEntities(text: string): string {
   return text.replace(/&(#\d+|amp|lt|gt|quot|#39);/g, (entity, code: string) =>
-    code.startsWith("#") ? String.fromCharCode(Number(code.slice(1))) : ({ amp: "&", lt: "<", gt: ">", quot: "\"" } as Record<string, string>)[code]!);
+    code.startsWith("#") ? characterAt(Number(code.slice(1))) : ({ amp: "&", lt: "<", gt: ">", quot: "\"" } as Record<string, string>)[code]!);
 }
 
 /** A signature: the standard delimiter, or a phone's sign-off. */

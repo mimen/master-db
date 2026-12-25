@@ -1,5 +1,6 @@
 import { v, type Infer } from "convex/values";
 
+import { cutText } from "../../apps/imsg/shared/cut-text";
 import { pendingClientKey } from "../../apps/imsg/shared/pending-send";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
@@ -143,7 +144,7 @@ export function rfc822(email: OutgoingEmail): string {
 function sentMessage(email: OutgoingEmail, sent: { id: string; threadId: string; labelIds?: string[] }, files: readonly Stored[]): GmailMessageValue {
   const parsed = parseGmailMessage({
     id: sent.id, threadId: sent.threadId, labelIds: sent.labelIds ?? ["SENT"], internalDate: String(email.date.getTime()),
-    snippet: email.text.slice(0, 200),
+    snippet: cutText(email.text, 200),
     payload: { mimeType: "multipart/alternative", headers: emailHeaders(email, false), parts: [
       { mimeType: "text/plain", body: { data: base64url(email.text) } },
       { mimeType: "text/html", body: { data: base64url(htmlBody(email.text)) } },

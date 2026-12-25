@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AgentSession, INTERRUPT_MS } from "./session";
-import { fakeQueries, sdkResult, sdkText, settle } from "./query-fake";
+import { cutOffResults, fakeQueries, sdkResult, sdkText, settle } from "./query-fake";
 import type { AgentChatState, Item } from "./convex-port";
 
 function harness() {
@@ -41,13 +41,13 @@ describe("AgentSession", () => {
     expect(turnEnds(items)).toEqual([{ kind: "turn_end", outcome: "completed", durationMs: 2_500, model: "claude-opus-5-6", effort: "high" }]);
   });
 
-  test("a steer mid-turn goes in with priority now and its empty result does not end the turn", async () => {
+  test.each(Object.entries(cutOffResults))("a steer goes in with priority now, and cutting the turn off %s does not end it", async (_when, cutOff) => {
     const { session, sdk, items, states } = harness();
     await session.send("make six calls", false);
     await session.send("stop now and say STEERED", true);
     await settle();
     expect(sdk.sent[1]).toMatchObject({ priority: "now", message: { content: "stop now and say STEERED" } });
-    sdk.emit(sdkResult("r-steered", ""));
+    sdk.emit(cutOff("r-steered"));
     await settle();
     expect(session.state.kind).toBe("running");
     expect(turnEnds(items)).toEqual([]);
@@ -56,6 +56,42 @@ describe("AgentSession", () => {
     await settle();
     expect(states).toEqual(["running", "idle"]);
     expect(turnEnds(items)).toHaveLength(1);
+  });
+
+  test("two steers in a row cut off two turns, and the last one's answer ends the turn", async () => {
+    const { session, sdk, items, states } = harness();
+    await session.send("write it", false);
+    await session.send("shorter", true);
+    await session.send("and in Spanish", true);
+    sdk.emit(cutOffResults["before the first word"]("r-first"));
+    sdk.emit(cutOffResults["before the first word"]("r-second"));
+    await settle();
+    expect([session.state.kind, sdk.closed, turnEnds(items)]).toEqual(["running", false, []]);
+    sdk.emit(sdkText("m3", "Listo."));
+    sdk.emit(sdkResult("r-final", "Listo.", { terminal_reason: "completed" }));
+    await settle();
+    expect(states).toEqual(["running", "idle"]);
+    expect(turnEnds(items)).toMatchObject([{ outcome: "completed" }]);
+  });
+
+  test("a turn that really fails still ends as failed with a steer pending", async () => {
+    const { session, sdk, items, states } = harness();
+    await session.send("go", false);
+    await session.send("faster", true);
+    sdk.emit({ type: "result", subtype: "error_during_execution", uuid: "r1", is_error: true, duration_ms: 3, terminal_reason: "model_error", errors: ["gateway 502"] });
+    await settle();
+    expect(states).toEqual(["running", "failed"]);
+    expect(turnEnds(items)).toMatchObject([{ outcome: "failed", error: "gateway 502" }]);
+  });
+
+  test("a steer's own answer ends the turn when it has no text", async () => {
+    const { session, sdk, states } = harness();
+    await session.send("go", false);
+    await session.send("just do it quietly", true);
+    sdk.emit(cutOffResults["in a tool"]("r-steered"));
+    sdk.emit(sdkResult("r-final", "", { terminal_reason: "completed" }));
+    await settle();
+    expect(states).toEqual(["running", "idle"]);
   });
 
   test("a plain message mid-turn queues behind it without priority", async () => {

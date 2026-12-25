@@ -4,6 +4,9 @@
  * 05696c63, MIT License, Copyright (c) 2026 T3 Tools Inc.), adapted to a Comma agent chat: the
  * rules about code, PRs, branches and CI are gone and the person's name stays out.
  */
+
+import { cutText } from "../../shared/cut-text";
+
 export const TITLE_PROMPT = `Generate a title that will help the user recognize this Comma agent chat weeks later.
 Return JSON with keys title and needsRefinement.
 Set needsRefinement to true only if the subject is still unknown, such as an unresolved link, "fix this", or an unexplained attachment. Otherwise set it to false.
@@ -66,5 +69,5 @@ export async function chatTitle(firstAsk: string, deps: TitleDeps): Promise<stri
     throw new Error("the reply was not a JSON title");
   }
   const trimmed = typeof title === "string" ? title.trim() : "";
-  return trimmed ? trimmed.slice(0, TITLE_CHARS).trimEnd() : null;
+  return trimmed ? cutText(trimmed, TITLE_CHARS).trimEnd() : null;
 }

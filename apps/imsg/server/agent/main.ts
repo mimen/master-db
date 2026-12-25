@@ -119,7 +119,7 @@ export function createSessions(config: AgentConfig, port: Port): Sessions {
       const cwd = scratch(input.chatId);
       const mcp = commaServer({
         port, chatId: input.chatId, conversationId: input.chat.conversationId, scratchDir: cwd, timeZone,
-        fetch: (url, init) => fetch(url, init), onTurnEnd: input.onTurnEnd,
+        fetch: (url, init) => fetch(url, init),
       });
       return queryOptions({ ...input, cwd, env: childEnv(config, process.env), mcp });
     },

@@ -63,7 +63,7 @@ export function ChatCrmSection({ conversationId }: ChatCrmSectionProps) {
     if (!tag) return;
     setTagInput("");
     addTag({ conversationId, tag }).catch(() => {
-      setTagInput(tag);
+      setTagInput((current) => current || tag);
       showToast("Couldn't add the tag. Try again.");
     });
   };

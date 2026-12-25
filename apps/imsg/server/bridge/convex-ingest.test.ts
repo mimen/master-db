@@ -20,6 +20,12 @@ test("posts the exact args with bearer auth", async () => {
   });
 });
 
+test("half an emoji goes out as the replacement character, since Convex refuses a body that holds one", async () => {
+  fetchSpy.mockResolvedValueOnce(success());
+  await client.request("suggestions", { items: [{ text: "ok \ud83d", whole: "\u{1F600}" }] });
+  expect(fetchSpy.mock.calls[0]?.[1]?.body).toBe('{"items":[{"text":"ok \ufffd","whole":"\u{1F600}"}]}');
+});
+
 test("retries 5xx with exponential backoff", async () => {
   sleepSpy.mockResolvedValue(undefined);
   fetchSpy.mockResolvedValueOnce(new Response("unavailable", { status: 503 }))

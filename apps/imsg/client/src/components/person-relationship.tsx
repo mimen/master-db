@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 
@@ -16,10 +16,12 @@ import {
 import { editedLine, eventTile, PRIORITY_OPTIONS, priorityFromOption, priorityOption } from "@/lib/crm-summary";
 import { showToast } from "@/lib/toast";
 import { useTheme } from "@/hooks/use-theme";
-import { Card, ContactsDropdown, ContactsSwitch, rowDivider, SectionHeader, TextAction } from "./contacts-ui";
+import { useUnmountRef } from "@/hooks/use-unmount-ref";
+import { Card, rowDivider, SectionHeader, TextAction } from "./contacts-ui";
 import { CrmEventsEditor } from "./crm-events-editor";
 import { useGuestLists } from "@/hooks/use-guest-lists";
 import { GuestListRows, type GuestPerson } from "./guest-list-quick-add";
+import { ContactsDropdown, ContactsSwitch } from "./person-controls";
 
 export interface PersonRelationshipProps {
   readonly personId: string;
@@ -29,13 +31,15 @@ export interface PersonRelationshipProps {
   readonly events: EventLink[];
   readonly notes: string | undefined;
   readonly notesUpdatedAt: string | undefined;
+  /** The stored note has arrived. Until then the field is read-only, so typing can't replace a note nobody has seen. */
+  readonly notesLoaded: boolean;
   readonly guest: GuestPerson;
   /** Phone: each block sits in an inset grouped card. */
   readonly grouped: boolean;
 }
 
 /** The relationship column: Favorite, Priority, Tags, Notes, Linked events and Milad's upcoming guest lists. */
-export function PersonRelationship({ personId, isFavorite, priority, tags, events, notes, notesUpdatedAt, guest, grouped }: PersonRelationshipProps) {
+export function PersonRelationship({ personId, isFavorite, priority, tags, events, notes, notesUpdatedAt, notesLoaded, guest, grouped }: PersonRelationshipProps) {
   const colors = useTheme();
   const setFavorite = useSetFavorite();
   const setPriority = useSetPriority();
@@ -93,7 +97,7 @@ export function PersonRelationship({ personId, isFavorite, priority, tags, event
           <TagChips personId={personId} tags={tags} />
         </View>
       )}
-      <NotesBlock personId={personId} notes={notes} updatedAt={notesUpdatedAt} />
+      <NotesBlock personId={personId} notes={notes} updatedAt={notesUpdatedAt} loaded={notesLoaded} />
       <LinkedEvents personId={personId} events={events} grouped={grouped} />
       <GuestLists person={guest} grouped={grouped} />
     </View>
@@ -118,7 +122,10 @@ function TagChips({ personId, tags }: { readonly personId: string; readonly tags
   const removeTag = useRemoveTag();
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
+  const submittedRef = useRef(false);
   const submit = () => {
+    if (submittedRef.current) return;
+    submittedRef.current = true;
     const tag = draft.trim();
     setAdding(false);
     setDraft("");
@@ -136,7 +143,7 @@ function TagChips({ personId, tags }: { readonly personId: string; readonly tags
         >
           {({ hovered }: { hovered?: boolean }) => (
             <>
-              <Text style={[styles.tagText, { color: colors.textSecondary }]}>{tag[0].toUpperCase() + tag.slice(1)}</Text>
+              <Text style={[styles.tagText, { color: colors.textSecondary }]}>{tag ? tag[0].toUpperCase() + tag.slice(1) : ""}</Text>
               {hovered ? <Ionicons name="close" size={11} color={colors.textSecondary} /> : null}
             </>
           )}
@@ -158,7 +165,10 @@ function TagChips({ personId, tags }: { readonly personId: string; readonly tags
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Add tag"
-          onPress={() => setAdding(true)}
+          onPress={() => {
+            submittedRef.current = false;
+            setAdding(true);
+          }}
           style={({ hovered }: { hovered?: boolean }) => [styles.tag, styles.tagAdd, { borderColor: colors.dividerStrong }, hovered && { backgroundColor: colors.rowHover }]}
         >
           <Ionicons name="add" size={13} color={colors.textSecondary} />
@@ -169,7 +179,7 @@ function TagChips({ personId, tags }: { readonly personId: string; readonly tags
   );
 }
 
-function NotesBlock({ personId, notes, updatedAt }: { readonly personId: string; readonly notes: string | undefined; readonly updatedAt: string | undefined }) {
+function NotesBlock({ personId, notes, updatedAt, loaded }: { readonly personId: string; readonly notes: string | undefined; readonly updatedAt: string | undefined; readonly loaded: boolean }) {
   const colors = useTheme();
   const setNotes = useSetNotes();
   const [draft, setDraft] = useState(notes ?? "");
@@ -182,12 +192,15 @@ function NotesBlock({ personId, notes, updatedAt }: { readonly personId: string;
     if (draft.trim() === (notes ?? "").trim()) return;
     void setNotes({ personId, notes: draft }).catch(() => showToast("Couldn't save the notes. Try again."));
   };
+  // Closing the card takes the field away without a blur.
+  const saveOnClose = useUnmountRef(save);
   return (
-    <View>
+    <View ref={saveOnClose}>
       <SectionHeader title="Notes" />
       <Card style={styles.notes}>
         <TextInput
           accessibilityLabel="Notes"
+          editable={loaded}
           multiline
           value={draft}
           onChangeText={setDraft}
@@ -244,7 +257,8 @@ function LinkedEvents({ personId, events, grouped }: { readonly personId: string
       {linking ? (
         <View style={styles.linker}>
           <CrmEventsEditor
-            events={[]}
+            events={events}
+            hideChips
             onLink={async (record) => {
               await linkEvent({ personId, airtable_event_id: record.record_id, event_name: record.name, start_date: record.start_date });
               setLinking(false);

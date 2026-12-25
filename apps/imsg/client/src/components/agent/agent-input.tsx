@@ -186,16 +186,14 @@ export function AgentInput({ running, sendDisabled = false, history, choice, def
 
   const attachCard = useCallback((instance: View | null) => {
     cardRef.current = instance;
-    if (!instance) return;
-    mountedRef.current = true;
-    const cleanupMount = () => {
-      mountedRef.current = false;
+    mountedRef.current = instance !== null;
+    // Both platforms pass null once the pane closes; react-native-web drops a cleanup returned from here (useUnmountRef).
+    if (!instance) {
       for (const item of stagedRef.current) if (item.cleanup === "object-url") URL.revokeObjectURL(item.uri);
-      cardRef.current = null;
-    };
-    if (Platform.OS !== "web") return cleanupMount;
+      return;
+    }
     const card = instance as unknown as HTMLElement;
-    if (typeof card.addEventListener !== "function") return cleanupMount;
+    if (Platform.OS !== "web" || typeof card.addEventListener !== "function") return;
     const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") === true;
     const onDragOver = (event: DragEvent) => {
       if (!carriesFiles(event) || !event.dataTransfer) return;
@@ -217,12 +215,6 @@ export function AgentInput({ running, sendDisabled = false, history, choice, def
     card.addEventListener("dragover", onDragOver);
     card.addEventListener("dragleave", onDragLeave);
     card.addEventListener("drop", onDrop);
-    return () => {
-      card.removeEventListener("dragover", onDragOver);
-      card.removeEventListener("dragleave", onDragLeave);
-      card.removeEventListener("drop", onDrop);
-      cleanupMount();
-    };
   }, []);
 
   const openPicker = () => {

@@ -244,3 +244,38 @@ test("postMessages skips confirmed 404 chats but never drops messages on transie
   const skipped = await writer.postMessages([{ guid: "gone-1", originalROWID: 60, text: "missing", dateCreated: 1000, chats: [{ guid: "iMessage;-;+15550009999" }] }]);
   expect(skipped).toEqual([]);
 });
+
+const postedGuids = (ingest: FakeIngest) =>
+  ingest.calls.filter((call) => call.kind === "messages").flatMap((call) => call.body.messages.map((row) => row.guid));
+
+/** A second chat the directory lacks, which BlueBubbles answers with `error` until `recover` is called. */
+function withUnreadableChat(bb: FakeBlueBubbles, message: BBMessage, error = "500: Internal Server Error") {
+  const guid = message.chats![0]!.guid;
+  bb.appendMessage(guid, message);
+  const read = bb.getChat.bind(bb);
+  let broken = true;
+  spyOn(bb, "getChat").mockImplementation(async (asked) => {
+    if (asked !== guid) return read(asked);
+    return broken ? { ok: false, error } : { ok: true, value: { guid, participants: [{ address: "+15550002222" }] } };
+  });
+  return { recover: () => { broken = false; } };
+}
+
+test("a chat BlueBubbles answers with a 500 holds back only its own messages, and they land once it reads", async () => {
+  const { raw, bb, ingest, writer } = fixture();
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const stuck: BBMessage = { guid: "stuck", originalROWID: 9, text: "hi", dateCreated: Date.now(), chats: [{ guid: "iMessage;-;+15550002222" }] };
+  const chat = withUnreadableChat(bb, stuck);
+  const live = new LiveBridge(writer);
+  stops.push(() => { live.stop(); log.mockRestore(); warn.mockRestore(); });
+  await live.flush();
+  bb.emit({ kind: "new-message", message: stuck });
+  bb.emit({ kind: "new-message", message: raw });
+  await live.flush();
+  expect(postedGuids(ingest)).toEqual(["m1"]);
+  chat.recover();
+  await live.flush();
+  expect(postedGuids(ingest)).toEqual(["m1", "stuck"]);
+  expect(live.pending).toBe(0);
+});
