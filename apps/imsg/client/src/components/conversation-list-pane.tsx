@@ -79,6 +79,8 @@ import { InfoTip, TodayHeaderCard } from "./today-header";
 import { isListMode, registerFocusTarget, requestFocus, subscribeListMode } from "@/lib/keyboard/controller";
 import { keyboardDriven, subscribeKeyboardDriven } from "@/components/ui/interaction";
 import { shortcutFor } from "@/lib/keyboard/registry";
+import { namingOf, sharedBy } from "@/lib/same-rows";
+import { useSameList } from "@/hooks/use-same-list";
 import { nextLeaving, withLeaving, withoutLeaving, type LeavingRow } from "@/lib/leaving-rows";
 
 // FlashList 2 RecyclerView commitLayout increments internal state until
@@ -363,7 +365,9 @@ export function ConversationListPane({
   // FlashList's cell memo compares renderItem by identity, so a fresh arrow here
   // re-renders every mounted row on every render of this pane.
   // One person's second number or email reads as a duplicate row without its handle.
-  const handles = useMemo(() => disambiguators(allChats), [allChats]);
+  const [naming] = useState(() => sharedBy((chat: ChatSummary) => chat.conversationId, namingOf));
+  const namings = useSameList(useMemo(() => allChats.map(naming), [allChats, naming]));
+  const handles = useMemo(() => disambiguators(namings), [namings]);
   const renderRow = useCallback(
     ({ item: row }: { item: InboxRow }) => (
       <InboxCell

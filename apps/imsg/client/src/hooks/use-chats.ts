@@ -14,8 +14,9 @@ import { usePendingRenames } from "@/lib/pending-renames";
 import { useDirectoryWithPendingSends } from "@/lib/pending-sends";
 import { useAgentSettings } from "@/lib/settings";
 import { signIn } from "@/lib/sign-in";
+import { listCounts } from "@/lib/list-counts";
 import { sharedBy } from "@/lib/same-rows";
-import { computeCounts, matchesFilters } from "@shared/chat-state";
+import { matchesFilters } from "@shared/chat-state";
 import type { ChatSummary, StateCounts, StateFilter, TypeFilter } from "@shared/types";
 import { ChatDirectoryContext, useChatDirectory } from "./use-chat-directory";
 import { useConnection } from "./use-connection";
@@ -149,7 +150,7 @@ export function useChats(state: StateFilter, type: TypeFilter, freezeMembership 
     });
   }, [all, state, type, freezeMembership, held]);
   // Unknown, not zero, until the first list arrives: a zero would paint and then jump.
-  const counts = useMemo(() => (directory === null ? null : computeCounts(all, type)), [directory, all, type]);
+  const counts = useMemo(() => (directory === null ? null : listCounts(all, type)), [directory, all, type]);
 
   return { chats, allChats: all, counts, loading, error, refresh };
 }

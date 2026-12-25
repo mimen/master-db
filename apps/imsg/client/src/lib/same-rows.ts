@@ -35,6 +35,12 @@ export function sharedBy<Row extends object, Made extends object>(idOf: (row: Ro
   };
 }
 
+type Naming = Pick<ChatSummary, "conversationId" | "displayName" | "isGroup" | "participants" | "route">;
+
+/** What tells two conversations of one name apart. A read or a new message changes none of it. */
+export const namingOf = ({ conversationId, displayName, isGroup, participants, route }: ChatSummary): Naming =>
+  ({ conversationId, displayName, isGroup, participants, route });
+
 /** Rows with something added to some of them. A row comes back as the same object while it and what was added are the same. */
 export function joining<Extra extends object>(add: (chat: ChatSummary, extra: Extra) => ChatSummary) {
   const joined = new WeakMap<ChatSummary, { extra: Extra; row: ChatSummary }>();

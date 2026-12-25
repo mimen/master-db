@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatSummary, ConversationId } from "@shared/types";
-import { joining, sameList, sameValue, sharedBy } from "./same-rows";
+import { joining, namingOf, sameList, sameValue, sharedBy } from "./same-rows";
 
 const chat = (id: string, more: Partial<ChatSummary> = {}): ChatSummary => ({
   conversationId: id as ConversationId, route: { platform: "imessage", accountId: null, imessage: { chatGuid: `iMessage;-;${id}` } }, displayName: id, kind: "dm", isGroup: false, known: true,
@@ -48,6 +48,13 @@ describe("sharedBy", () => {
     of({ _id: "a", count: 1 });
     expect(of({ _id: "a", count: 2 })).toEqual({ _id: "a", count: 2 });
     expect(of({ _id: "a", count: 1 })).toEqual({ _id: "a", count: 1 });
+  });
+
+  test("a read or a new message leaves what names a conversation as it was, a new name does not", () => {
+    const naming = sharedBy((row: ChatSummary) => row.conversationId, namingOf);
+    const before = [chat("a"), chat("b")].map(naming);
+    expect(sameList(before, [chat("a"), chat("b", { unreadCount: 0, lastMessage: null })].map(naming))).toBe(before);
+    expect(sameList(before, [chat("a"), chat("b", { displayName: "B" })].map(naming))).not.toBe(before);
   });
 });
 

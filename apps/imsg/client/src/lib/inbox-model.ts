@@ -1,5 +1,6 @@
 import { agentAttention, WANTS_YOU, type AgentAttention } from "@shared/agent-attention";
-import { computeCounts, isSettled, matchesFilters } from "@shared/chat-state";
+import { isSettled, matchesFilters } from "@shared/chat-state";
+import { listCounts } from "./list-counts";
 import type Ionicons from "@expo/vector-icons/Ionicons";
 import type { FunctionReturnType } from "convex/server";
 import type { ComponentProps } from "react";
@@ -96,14 +97,11 @@ export function viewCounts(
   typeOf: (id: StateFilter) => TypeFilter,
   talkPeopleCount = 0,
 ): StateCounts {
-  const byType = new Map<TypeFilter, StateCounts>();
   const counts: StateCounts = { ...base, today: toGo };
   for (const { id } of VIEWS) {
     if (id === "today") continue;
     const type = typeOf(id);
-    const typed = byType.get(type) ?? computeCounts([...chats], type);
-    byType.set(type, typed);
-    counts[id] = typed[id] + (id === "talk" && includeTalkPeople(type) ? talkPeopleCount : 0);
+    counts[id] = listCounts(chats, type)[id] + (id === "talk" && includeTalkPeople(type) ? talkPeopleCount : 0);
   }
   return counts;
 }

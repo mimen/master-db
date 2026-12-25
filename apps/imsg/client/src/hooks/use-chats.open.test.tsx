@@ -193,7 +193,7 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
   const compared = () => Object.values(sideBySide.readRecord().days).reduce((sum, day) => sum + day.comparisons, 0);
 
   // Lower these with the code. A number that has to go up is a screen that pays for more than what changed.
-  const HERE = { commits: 3, "list changes": 1, workspace: 2, thread: 5, rows: 1, "different rows": 1, "summaries made": 2, withDrafts: 1, withTalk: 1, withAgents: 1, "rows counted": COUNT, saveChatSnapshot: 1 };
+  const HERE = { commits: 3, "list changes": 1, workspace: 2, thread: 5, rows: 1, "different rows": 1, "summaries made": 2, withDrafts: 1, withTalk: 1, withAgents: 1, "rows counted": 1, saveChatSnapshot: 1 };
   const IN_ALL = { ...HERE, commits: 9, "summaries made": 32, thread: 7 };
   const CORRECTED = { row: { ...HERE, commits: 1, workspace: 1, thread: 1 }, thread: 3 };
 
