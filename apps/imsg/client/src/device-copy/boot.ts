@@ -60,8 +60,9 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null,
     const was = stuck;
     if (!status.filled || status.caughtUp) stuck = false;
     else {
-      stuck = wasConnected && connected();
-      stopLooking = after(BEHIND_MS, () => lookBehind(connected()));
+      const isConnected = connected();
+      stuck = wasConnected && isConnected;
+      stopLooking = after(BEHIND_MS, () => lookBehind(isConnected));
     }
     if (stuck !== was) for (const set of [stateListeners, ...[...follows.values()].map((slot) => slot.listeners)]) emit(set);
   };
@@ -85,6 +86,8 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null,
     const { filled, caughtUp } = status;
     status = link.status();
     if (filled !== status.filled || caughtUp !== status.caughtUp) lookBehind();
+    // A copy that starts over or falls behind may never be compared again, so what differed before no longer counts.
+    if (!status.caughtUp) sideBySide?.setReady(false);
     emit(stateListeners);
     for (const slot of follows.values()) emit(slot.listeners);
   });
@@ -133,7 +136,8 @@ export function createCopyRuntime(link: CopyLink, sideBySide: SideBySide | null,
       const ready = status.caughtUp && (input.ready ?? true);
       if (!ready) {
         sideBySide.setReady(false);
-        return true;
+        // Connected, the server's answer in hand is newer than a copy that is still catching up.
+        return !connected();
       }
       return sideBySide.compare({ ...input, ready: true }).useCopy;
     },
