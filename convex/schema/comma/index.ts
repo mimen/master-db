@@ -84,7 +84,11 @@ export const comma_triage_events = defineTable(triageEventFields)
   .index("by_conversationId", ["conversationId"])
   .index("by_conversation_message", ["conversationId", "messageGuid"]);
 
-export const comma_outbox = defineTable(outboxFields)
+export const comma_outbox = defineTable({
+  ...outboxFields,
+  /** When a send whose answer was lost turned up in Slack or Gmail, so a second try at it is answered with this one. Only sent rows have it. */
+  foundAt: v.optional(v.number()),
+})
   .index("by_clientKey", ["clientKey"])
   .index("by_status_createdAt", ["status", "createdAt"])
   .index("by_lane_status_createdAt", ["lane", "status", "createdAt"])

@@ -732,8 +732,6 @@ export const outboxFields = {
   result: v.optional(commandResult),
   /** Client key of the retry command created from this failed/unknown send, to stop duplicate retries across devices. */
   retriedAs: v.optional(v.string()),
-  /** When a send whose answer was lost turned up in Slack or Gmail, so a second try at it is answered with this one. */
-  foundAt: v.optional(v.number()),
   createdAt: v.number(),
   updatedAt: v.number(),
 };
