@@ -297,6 +297,11 @@ class Copy implements DeviceCopy {
                 repair = null;
                 void this.enqueue(() => this.fillAndWatch());
               }
+              if (this.damaged) {
+                // Whatever was to be done, it can't be built on a copy with a hole in it. The erase may have failed before.
+                await this.settled();
+                void this.enqueue(() => this.fillAndWatch());
+              }
               await step();
               break;
             } catch (error) {

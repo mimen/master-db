@@ -882,6 +882,53 @@ describe("the device copy ends where the server is", () => {
     expect(await listed({ ...saved, code: "older" })).toEqual(seen(await serverSays(w, { ask: "conversations" })));
   }, 30_000);
 
+  test("a damaged copy that could not be erased at once is never built upon", async () => {
+    const w = world(rng(47));
+    const { does, chats } = life(w, rng(47));
+    for (let i = 0; i < 40; i++) await does.chat();
+    for (const chat of chats) await w.me.mutation(api.comma.triage.setPinned, { conversationId: chat.id, pinned: true });
+    const stored = disk();
+    const [net, slowNet] = [w.connect(), w.connect()];
+    const quick = await start(w, stored.open().storage, net.server);
+    await net.push();
+    await quiet(quick);
+    const { storage } = stored.open();
+    let failures = 0;
+    /** The disk is full just when the damaged copy should go. */
+    const fail = () => { if (failures++ === 0) throw new Error("QuotaExceededError"); };
+    const slow = await start(w, { ...storage,
+      clear: async () => { fail(); await storage.clear(); },
+      commit: async (writes, only) => { if (writes.length > 1 && writes.every(({ value }) => value === null)) fail(); return await storage.commit(writes, only); },
+    }, slowNet.server);
+    await quiet(slow);
+    // The other window stores something, so this one has to read the disk again, and one record of several rows is gone.
+    await does.message();
+    await net.push();
+    await quiet(quick);
+    quick.stop();
+    const [key, rows] = [...stored.data].filter(([name]) => name.startsWith("rows\ncomma_conversation_state:"))
+      .map(([name, bytes]) => [name, JSON.parse(new TextDecoder().decode(bytes)) as { conversationId: Id<"comma_conversations"> }[]] as const).find(([, some]) => some.length > 1)!;
+    stored.data.delete(key);
+    await w.me.mutation(api.comma.triage.setPinned, { conversationId: rows[0]!.conversationId, pinned: false });
+    await slowNet.push();
+    await tick(500);
+    expect(failures).toBeGreaterThan(0);
+    const { filled } = slow.status();
+    slow.stop();
+
+    // Whatever the window did meanwhile, the next start is right or says that it is not.
+    const offline = w.connect();
+    offline.up = false;
+    const cold = await start(w, stored.open().storage, offline.server);
+    const question: Question = { ask: "conversations" };
+    const answer = await cold.ask(question);
+    if (answer.complete) expect(seen(answer.value)).toEqual(seen(await serverSays(w, question)));
+    cold.stop();
+    // And the window put it right by itself.
+    expect(filled).toBe(true);
+    expect(answer.complete).toBe(true);
+  }, 30_000);
+
   test("revocation still erases the device copy when another window wrote meta last", async () => {
     const w = world(rng(12));
     const { does } = life(w, rng(12));
