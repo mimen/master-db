@@ -8988,6 +8988,7 @@ export declare const internal: {
             last_name?: string;
             nickname?: string;
             phones: Array<string>;
+            shared_handles?: Array<string>;
             source_contact_id?: string;
           }>;
           link_only?: boolean;
@@ -8998,7 +8999,7 @@ export declare const internal: {
       withdrawMissingHandles: FunctionReference<
         "mutation",
         "internal",
-        { values: Array<string> },
+        { cardHandles?: Array<string>; values: Array<string> },
         { remaining: number; withdrawn: number }
       >;
     };

@@ -59,6 +59,19 @@ describe("IdentityMirror", () => {
     expect(mirror.lookup("+16266522285")).toBe("Alex");
   });
 
+  test("a number two people share is named by the first of them, as Convex names its chat", async () => {
+    stubFetch({
+      status: "success",
+      value: [
+        { normalized: "+16195550100", display_name: "Maya Okafor", terms: ["maya"] },
+        { normalized: "+16195550100", display_name: "Theo Okafor", terms: ["theo"] },
+      ],
+    });
+    const mirror = new IdentityMirror({ convexCloudUrl: "https://x.convex.cloud", identityKey: "k" });
+    await mirror.refresh();
+    expect(mirror.lookup("+16195550100")).toBe("Maya Okafor");
+  });
+
   test("email entries match case-insensitively", async () => {
     stubFetch({
       status: "success",

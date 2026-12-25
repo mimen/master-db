@@ -1,5 +1,6 @@
 import { internal } from "../../_generated/api";
 import { httpAction } from "../../_generated/server";
+import { cardHandle, markSharedHandles } from "../ingestContacts";
 
 import { checkContactsIngestAuth, jsonResponse } from "./auth";
 
@@ -54,7 +55,7 @@ export const handleIngestContacts = httpAction(async (ctx, req) => {
     }
   }
   const source = body.source;
-  const contacts = body.contacts;
+  const contacts = source === "apple_contact" ? markSharedHandles(body.contacts) : body.contacts;
 
   const complete = source === "apple_contact" && body.complete === true;
   const values = complete ? [...new Set(contacts.flatMap((card) => [...card.phones, ...card.emails]))] : [];
@@ -87,10 +88,12 @@ export const handleIngestContacts = httpAction(async (ctx, req) => {
 
   if (!complete) return jsonResponse({ ok: true, ...totals });
 
+  const cardHandles = contacts.flatMap((card) => (card.source_contact_id
+    ? [...card.phones, ...card.emails].map((value) => cardHandle(card.source_contact_id!, value)) : []));
   let handlesWithdrawn = 0;
   let remaining = withdrawalRefused ? 0 : 1;
   while (remaining > 0) {
-    const step = await ctx.runMutation(internal.identity.ingestContacts.withdrawMissingHandles, { values });
+    const step = await ctx.runMutation(internal.identity.ingestContacts.withdrawMissingHandles, { values, cardHandles });
     handlesWithdrawn += step.withdrawn;
     remaining = step.remaining;
   }
