@@ -6,6 +6,7 @@ import type {
   SuggestionStrategy,
   SuggestionVibe,
 } from "../../shared/types";
+import { cutText } from "../../shared/cut-text";
 import type { Result } from "../bluebubbles";
 import { UNTRUSTED_NOTICE, type SuggestionContext } from "./context";
 
@@ -197,7 +198,7 @@ export function extractEventSuggestion(
   if (raw.found !== true) return null;
   if (typeof raw.title !== "string" || typeof raw.start !== "string") return null;
 
-  const title = raw.title.trim().slice(0, 80);
+  const title = cutText(raw.title.trim(), 80);
   if (!title) return null;
 
   const match = raw.start.match(EVENT_START_RE);
@@ -226,7 +227,7 @@ export function extractEventSuggestion(
       ? raw.durationMinutes
       : 60;
   const location = typeof raw.location === "string" && raw.location.trim()
-    ? raw.location.trim().slice(0, 120)
+    ? cutText(raw.location.trim(), 120)
     : null;
 
   return { title, start: raw.start, durationMinutes, location };
@@ -306,7 +307,7 @@ function validateOne(
       text: raw.text.trim(),
       reaction: raw.reaction,
       targetMessageGuid: target.guid,
-      targetMessagePreview: messageBody(target).trim().slice(0, 120) || "Attachment",
+      targetMessagePreview: cutText(messageBody(target).trim(), 120) || "Attachment",
       targetPartIndex: raw.targetPartIndex,
     };
   }

@@ -80,6 +80,13 @@ describe("parseGmailMessage", () => {
     expect(message.html).toBeUndefined();
   });
 
+  test("a numbered emoji in a snippet reads as that emoji, and half of one never gets in", () => {
+    const bulk = { headers: { "List-Unsubscribe": "<https://x.co/u>" } };
+    expect(parseGmailMessage({ ...raw(bulk), snippet: "Sale &#128512; now" }).snippet).toBe("Sale \u{1F600} now");
+    expect(parseGmailMessage({ ...raw(bulk), snippet: "Sale &#55357; now" }).snippet).toBe("Sale \uFFFD now");
+    expect(parseGmailMessage({ ...raw(bulk), snippet: "Sale &#9999999; now" }).snippet).toBe("Sale \uFFFD now");
+  });
+
   test("gmailModelText falls back to the plain text, and names the thread", () => {
     expect(gmailModelText({ text: "Plain only", subject: "", threadId: "t9" })).toEqual({ threadRef: "t9" });
   });

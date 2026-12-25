@@ -55,6 +55,8 @@ test("a person with nothing to read costs no call; a gateway failure or an unusa
 test("the parser keeps a summary and at most three short points, and drops what is not text", () => {
   expect(parseSummary(null)).toBeNull();
   expect(parseSummary({ summary: 3, points: [] })).toBeNull();
+  const cut = parseSummary({ summary: `${"a".repeat(399)}\u{1F600}`, points: [] });
+  expect(cut?.text).toBe("a".repeat(399));
   const parsed = parseSummary({ summary: `  ${"word ".repeat(200)}`, points: ["a", 7, "", "b", "c", "d"] });
   expect(parsed?.text.length).toBe(400);
   expect(parsed?.points).toEqual(["a", "b", "c"]);
