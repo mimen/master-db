@@ -11,7 +11,7 @@ import {
 import { settleDraftChat } from "./agent";
 import { sameSecret } from "./bridgeAuth";
 import { internalMutation, mutation } from "./changeLog";
-import { enqueueCommand } from "./enqueue";
+import { enqueueCommand, repeatedSend } from "./enqueue";
 import { laneOf, laneOfRow, laneSpec, wakeLane } from "./lanes";
 import { claimPendingSend, completePendingSend, expireIfStale, strandPendingSend } from "./pendingSends";
 import { readConversation, setConversationFlag, settleConversation, unsettleConversation } from "./triage";
@@ -89,7 +89,8 @@ export const enqueue = mutation({
     await assertAllowed(ctx);
     const { conversationId, payload } = args;
     if (conversationId && isTriage(payload)) return await applyTriage(ctx, args.clientKey, conversationId, payload);
-    const { id, created } = await enqueueCommand(ctx, args);
+    const repeated = await repeatedSend(ctx, args);
+    const { id, created } = repeated ? { id: repeated, created: true } : await enqueueCommand(ctx, args);
     if (!created || !conversationId) return id;
     if (payload.kind === "markRead") await readConversation(ctx, conversationId, Date.now());
     if (payload.kind === "send" || payload.kind === "sendAttachment") {

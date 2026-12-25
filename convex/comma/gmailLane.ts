@@ -37,7 +37,7 @@ type RawThread = { messages?: (RawGmailMessage & { payload?: { headers?: Header[
 /** Gmail's own cap on what one email's files add up to. */
 
 /** Waits before each retry of a rate-limited request. A backfill can hold the mailbox's per-user quota for a while. */
-const RATE_LIMIT_WAITS_MS = [2_000, 5_000, 10_000];
+const RATE_LIMIT_WAITS_MS = [2_000, 5_000, 10_000, 45_000];
 
 /**
  * A 4xx (a 429 included) is Google turning the request away. A 5xx or a lost answer may come after Gmail acted.
@@ -190,7 +190,7 @@ async function threading(token: string, threadId: string, replyToGuid: string | 
   const params = new URLSearchParams({ format: "metadata" });
   for (const header of ["Message-ID", "References", "To", "Cc"]) params.append("metadataHeaders", header);
   // Nothing has been sent yet, so a failed read fails the send.
-  const thread = await googleApi<RawThread>(`${GMAIL_API}/threads/${encodeURIComponent(threadId)}?${params}`, { token }).catch((error: unknown) => {
+  const thread = await call<RawThread>(`${GMAIL_API}/threads/${encodeURIComponent(threadId)}?${params}`, { token }).catch((error: unknown) => {
     throw new NotSentError(error instanceof Error ? error.message : String(error));
   });
   const messages = (thread.messages ?? []).filter((message) => !message.labelIds?.includes("DRAFT"));
@@ -267,12 +267,12 @@ export async function executeGmail(ctx: ActionCtx, row: OutboxRow): Promise<Comm
 async function relabelInbox(token: string, threadId: string, anchor: string | null | undefined): Promise<void> {
   const thread = `${GMAIL_API}/threads/${encodeURIComponent(threadId)}`;
   if (anchor === undefined) {
-    await googleApi(`${thread}/modify`, { token, json: { addLabelIds: ["INBOX"] } });
+    await call(`${thread}/modify`, { token, json: { addLabelIds: ["INBOX"] } });
     return;
   }
-  const ids = ((await googleApi<RawThread>(`${thread}?format=minimal`, { token })).messages ?? []).map((message) => message.id);
+  const ids = ((await call<RawThread>(`${thread}?format=minimal`, { token })).messages ?? []).map((message) => message.id);
   const through = anchor === null ? -1 : ids.indexOf(anchor);
-  await googleApi(`${GMAIL_API}/messages/batchModify`, { token, json: { ids: through < 0 ? ids : ids.slice(0, through + 1), removeLabelIds: ["INBOX"] } });
+  await call(`${GMAIL_API}/messages/batchModify`, { token, json: { ids: through < 0 ? ids : ids.slice(0, through + 1), removeLabelIds: ["INBOX"] } });
 }
 
 /** A sent message, written as the thread's next read would write it. Replying lifts a thread out of bulk mail. */
@@ -416,7 +416,7 @@ export const landFoundSend = internalMutation({
       const owner = await ctx.db.query("comma_outbox").withIndex("by_resultGuid", (q) => q.eq("resultGuid", message.id)).first();
       if (owner && owner.clientKey !== clientKey) continue;
       if (row.payload.kind === "sendEmail") {
-        const sent = { status: "sent" as const, error: undefined, resultGuid: message.id, result: { kind: "sendEmail" as const, guid: message.id, gmail: message }, updatedAt: Date.now() };
+        const sent = { status: "sent" as const, error: undefined, resultGuid: message.id, result: { kind: "sendEmail" as const, guid: message.id, gmail: message }, foundAt: Date.now(), updatedAt: Date.now() };
         await ctx.db.patch(row._id, sent);
         await applyGmailResult(ctx, { ...row, ...sent });
         return true;

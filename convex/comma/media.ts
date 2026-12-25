@@ -88,16 +88,20 @@ export const gallery = query({
     }
     const candidates: { attachment: CommaAttachmentDoc; isImage: boolean; isVideo: boolean; dateCreated: number }[] = [];
     const seen = new Set<string>();
-    for (const [messageGuid, group] of byMessage) {
+    const groups = [...byMessage].map(([messageGuid, group]) => {
       const visible = visibleGuids(group);
       const media = group.filter((attachment) => {
-        if (!visible.has(attachment.guid) || seen.has(attachment.guid)) return false;
+        if (!visible.has(attachment.guid)) return false;
         const isImage = attachment.mimeType?.startsWith("image/") ?? false;
         const isVideo = attachment.mimeType?.startsWith("video/") ?? false;
         return isImage || isVideo;
       });
-      if (!media.length) continue;
-      const message = await findMessage(ctx, scopeOf(media[0]!), messageGuid);
+      return { messageGuid, media };
+    }).filter(({ media }) => media.length);
+    // A chat full of photos has a message to read for each; together they take one round trip, not hundreds.
+    const messages = await Promise.all(groups.map(({ messageGuid, media }) => findMessage(ctx, scopeOf(media[0]!), messageGuid)));
+    for (const [index, { media }] of groups.entries()) {
+      const message = messages[index];
       if (!message || message.conversationId !== conversationId || isAssociated(message) || message.retracted) continue;
       for (const attachment of media) {
         if (seen.has(attachment.guid)) continue;

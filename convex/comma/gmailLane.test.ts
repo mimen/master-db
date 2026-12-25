@@ -314,6 +314,45 @@ describe("rate-limited sends", () => {
     expect(await run("rl1", reply("hi"))).toMatchObject({ status: "sent" });
     expect(google.sent).toHaveLength(1);
   }, 15_000);
+
+  test("a reply and an archive wait out a rate limit on the read before them", async () => {
+    const { t, as, run, conversationId, thread } = await connected();
+    let refuse = true;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (/\/threads\/t-doors\?/.test(String(input)) && refuse) {
+        refuse = false;
+        globalThis.setImmediate(() => vi.advanceTimersByTime(2_000));
+        return Response.json({ error: { code: 403, status: "PERMISSION_DENIED", errors: [{ reason: "rateLimitExceeded" }] } }, { status: 403 });
+      }
+      return await google.fetch(input, init);
+    });
+    expect(await run("rl2", reply("hi"))).toMatchObject({ status: "sent" });
+    refuse = true;
+    await as.mutation(api.comma.triage.settle, { conversationId });
+    await settle(t);
+    expect(refuse).toBe(false);
+    expect((await thread())!.gmail).toMatchObject({ inInbox: false });
+    expect((await thread())!.gmail?.archiveError).toBeUndefined();
+  }, 15_000);
+});
+
+describe("a rate-limited archive", () => {
+  test("waits when Gmail turns away the archive itself, and the thread stays archived", async () => {
+    const { t, as, conversationId, thread } = await connected();
+    let refused = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/messages/batchModify") && refused++ === 0) {
+        globalThis.setImmediate(() => vi.advanceTimersByTime(2_000));
+        return Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
+      }
+      return await google.fetch(input, init);
+    });
+    await as.mutation(api.comma.triage.settle, { conversationId });
+    await settle(t);
+    expect(refused).toBe(2);
+    expect((await thread())!.gmail).toMatchObject({ inInbox: false });
+    expect((await thread())!.gmail?.archiveError).toBeUndefined();
+  }, 15_000);
 });
 
 describe("unknown sends", () => {
@@ -345,6 +384,36 @@ describe("unknown sends", () => {
     });
     expect(google.sent).toHaveLength(1);
     expect(google.gmailCalls("/messages").filter((call) => call.url.searchParams.get("q") === "rfc822msgid:comma.n1@auf.test")).toHaveLength(1);
+  });
+
+  test("a new email can't be sent again while the first one is still being looked for", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    loseSendAnswer(() => new DOMException("The operation timed out.", "TimeoutError"));
+    const payload = { kind: "sendEmail" as const, accountId, text: "Invoice attached.", email: { to: ["Carlos <carlos@books.test>"], cc: [], subject: "Invoice" } };
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload });
+    vi.advanceTimersToNextTimer();
+    await t.finishInProgressScheduledFunctions();
+    expect(await outbox("n1")).toMatchObject({ status: "unknown" });
+    await expect(as.mutation(api.comma.outbox.enqueue, { clientKey: "n2", payload })).rejects.toThrow("Still checking whether this send went through");
+    // Another email is nobody's repeat.
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n3", payload: { ...payload, text: "And the receipt." } });
+    await settle(t);
+    const first = await outbox("n1");
+    expect(first).toMatchObject({ status: "sent" });
+    expect(google.sent).toHaveLength(2);
+
+    // Any number of archives since then hide neither.
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 60; i++) await ctx.db.insert("comma_outbox", { clientKey: `a${i}`, lane: "gmail", status: "sent", attempts: 1, payload: { kind: "archive" }, createdAt: Date.now(), updatedAt: Date.now() });
+    });
+    // The first one turned up in Sent, so trying again is answered with it, on a replay too.
+    for (let i = 0; i < 2; i++) expect(await as.mutation(api.comma.outbox.enqueue, { clientKey: "n4", payload })).toBe(first._id);
+    await settle(t);
+    expect(google.sent).toHaveLength(2);
+    // Writing it once more after that is a new email.
+    expect(await as.mutation(api.comma.outbox.enqueue, { clientKey: "n5", payload })).not.toBe(first._id);
+    await settle(t);
+    expect(google.sent).toHaveLength(3);
   });
 
   test("a new email whose action died after Gmail took it is found by its Message-ID at its lease's expiry, and never sent again", async () => {

@@ -32,10 +32,7 @@ export const deletePersonByHandle = internalMutation({
     for (const link of await ctx.db.query("event_links").withIndex("by_person", (q) => q.eq("person_id", personId)).collect()) {
       await ctx.db.delete(link._id);
     }
-    const now = new Date().toISOString();
-    for (const prior of await ctx.db.query("people").withIndex("by_merged_into", (q) => q.eq("merged_into", personId)).collect()) {
-      await ctx.db.patch(prior._id, { merged_into: undefined, updated_at: now });
-    }
+    // Records merged into this person keep pointing at it, which is what hides them. Cleared, they would come back as contacts.
     await ctx.db.delete(personId);
     return { deleted: true as const, personId, identitiesDeleted: identities.length };
   },

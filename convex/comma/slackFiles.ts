@@ -5,6 +5,7 @@ import type { Id } from "../_generated/dataModel";
 import { internalAction, type MutationCtx } from "../_generated/server";
 
 import { internalMutation } from "./changeLog";
+import { rateLimitWait } from "./rateLimitWait";
 import { parseRetryAfterSeconds } from "./retryAfter";
 import { SlackApiError } from "./slackApi";
 import { slackToken } from "./slackAuth";
@@ -77,7 +78,6 @@ async function fetchFile(url: string, token: string, mimeType: string | undefine
 }
 
 const SLACK_FILE_RETRY_MS = [30_000, 120_000, 300_000];
-const MAX_RATE_LIMIT_RETRIES = 10;
 
 /** One file at a time, so a burst never hammers Slack. Rate limits and transient errors hand the rest to a later run. */
 export const downloadFiles = internalAction({
@@ -100,8 +100,9 @@ export const downloadFiles = internalAction({
       } catch (error) {
         const rateLimited = error instanceof SlackApiError && error.code === "ratelimited";
         const transient = rateLimited || !(error instanceof SlackApiError) || error.code.startsWith("http_5");
-        const canRetryRateLimit = rateLimited && rateLimits < MAX_RATE_LIMIT_RETRIES;
-        const wait = rateLimited ? (canRetryRateLimit ? parseRetryAfterSeconds(error.retryAfterSeconds !== undefined ? String(error.retryAfterSeconds) : null) * 1000 : undefined) : SLACK_FILE_RETRY_MS[attempt];
+        const wait = rateLimited
+          ? rateLimitWait(rateLimits, parseRetryAfterSeconds(error.retryAfterSeconds !== undefined ? String(error.retryAfterSeconds) : null) * 1000)
+          : SLACK_FILE_RETRY_MS[attempt];
         if (transient && wait !== undefined) {
           await ctx.scheduler.runAfter(wait, internal.comma.slackFiles.downloadFiles, {
             accountId, downloads: downloads.slice(index), attempt: rateLimited ? attempt : attempt + 1,

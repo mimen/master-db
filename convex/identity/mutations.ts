@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import { normalizeEmail, normalizeHandle, normalizePhone, parseHandle } from "../../apps/imsg/shared/address";
 import type { Id } from "../_generated/dataModel";
 import { mutation } from "../comma/changeLog";
+import { findConversation } from "../comma/conversationLookup";
 import { normalizedAddress } from "../comma/personLookup";
 
 import { RECORD_ID } from "./canonicalContacts";
@@ -70,11 +71,14 @@ export const createPerson = mutation({
     await requireIdentityAccess(ctx, key);
     const trimmed = handle.trim();
     const parsed = parseHandle(trimmed);
-    const normalized = normalizeHandle(trimmed);
-    if (!parsed || !normalized || (parsed.kind === "slack" && !parsed.address.slice("slack:".length).trim())) {
+    // A short code, a named sender or a business address has no key of its own. It is a real address when a
+    // conversation with it exists, and is looked up as written; anything else typed by hand is a mistake.
+    const normalized = normalizeHandle(trimmed) ||
+      (trimmed && (await findConversation(ctx, { address: trimmed })) ? normalizedAddress(trimmed) : "");
+    if (!normalized || (parsed?.kind === "slack" && !parsed.address.slice("slack:".length).trim())) {
       throw new Error("Enter a phone number or email");
     }
-    const kind = parsed.kind;
+    const kind = parsed?.kind ?? "phone";
 
     const trimmedFirst = trimOrUndefined(first_name);
     const trimmedLast = trimOrUndefined(last_name);
@@ -468,6 +472,7 @@ export const mergePeople = mutation({
         : {}),
       organization: keep.organization ?? gone.organization,
       vault_entity: keep.vault_entity ?? gone.vault_entity,
+      ...(!keep.primary_handle && gone.primary_handle ? { primary_handle: gone.primary_handle } : {}),
       is_favorite: keep.is_favorite || gone.is_favorite || undefined,
       ...(priorities.length > 0 ? { priority: Math.min(...priorities) } : {}),
       ...(notes && notes !== keep.notes ? { notes, notes_updated_at: now } : {}),

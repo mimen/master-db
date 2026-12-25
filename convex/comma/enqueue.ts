@@ -8,7 +8,7 @@ import type { MutationCtx } from "../_generated/server";
 import type { CommaOutboxPayload, CommaRoute } from "../schema/comma/validators";
 
 import { sendRoute } from "./conversationIdentity";
-import { laneOf, wakeLane } from "./lanes";
+import { laneOf, laneOfRow, wakeLane } from "./lanes";
 import { profileRoute, unsupportedReason } from "./routeSupport";
 
 /**
@@ -23,6 +23,58 @@ const expireRef = makeFunctionReference<"mutation", { clientKey: string }, null>
 
 /** What the user sends: nothing goes out after NOT_SENT_AFTER_MS, so an executor that comes back hours later never sends it. */
 export const EXPIRING_KINDS = new Set<CommaOutboxPayload["kind"]>(["send", "sendAttachment", "sendContact", "createChat", "createFaceTimeLink", "sendScheduledNow", "sendEmail"]);
+
+/**
+ * How long after a lost answer Slack or Gmail may still find the send: checks at 20 seconds and 2 minutes, each of which
+ * can wait half a minute on every request it makes.
+ */
+const UNKNOWN_CHECK_WINDOW_MS = 3.5 * 60_000;
+export const STILL_CHECKING = "Still checking whether this send went through. Wait a moment before trying again.";
+
+/** Whether a send whose answer was lost is still being looked for. Sending it again meanwhile could deliver it twice. */
+export const beingChecked = (row: Doc<"comma_outbox">): boolean =>
+  row.status === "unknown" && laneOfRow(row).onUnknown !== undefined && Date.now() - row.updatedAt < UNKNOWN_CHECK_WINDOW_MS;
+
+/** The files' own bytes, since two pictures can share a name; the names when an upload is gone. */
+async function fileParts(ctx: MutationCtx, files: readonly { storageId: Id<"_storage">; filename: string }[]): Promise<string[]> {
+  return await Promise.all(files.map(async ({ storageId, filename }) => (await ctx.db.system.get(storageId))?.sha256 ?? filename));
+}
+
+/** What makes a new email or a file the same send as another. */
+async function sendParts(ctx: MutationCtx, conversationId: Id<"comma_conversations"> | undefined, payload: CommaOutboxPayload): Promise<string | null> {
+  if (payload.kind === "sendEmail") {
+    const { accountId, text, email } = payload;
+    return JSON.stringify([accountId, text, email.to, email.cc, email.subject, await fileParts(ctx, email.attachments ?? [])]);
+  }
+  if (payload.kind === "sendAttachment") return JSON.stringify([conversationId, payload.caption ?? "", await fileParts(ctx, [payload, ...(payload.extraFiles ?? [])])]);
+  return null;
+}
+
+const REPEAT_WINDOW_MS = 60 * 60_000;
+
+/**
+ * A new email and a file have no bubble to retry from, so the composer sends them again as new commands. When the first
+ * one's answer was lost and it has since turned up, this is that send, and the second try is answered with it, once.
+ * While it is still being looked for, the second try is refused.
+ */
+export async function repeatedSend(ctx: MutationCtx, { clientKey, conversationId, payload }: {
+  clientKey: string; conversationId?: Id<"comma_conversations">; payload: CommaOutboxPayload;
+}): Promise<Id<"comma_outbox"> | null> {
+  const lane = payload.kind === "sendEmail" ? "gmail" : payload.kind === "sendAttachment" ? "slack" : null;
+  if (!lane || await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", clientKey)).unique()) return null;
+  const parts = await sendParts(ctx, conversationId, payload);
+  const recent = async (status: "unknown" | "sent") => await ctx.db.query("comma_outbox")
+    .withIndex("by_lane_status_createdAt", (q) => q.eq("lane", lane).eq("status", status).gt("createdAt", Date.now() - REPEAT_WINDOW_MS)).order("desc")
+    .filter((q) => q.eq(q.field("payload.kind"), payload.kind)).take(50);
+  for (const row of [...await recent("unknown"), ...await recent("sent")]) {
+    const found = row.foundAt !== undefined && (row.retriedAs === undefined || row.retriedAs === clientKey);
+    if ((!found && !beingChecked(row)) || await sendParts(ctx, row.conversationId, row.payload) !== parts) continue;
+    if (!found) throw new ConvexError(STILL_CHECKING);
+    await ctx.db.patch(row._id, { retriedAs: clientKey });
+    return row._id;
+  }
+  return null;
+}
 
 /** Idempotent on clientKey. A send shows its pending bubble at once. */
 export async function enqueueCommand(ctx: MutationCtx, { clientKey, conversationId, payload, clientSentAt }: {
