@@ -53,9 +53,14 @@ jobs:
         run: |
           REPO="$HOME/Programming/Repos/master-db"
           git -C "$REPO" checkout -- .
-          git -C "$REPO" fetch origin main
+          # Another program on the Mini also fetches when main moves, and git fails one of two fetches that update the same ref.
+          for attempt in 1 2 3; do
+            git -C "$REPO" fetch origin main && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 2
+          done
           git -C "$REPO" checkout main
-          git -C "$REPO" pull --ff-only origin main
+          git -C "$REPO" merge --ff-only origin/main
           exec bash "$REPO/apps/imsg/scripts/deploy.sh" --already-synced
 
       - name: Publish release identity

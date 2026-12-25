@@ -86,7 +86,8 @@ fi
 # here installs by itself, and exit 75 tells the hub so.
 finish_behind() {
   [ "$activation_status" = "rollback-failed" ] || exit 0
-  printf 'Comma is not updating: the last update and its rollback both failed. With Comma open, run "bun run deploy:activate" in apps/imsg of a current checkout\n'
+  # A repair session may read this line first, and the way out quits an app someone may be typing in.
+  printf 'Comma is not updating: the last update and its rollback both failed. Updating quits and reopens Comma, so it needs a yes from the person using it. Do not run it from a session. The steps are in apps/imsg/DEPLOY.md under "Shell activation fails"\n'
   exit 75
 }
 

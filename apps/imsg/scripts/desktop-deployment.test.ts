@@ -446,6 +446,7 @@ describeMac("desktop shell staging", () => {
     const rejected = stage();
     expect([rejected.status, existsSync(`${app}.staged`)], rejected.stderr).toEqual([75, false]);
     expect(rejected.stdout).toContain("Comma is not updating");
+    expect(rejected.stdout).toContain("Do not run it from a session");
     release(releaseSha);
     // The run that stages the new shell, and every run while it waits.
     for (let round = 0; round < 2; round++) {
