@@ -160,8 +160,11 @@ export function ConversationListPane({
     const remembered = lensFilters(lens, DEFAULT_INBOX_FILTERS.type);
     search.applyFilters({ state: lens, type: remembered.type });
   }, [search]);
-  // Once the remembered filters load, the lens on screen takes its own People filter, before anything can save over it.
-  const syncHydratedLens = useEffectEvent(() => selectLens(filters.state));
+  // Once the remembered filters load, the lens on screen takes its own People filter without wiping an active search.
+  const syncHydratedLens = useEffectEvent(() => {
+    const remembered = lensFilters(filters.state, DEFAULT_INBOX_FILTERS.type);
+    if (remembered.type !== filters.type) onFiltersChange({ ...filters, type: remembered.type });
+  });
   useEffect(() => { void hydrateInboxFilters().then(() => syncHydratedLens()); }, []);
   const openView = useCallback((view: SavedView) => {
     setLensFilters(view.state, { type: view.type, refinements: view.refinements });

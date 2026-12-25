@@ -63,7 +63,7 @@ const TWO_COLUMN_MIN = 820;
 export function PersonContent({ address, name, initialPerson, showHeader = false, onClose, onBack, backLabel = "Back", onBackToList }: PersonContentProps) {
   const colors = useTheme();
   const chats = useChatDirectory();
-  const { result, sortedChats, canCall, handleMessage, handleCall, openChat } = usePersonView(address, name, initialPerson);
+  const { result, loaded, sortedChats, canCall, handleMessage, handleCall, openChat } = usePersonView(address, name, initialPerson);
   const [width, setWidth] = useState(0);
   const twoColumn = width >= TWO_COLUMN_MIN;
   const narrow = width > 0 && !twoColumn;
@@ -107,6 +107,7 @@ export function PersonContent({ address, name, initialPerson, showHeader = false
         <FoundPerson
           key={result.person._id}
           person={result.person}
+          loaded={loaded}
           tags={result.tags}
           events={result.events}
           identities={result.identities}
@@ -128,9 +129,10 @@ export function PersonContent({ address, name, initialPerson, showHeader = false
 }
 
 function FoundPerson({
-  person, tags, events, identities, address, chats, sortedChats, twoColumn, narrow, showTopBar, canCall, onMessage, onCall, onOpenChat, onBackToList,
+  person, loaded, tags, events, identities, address, chats, sortedChats, twoColumn, narrow, showTopBar, canCall, onMessage, onCall, onOpenChat, onBackToList,
 }: {
   readonly person: Person;
+  readonly loaded: boolean;
   readonly tags: string[];
   readonly events: Parameters<typeof PersonRelationship>[0]["events"];
   readonly identities: Parameters<typeof handleRows>[1];
@@ -277,6 +279,7 @@ function FoundPerson({
       events={events}
       notes={person.notes}
       notesUpdatedAt={person.notes_updated_at}
+      notesLoaded={loaded}
       guest={person}
       grouped={narrow}
     />

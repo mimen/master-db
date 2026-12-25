@@ -78,7 +78,10 @@ export function useAirtableSearch(onAdded: (personId: string, human: AirtableHum
     return rawResults.filter((r) => !alreadyLinked.has(r.record_id));
   }, [rawResults, people]);
 
+  const addingRef = useRef<string | null>(null);
   const add = async (human: AirtableHumanRow) => {
+    if (addingRef.current !== null) return;
+    addingRef.current = human.record_id;
     setAddingId(human.record_id);
     try {
       const result = await addFromAirtable({
@@ -97,6 +100,7 @@ export function useAirtableSearch(onAdded: (personId: string, human: AirtableHum
     } catch {
       showToast("Couldn't add the contact. Try again.");
     } finally {
+      addingRef.current = null;
       setAddingId(null);
     }
   };

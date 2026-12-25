@@ -22,6 +22,7 @@ import { canFollowUp, laterLines } from "@/lib/later-times";
 import { copyHandleAction } from "@/lib/copy-handle";
 import { pinChat, renameChat } from "@/lib/chat-actions";
 import { addParticipantOptimistic, removeParticipantOptimistic, type ChatInfoData } from "@/lib/chat-info-optimistic";
+import { chatInfoSnapshot, refreshChatInfo, subscribeChatInfo, updateChatInfo } from "@/lib/chat-info-store";
 import { contactService } from "@/lib/contact-service";
 import { useAddChatTag, useWhoIs } from "@/lib/identity";
 import { useLightbox } from "@/lib/lightbox";
@@ -51,48 +52,6 @@ import { Toggle } from "@/components/ui/toggle";
 
 const GRID_GAP = 4;
 const GRID_MAX = 6;
-
-const chatInfoCache = new Map<ConversationId, ChatInfoData>();
-const chatInfoListeners = new Map<ConversationId, Set<() => void>>();
-
-function notifyChatInfo(conversationId: ConversationId): void {
-  const listeners = chatInfoListeners.get(conversationId);
-  if (!listeners) return;
-  for (const listener of listeners) listener();
-}
-
-function updateChatInfo(
-  conversationId: ConversationId,
-  updater: (current: ChatInfoData) => ChatInfoData,
-  seed?: ChatInfoData,
-): void {
-  const current = chatInfoCache.get(conversationId) ?? seed;
-  if (!current) return;
-  chatInfoCache.set(conversationId, updater(current));
-  notifyChatInfo(conversationId);
-}
-
-function refreshChatInfo(conversationId: ConversationId): void {
-  api.chatInfo(conversationId).then((next) => {
-    chatInfoCache.set(conversationId, next);
-    notifyChatInfo(conversationId);
-  }).catch(() => undefined);
-}
-
-function subscribeChatInfo(conversationId: ConversationId, listener: () => void): () => void {
-  let listeners = chatInfoListeners.get(conversationId);
-  if (!listeners) {
-    listeners = new Set();
-    chatInfoListeners.set(conversationId, listeners);
-  }
-  const first = listeners.size === 0;
-  listeners.add(listener);
-  if (first) refreshChatInfo(conversationId);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) chatInfoListeners.delete(conversationId);
-  };
-}
 
 export interface ChatInfoContentProps {
   conversationId: ConversationId;
@@ -125,7 +84,7 @@ export function ChatInfoContent({
     [conversationId],
   );
   const getInfoSnapshot = useCallback(
-    (): ChatInfoData | null => chatInfoCache.get(conversationId) ?? null,
+    (): ChatInfoData | null => chatInfoSnapshot(conversationId),
     [conversationId],
   );
   const fetched = useSyncExternalStore(subscribeInfo, getInfoSnapshot, getInfoSnapshot);
@@ -195,8 +154,8 @@ export function ChatInfoContent({
     if (!next || next === info.displayName) return;
     const previous = info.displayName;
     updateChatInfo(conversationId, (current) => ({ ...current, displayName: next }), info);
-    renameChat(conversationId, next).catch((error: unknown) => {
-      updateChatInfo(conversationId, (current) => ({ ...current, displayName: previous }), info);
+    renameChat(conversationId, next).then(load, (error: unknown) => {
+      updateChatInfo(conversationId, (current) => (current.displayName === next ? { ...current, displayName: previous } : current), info);
       showToast(messagingCommandError(error, "Couldn't rename the conversation. Try again."));
     });
   };
