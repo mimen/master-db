@@ -398,21 +398,18 @@ export function ConversationListPane({
     onPreviewChat,
   });
 
-  const { cancelDeepSearch } = search;
-  const searchInputRef = useCallback((node: TextInput | null) => {
-    if (!node) return;
-    const unregister = registerFocusTarget("list-search", () => node);
-    return () => {
-      unregister();
-      cancelDeepSearch();
-    };
-  }, [cancelDeepSearch]);
+  const unregisterSearch = useRef<(() => void) | null>(null);
+  const searchInputRef = useCallback((node: TextInput | null): undefined => {
+    unregisterSearch.current?.();
+    unregisterSearch.current = node ? registerFocusTarget("list-search", () => node) : null;
+  }, []);
 
   const searchField = (
     <SidebarSearchField
       value={search.query}
       accessibilityLabel="Search conversations and messages"
       inputRef={searchInputRef}
+      onUnmount={search.cancelDeepSearch}
       onChangeText={search.setQuery}
       onClear={() => search.clear()}
       shortcut={shortcutFor("list.focusSearch")}

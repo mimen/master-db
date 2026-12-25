@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Platform, Pressable, StyleSheet, Text, type TextInput, View } from "react-native";
+import { ActivityIndicator, FlatList, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
 import PencilEdit02Icon from "@hugeicons/core-free-icons/PencilEdit02Icon";
@@ -83,11 +83,6 @@ export function ContactsListPane({ wide, selectedId, hasSelection = false, onSel
     setQuery(next);
     searchAirtable(next.trim().toLowerCase());
   }, [searchAirtable]);
-
-  const searchInputRef = useCallback((node: TextInput | null) => {
-    if (!node) return;
-    return () => cancelAirtable();
-  }, [cancelAirtable]);
 
   const serviceOf = useMemo(() => serviceIndex(chats ?? []), [chats]);
   const duplicates = useMemo(() => (people ? findDuplicates(people) : []), [people]);
@@ -179,7 +174,7 @@ export function ContactsListPane({ wide, selectedId, hasSelection = false, onSel
       value={query}
       accessibilityLabel="Search contacts"
       placeholder="Search people, numbers, orgs"
-      inputRef={searchInputRef}
+      onUnmount={cancelAirtable}
       onChangeText={handleQueryChange}
       onClear={() => handleQueryChange("")}
     />

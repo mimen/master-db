@@ -9,6 +9,7 @@ import { formatFileSize } from "@/components/message-meta";
 import { ScheduleEditor } from "@/components/schedule-editor";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
 import { useTheme } from "@/hooks/use-theme";
+import { useUnmountRef } from "@/hooks/use-unmount-ref";
 import { pressAnchor, useActionSheet } from "@/lib/action-sheet";
 import { CommandExecutionError, UnknownCommandError } from "@/lib/command-results";
 import { commaDraftsApi, scheduledSendsApi } from "@/lib/convex-api";
@@ -120,13 +121,11 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
   const email = { to: allTo.map(mailboxText), cc: allCc.map(mailboxText), subject: subjectText.trim(), ...(attachments.length ? { attachments } : {}) };
   const reply = (body: string) => ({ kind: "send" as const, text: body, replyToGuid: source!.guid, email });
   const finishedRef = useRef(false);
-  const draftStateRef = useRef<{ conversationId: ConversationId | null; draft: SavedEmailReply | null; save: boolean }>({
-    conversationId,
-    draft: null,
-    save: false,
-  });
-  draftStateRef.current = {
-    conversationId,
+  // What the composer opened with, so leaving without a change keeps nothing: an agent's draft still belongs to the agent,
+  // who may correct it or see it sent before the thread is opened again.
+  const written = { mode, to, cc, typed, subjectText, text, files };
+  const [opened] = useState(written);
+  const unsent: { draft: SavedEmailReply | null; save: boolean } = {
     draft:
       replying && source
         ? {
@@ -150,18 +149,14 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
         subjectText.trim() !== replySubject(subject).trim() ||
         files.length > (start.mode === "reply" || start.mode === "replyAll" ? (start.files?.length ?? 0) : 0)),
   };
-  const attachBody = (node: TextInput | null) =>
-    node
-      ? () => {
-          const current = draftStateRef.current;
-          if (!current.conversationId) return;
-          if (finishedRef.current || !current.save || !current.draft) {
-            if (finishedRef.current) clearSavedEmailReply(current.conversationId);
-            return;
-          }
-          setSavedEmailReply(current.conversationId, current.draft);
-        }
-      : undefined;
+  const keepOnClose = useUnmountRef(() => {
+    // A forward opens over the thread's reply, which is not its to keep or clear.
+    if (!conversationId || !replying) return;
+    if (finishedRef.current) clearSavedEmailReply(conversationId);
+    else if (JSON.stringify(written) === JSON.stringify(opened)) return;
+    else if (unsent.save && unsent.draft) setSavedEmailReply(conversationId, unsent.draft);
+    else clearSavedEmailReply(conversationId);
+  });
   const clearDraft = () => conversationId
     ? import("@/lib/identity").then(({ convexClient }) =>
       convexClient.mutation(commaDraftsApi.clearDraft, { conversationId }, { optimisticUpdate: optimisticMailSend.clearDraft }))
@@ -182,8 +177,10 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
 
   const discard = () => {
     finishedRef.current = true;
-    if (conversationId) clearSavedEmailReply(conversationId);
-    if (hasDraft) void clearDraft().catch(() => showToast("Couldn't discard the draft."));
+    if (replying) {
+      if (conversationId) clearSavedEmailReply(conversationId);
+      if (hasDraft) void clearDraft().catch(() => showToast("Couldn't discard the draft."));
+    }
     onClose();
   };
 
@@ -343,18 +340,19 @@ export function EmailComposer({ conversationId, accountId, mailboxes, start, sub
         />
       </SheetField>
       {start.mode !== "new" && start.mode !== "forward" && start.note ? <Text style={[styles.note, { color: theme.textSecondary }]}>{start.note}</Text> : null}
-      <TextInput
-        ref={attachBody}
-        accessibilityLabel="Message"
-        placeholder={mode === "forward" ? "Add a note" : mode === "new" ? "Write an email" : "Write a reply"}
-        placeholderTextColor={theme.textTertiary}
-        value={text}
-        onChangeText={setText}
-        onKeyPress={onKeyPress}
-        multiline
-        autoFocus={replying}
-        style={[styles.body, docked ? styles.dockedBody : styles.sheetBody, { color: theme.text }, WEB_INPUT]}
-      />
+      <View ref={keepOnClose} style={docked ? null : styles.sheetBody}>
+        <TextInput
+          accessibilityLabel="Message"
+          placeholder={mode === "forward" ? "Add a note" : mode === "new" ? "Write an email" : "Write a reply"}
+          placeholderTextColor={theme.textTertiary}
+          value={text}
+          onChangeText={setText}
+          onKeyPress={onKeyPress}
+          multiline
+          autoFocus={replying}
+          style={[styles.body, docked ? styles.dockedBody : styles.sheetBody, { color: theme.text }, WEB_INPUT]}
+        />
+      </View>
       {listed.length ? (
         <View accessibilityLabel="Attachments" style={styles.files}>
           {listed.map((file) => (
