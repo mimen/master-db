@@ -80,5 +80,15 @@ export const sdkResult = (uuid: string, text: string, extra: object = {}) =>
 export const sdkText = (id: string, text: string) =>
   ({ type: "assistant", uuid: `${id}-frame`, parent_tool_use_id: null, message: { id, content: [{ type: "text", text }] } });
 
+/** What Claude Code 2.1.354 answers for a turn a steer cut off: before its first word, partway through its text, and in a tool. */
+export const cutOffResults = {
+  "before the first word": (uuid: string) => ({
+    type: "result", subtype: "error_during_execution", uuid, is_error: true, duration_ms: 10, queued_turn_count: 0,
+    terminal_reason: "aborted_streaming", errors: ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"],
+  }),
+  "partway through its text": (uuid: string) => sdkResult(uuid, "Half a thou", { terminal_reason: "aborted_streaming" }),
+  "in a tool": (uuid: string) => sdkResult(uuid, "", { terminal_reason: "aborted_tools" }),
+};
+
 /** Test ids: the runner only ever compares them. */
 export const fakeId = <Id extends string>(value: string) => value as Id;

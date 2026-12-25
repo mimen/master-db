@@ -220,6 +220,21 @@ describe("claim and complete", () => {
     expect(states).toEqual([{ clientKey: "s", status: "failed", error: "BB 500" }]);
   });
 
+  test("an email reply that did not go out says who it was to and what it carried, and one still going says neither", async () => {
+    const { t, as, c } = await setup();
+    const storageId = await t.run((ctx) => ctx.storage.store(new Blob(["%PDF"], { type: "application/pdf" })));
+    const email = { to: ["Sam <sam@venue.test>"], cc: ["pat@agency.test"], subject: "Doors", attachments: [{ storageId, filename: "plan.pdf", mimeType: "application/pdf" }] };
+    const row = { conversationId: c, lane: "gmail" as const, payload: { kind: "send" as const, text: "8 works", email }, attempts: 1, createdAt: 1, updatedAt: 1 };
+    await t.run(async (ctx) => {
+      await ctx.db.insert("comma_outbox", { ...row, clientKey: "lost", status: "failed" });
+      await ctx.db.insert("comma_outbox", { ...row, clientKey: "going", status: "claimed" });
+    });
+    expect(await as.query(api.comma.outbox.outboxStatusFor, { clientKeys: ["lost", "going"] })).toEqual([
+      { clientKey: "lost", status: "failed", email: { to: email.to, cc: email.cc, subject: "Doors", files: [{ storageId, filename: "plan.pdf", mimeType: "application/pdf", size: 4 }] } },
+      { clientKey: "going", status: "claimed" },
+    ]);
+  });
+
   for (const ending of ["failed", "unknown", "lease lost"] as const) {
     test(`a send that ends ${ending} leaves the queue: its bubble shows Not delivered at that moment`, async () => {
       vi.useFakeTimers({ toFake: ["Date"] });

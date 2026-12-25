@@ -324,6 +324,26 @@ describe("setAttachmentStorage", () => {
   });
 });
 
+describe("mediaBacklog", () => {
+  // The Mini downloads through BlueBubbles, which has never heard of a Gmail or Slack file.
+  test("offers the Mini only iMessage attachments, including rows from before platforms", async () => {
+    const t = convexTest(schema, modules);
+    const conversationId = await seedDm(t, "+15550001111", [{ chatGuid: "iMessage;-;+15550001111", lastMessageAt: 1 }]);
+    await t.run(async (ctx) => {
+      const storageId = await ctx.storage.store(new Blob(["file"]));
+      const row = { messageGuid: "m1", conversationId, hideAttachment: false, sourceVersion: 0 };
+      await ctx.db.insert("comma_attachments", { ...row, guid: "legacy" });
+      await ctx.db.insert("comma_attachments", { ...row, guid: "photo", platform: "imessage" });
+      await ctx.db.insert("comma_attachments", { ...row, guid: "stored", platform: "imessage", thumbStorageId: storageId, originalStorageId: storageId });
+      await ctx.db.insert("comma_attachments", { ...row, guid: "invoice", platform: "gmail" });
+      await ctx.db.insert("comma_attachments", { ...row, guid: "screenshot", platform: "slack" });
+    });
+    const page = await t.mutation(internal.comma.internal.mediaBacklog, { cursor: null, limit: 500 });
+    expect(page.items.map((item) => item.guid)).toEqual(["legacy", "photo"]);
+    expect(page.isDone).toBe(true);
+  });
+});
+
 describe("mergeDuplicateConversations", () => {
   test("folds a re-keyed duplicate into the older conversation id", async () => {
     const t = convexTest(schema, modules);

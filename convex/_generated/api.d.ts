@@ -1503,6 +1503,17 @@ export declare const api: {
         { clientKeys: Array<string> },
         Array<{
           clientKey: string;
+          email?: {
+            cc: Array<string>;
+            files: Array<{
+              filename: string;
+              mimeType: string;
+              size: number;
+              storageId: Id<"_storage">;
+            }>;
+            subject: string;
+            to: Array<string>;
+          };
           error?: string;
           status: "pending" | "claimed" | "sent" | "failed" | "unknown";
         }>
@@ -2226,7 +2237,7 @@ export declare const api: {
       retrySend: FunctionReference<
         "mutation",
         "public",
-        { clientKey: string; retryKey: string },
+        { clientKey: string; clientSentAt?: number; retryKey: string },
         Id<"comma_outbox">
       >;
     };
@@ -5184,6 +5195,24 @@ export declare const internal: {
       >;
     };
     gmailSync: {
+      beginSync: FunctionReference<
+        "mutation",
+        "internal",
+        { accountId: Id<"comma_accounts"> },
+        string | null
+      >;
+      endSync: FunctionReference<
+        "mutation",
+        "internal",
+        { accountId: Id<"comma_accounts">; id: string; more: boolean },
+        null
+      >;
+      heldThreadHistory: FunctionReference<
+        "query",
+        "internal",
+        { accountId: Id<"comma_accounts">; threadIds: Array<string> },
+        Record<string, string>
+      >;
       backfill: FunctionReference<
         "action",
         "internal",
@@ -5248,6 +5277,7 @@ export declare const internal: {
         "internal",
         {
           accountId: Id<"comma_accounts">;
+          headersOnly?: boolean;
           historyId?: string;
           messages: Array<{
             attachments?: Array<{
@@ -5278,7 +5308,7 @@ export declare const internal: {
           quiet: boolean;
           threadId: string;
         },
-        { skipped: number; written: number }
+        { needsBodies?: boolean; skipped: number; written: number }
       >;
       mailboxes: FunctionReference<
         "query",
@@ -5329,7 +5359,7 @@ export declare const internal: {
       startBackfill: FunctionReference<
         "action",
         "internal",
-        { accountId: Id<"comma_accounts">; resync: boolean },
+        { accountId: Id<"comma_accounts">; resync: boolean; tries?: number },
         null
       >;
       startFilesBackfill: FunctionReference<"action", "internal", {}, null>;

@@ -11,6 +11,7 @@ import { useDesktopShellContext, useDesktopShellState } from "@/components/deskt
 import { DesktopSplit } from "@/components/desktop-split";
 import { PersonContent } from "@/components/lazy-surfaces";
 import { type ContactListRow, primaryHandle } from "@/lib/identity";
+import { showToast } from "@/lib/toast";
 
 type Mode = "person" | "merge" | "add";
 
@@ -23,7 +24,10 @@ export function ContactsWorkspace({ wide }: { readonly wide: boolean }): JSX.Ele
 
   const select = useCallback((person: ContactListRow) => {
     const address = primaryHandle(person);
-    if (!address) return;
+    if (!address) {
+      showToast("This contact has no phone number or email yet.");
+      return;
+    }
     setSelectedPerson(person);
     setMode("person");
     if (!wide) {

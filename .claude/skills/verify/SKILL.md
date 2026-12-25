@@ -26,6 +26,7 @@ Run against a throwaway local Convex backend with made-up data (never live):
 - `proof job readers` — verifies hub's iMessage collector and the Messages bot still read `listConversations`.
 - `proof job contacts` — verifies Apple Contacts ingest names chats, including extensions.
 - `proof job triage` — verifies unresponded filtering and settling/unsettling.
+- `proof job drafts` — puts drafts in iMessage and Slack through the routes T3 Code uses, with 0, 1 and 2 files, and presses Send. Taking a draft and then refusing to send it is BROKEN.
 - `proof job all` — runs all saved checks.
 
 Run `proof plan` before changing any Convex query shape; it lists outside callers such as hub and ClaudeConfig.

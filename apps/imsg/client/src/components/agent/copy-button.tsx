@@ -1,10 +1,11 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Clipboard from "expo-clipboard";
-import { useCallback, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Platform, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { IconButton } from "@/components/ui/icon-button";
 import { useTheme } from "@/hooks/use-theme";
+import { useUnmountRef } from "@/hooks/use-unmount-ref";
 import { showToast } from "@/lib/toast";
 
 const COPIED_MS = 1_400;
@@ -20,15 +21,9 @@ export function CopyButton({ text, label }: { readonly text: string; readonly la
   const theme = useTheme();
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const attachCleanup = useCallback((node: View | null) => {
-    if (!node) return;
-    return () => {
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    };
-  }, []);
+  const attachCleanup = useUnmountRef(() => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+  });
   return (
     <IconButton
       label={copied ? "Copied" : label}

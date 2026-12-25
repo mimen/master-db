@@ -13,6 +13,9 @@ import { decodeGmailAttachment } from "./gmailFileDownload";
 import { parseGmailMessage, type RawGmailMessage } from "./gmailMessage";
 import { GMAIL_SCOPES } from "./googleAuth";
 
+// A wait inside a sync moves the clock and returns, so how far a sync gets never depends on how fast this machine is.
+vi.mock("../_lib/sleep", () => ({ sleep: async (ms: number) => { vi.setSystemTime(Date.now() + ms); } }));
+
 const modules = normalizeModules(import.meta.glob("../**/*.*s"), import.meta.url);
 const DAY = 86_400_000;
 const SAM = "sam@example.com";
@@ -127,6 +130,25 @@ describe("the backfill", () => {
     await connect(t, as);
     expect(dropped).toBeGreaterThan(1);
     expect((await threads(t)).map((row) => row.gmail!.threadId).sort()).toEqual(["t-news", "t-old-sam", "t-sam", "t-stranger"]);
+  });
+
+  test("a backfill waits out a rate limit however long it lasts, and still finishes", async () => {
+    seedMailbox();
+    let refused = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (/\/threads\?/.test(String(input)) && refused < 30) {
+        refused++;
+        return Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
+      }
+      return await google.fetch(input, init);
+    });
+    const { t, as } = await setup();
+    const started = Date.now();
+    await connect(t, as);
+    expect(refused).toBe(30);
+    expect((await threads(t)).map((row) => row.gmail!.threadId).sort()).toEqual(["t-news", "t-old-sam", "t-sam", "t-stranger"]);
+    // Ten quick waits, then ten minutes at a time, so a used-up quota isn't hammered.
+    expect(Date.now() - started).toBeGreaterThan(3 * 60 * 60_000);
   });
 
   test("a person's mail keeps its subject, thread and new content for models, and its HTML cleaned", async () => {
@@ -417,6 +439,91 @@ describe("history sync", () => {
       return (threadId && gate(threadId)) || await google.fetch(input, init);
     });
   };
+  /** Google's real limit: 6,000 units a minute, a thread read costing 40, or 120 with its bodies. Counts the calls it refuses. */
+  const meterQuota = (limit = 6_000) => {
+    const spent = new Map<number, number>();
+    let refused = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.host !== "gmail.googleapis.com") return await google.fetch(input, init);
+      const cost = /\/threads\/[^/]+$/.test(url.pathname) ? (url.searchParams.get("format") === "full" ? 120 : 40) : /\/threads$/.test(url.pathname) ? 10 : 2;
+      const minute = Math.floor(Date.now() / 60_000);
+      const next = (spent.get(minute) ?? 0) + cost;
+      if (next > limit) {
+        refused++;
+        return Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
+      }
+      spent.set(minute, next);
+      vi.setSystemTime(Date.now() + 150);
+      return await google.fetch(input, init);
+    });
+    return { refused: () => refused };
+  };
+  const cleanup = (count: number) => {
+    for (let i = 0; i < count; i++) google.relabel(`t-kept-${i}`, { add: ["Sorted"] });
+  };
+  /** Threads Comma holds, whose bodies it has read. */
+  const holdThreads = (count: number) => {
+    for (let i = 0; i < count; i++) google.deliver(inbound(`kept-${i}`, `t-kept-${i}`, `Sam Lee <${SAM}>`, { internalDate: Date.now() - 2 * DAY }));
+  };
+
+  test("mail that arrives behind a long backlog shows up before the backlog is through", async () => {
+    holdThreads(60);
+    const { t, as } = await setup();
+    await connect(t, as);
+    cleanup(60);
+    google.deliver(inbound("m-new", "t-new", `Sam Lee <${SAM}>`));
+    // Every read of the backlog is refused, so only what doesn't wait for it can arrive.
+    gateThreads((threadId) => threadId.startsWith("t-kept") ? Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 }) : undefined);
+    await t.action(internal.comma.gmailSync.backstop, {});
+    expect((await thread(t, "t-new"))?.lastMessage?.guid).toBe("m-new");
+    expect((await syncState(t)).history).toBeLessThan(google.historyId);
+    gateThreads(() => undefined);
+    await settle(t);
+    expect((await syncState(t)).history).toBe(google.historyId);
+  });
+
+  test("a cleanup of hundreds of threads is worked through under Google's limit, and moved labels read no bodies", async () => {
+    holdThreads(300);
+    const { t, as } = await setup();
+    await connect(t, as);
+    const quota = meterQuota();
+    const before = google.gmailCalls("/threads/").filter((call) => call.url.searchParams.get("format") === "full").length;
+    cleanup(300);
+    await t.action(internal.comma.gmailSync.backstop, {});
+    await settle(t);
+    expect((await syncState(t)).history).toBe(google.historyId);
+    expect(quota.refused()).toBe(0);
+    expect(google.gmailCalls("/threads/").filter((call) => call.url.searchParams.get("format") === "full").length).toBe(before);
+  }, 20_000);
+
+  test("a burst of pushes runs one sync at a time, reads no thread twice, and still sees what the last push was about", async () => {
+    holdThreads(30);
+    const { t, as } = await setup();
+    const account = await connect(t, as);
+    cleanup(30);
+    const asked = google.gmailCalls("/threads/t-kept-").length;
+    const runs = Array.from({ length: 10 }, () => t.action(internal.comma.gmailSync.sync, { accountId: account._id }));
+    google.deliver(inbound("m-last", "t-last", `Sam Lee <${SAM}>`));
+    await Promise.all(runs);
+    await settle(t);
+    expect(google.gmailCalls("/threads/t-kept-").length - asked).toBe(30);
+    expect((await thread(t, "t-last"))?.lastMessage?.guid).toBe("m-last");
+    expect((await syncState(t)).history).toBe(google.historyId);
+  });
+
+  test("a sync that died frees its mailbox after a few minutes", async () => {
+    const { t, as } = await setup();
+    const account = await connect(t, as);
+    expect(await t.mutation(internal.comma.gmailSync.beginSync, { accountId: account._id })).not.toBeNull();
+    google.deliver(inbound("m-late", "t-late", `Sam Lee <${SAM}>`));
+    await t.action(internal.comma.gmailSync.backstop, {});
+    expect(await thread(t, "t-late")).toBeUndefined();
+    vi.setSystemTime(Date.now() + 8 * 60_000);
+    await t.action(internal.comma.gmailSync.backstop, {});
+    expect((await thread(t, "t-late"))?.lastMessage?.guid).toBe("m-late");
+    await settle(t);
+  });
 
   test("a sync stops itself after a few minutes and keeps its place, so new mail behind a long backlog arrives", async () => {
     const { t, as } = await setup();
@@ -425,11 +532,12 @@ describe("history sync", () => {
     for (let i = 0; i < 200; i++) google.deliver(inbound(`old-${i}`, `t-old-${i}`, "Pat <pat@nowhere.test>", { labelIds: [], internalDate: Date.now() - 400 * DAY }));
     google.deliver(inbound("m-new", "t-new", `Sam Lee <${SAM}>`));
     gateThreads(() => void vi.setSystemTime(Date.now() + 5_000));
-    for (let run = 0; run < 8 && !(await thread(t, "t-new")); run++) {
-      const started = Date.now();
-      await t.action(internal.comma.gmailSync.backstop, {});
-      expect(Date.now() - started).toBeLessThan(9 * 60_000);
-    }
+    const started = Date.now();
+    await t.action(internal.comma.gmailSync.backstop, {});
+    expect(Date.now() - started).toBeLessThan(6 * 60_000);
+    expect((await syncState(t)).history).toBeLessThan(google.historyId);
+    // The rest needs no push and no backstop: each run starts the next.
+    await settle(t);
     expect((await thread(t, "t-new"))?.lastMessage?.guid).toBe("m-new");
     expect((await syncState(t)).history).toBe(google.historyId);
   });
@@ -467,6 +575,8 @@ describe("history sync", () => {
       left = 40;
       await t.action(internal.comma.gmailSync.backstop, {}).catch(() => undefined);
     }
+    left = Infinity;
+    await settle(t);
     expect((await thread(t, "t-new"))?.lastMessage?.guid).toBe("m-new");
     // A rate limit says nothing about the thread it hit.
     expect(await syncState(t)).toEqual({ history: google.historyId, unreadable: [] });
@@ -490,6 +600,91 @@ describe("history sync", () => {
     expect((await syncState(t)).unreadable).toEqual([]);
   });
 
+  test("a thread that fails once and then reads still gets a change made later in the same run", async () => {
+    holdThreads(60);
+    const { t, as } = await setup();
+    await connect(t, as);
+    google.deliver(inbound("m-odd", "t-odd", `Sam Lee <${SAM}>`));
+    cleanup(60);
+    // It fails among the newest mail and again at its own change. It reads among the newest mail before the second page,
+    // and is archived in Gmail while the sync works through that page.
+    let failures = 2;
+    let archived = false;
+    gateThreads((threadId) => {
+      if (threadId === "t-odd" && failures > 0) {
+        failures--;
+        return Response.json({ error: { status: "INTERNAL" } }, { status: 500 });
+      }
+      if (threadId === "t-kept-40" && !archived) {
+        archived = true;
+        google.relabel("t-odd", { remove: ["INBOX"] });
+      }
+      return undefined;
+    });
+    await t.action(internal.comma.gmailSync.backstop, {});
+    await settle(t);
+    expect(archived).toBe(true);
+    expect((await thread(t, "t-odd"))!.gmail).toMatchObject({ inInbox: false });
+    expect(await syncState(t)).toEqual({ history: google.historyId, unreadable: [] });
+  });
+
+  test("a thread that keeps failing through a long backlog is tried again in minutes, not hours", async () => {
+    holdThreads(60);
+    const { t, as } = await setup();
+    await connect(t, as);
+    for (let i = 0; i < 60; i++) {
+      google.relabel(`t-kept-${i}`, { add: ["Sorted"] });
+      google.relabel("t-kept-0", { add: [`Label ${i}`] });
+    }
+    let broken = true;
+    gateThreads((threadId) => broken && threadId === "t-kept-0" ? Response.json({ error: { status: "INTERNAL" } }, { status: 500 }) : undefined);
+    await t.action(internal.comma.gmailSync.backstop, {});
+    expect((await syncState(t)).unreadable).toEqual(["t-kept-0"]);
+    broken = false;
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    await t.action(internal.comma.gmailSync.backstop, {});
+    expect((await syncState(t)).unreadable).toEqual([]);
+  });
+
+  test("a rate limit that lasts for minutes is asked about once a minute", async () => {
+    const { t, as } = await setup();
+    await connect(t, as);
+    google.deliver(inbound("m-new", "t-new", `Sam Lee <${SAM}>`));
+    const liftsAt = Date.now() + 12 * 60_000;
+    let refused = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      vi.setSystemTime(Date.now() + 150);
+      if (Date.now() >= liftsAt) return await google.fetch(input, init);
+      refused++;
+      return Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
+    });
+    await t.action(internal.comma.gmailSync.backstop, {});
+    await settle(t);
+    expect(refused).toBeLessThan(20);
+    expect((await thread(t, "t-new"))?.lastMessage?.guid).toBe("m-new");
+  });
+
+  test("a backfill leaves most of Google's limit to new mail and replies", async () => {
+    holdThreads(60);
+    const quota = meterQuota(1_500);
+    const { t, as } = await setup();
+    await connect(t, as);
+    expect(await threads(t)).toHaveLength(60);
+    expect(quota.refused()).toBe(0);
+  });
+
+  test("connecting starts the backfill even when Gmail refuses its first call", async () => {
+    seedMailbox();
+    let asked = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) =>
+      // Google's consent reads the profile first, the backfill second.
+      new URL(String(input)).pathname.endsWith("/profile") && ++asked === 2 ? Response.json({ error: { status: "INTERNAL" } }, { status: 500 }) : await google.fetch(input, init));
+    const { t, as } = await setup();
+    await connect(t, as);
+    expect(asked).toBeGreaterThan(2);
+    expect((await threads(t)).map((row) => row.gmail!.threadId).sort()).toEqual(["t-news", "t-old-sam", "t-sam", "t-stranger"]);
+  });
+
   test("a backfill passes over a thread that never reads, notes it, and still finishes", async () => {
     seedMailbox();
     gateThreads((threadId) => threadId === "t-sam" ? Response.json({ error: { status: "INTERNAL" } }, { status: 500 }) : undefined);
@@ -497,6 +692,44 @@ describe("history sync", () => {
     await connect(t, as).catch(() => undefined);
     expect((await threads(t)).map((row) => row.gmail!.threadId).sort()).toEqual(["t-news", "t-old-sam", "t-stranger"]);
     expect((await syncState(t)).unreadable).toEqual(["t-sam"]);
+  });
+
+  test("a token that runs out on a page's last try gets a new one, and the backfill still finishes", async () => {
+    seedMailbox();
+    google.pageSize = 25;
+    let tries = 0, lapsed = false;
+    gateThreads((threadId) => {
+      if (threadId === "t-sam") {
+        tries++;
+        return Response.json({ error: { status: "INTERNAL" } }, { status: 500 });
+      }
+      if (tries < 4 || lapsed) return undefined;
+      lapsed = true;
+      return Response.json({ error: { status: "UNAUTHENTICATED" } }, { status: 401 });
+    });
+    const { t, as } = await setup();
+    await connect(t, as).catch(() => undefined);
+    expect(lapsed).toBe(true);
+    expect((await threads(t)).map((row) => row.gmail!.threadId).sort()).toEqual(["t-news", "t-old-sam", "t-stranger"]);
+    expect((await syncState(t)).unreadable).toEqual(["t-sam"]);
+  });
+
+  test("a backfill leaves alone the note of a thread the sync failed to read since", async () => {
+    const { t, as } = await setup();
+    const { _id: accountId } = await connect(t, as);
+    google.deliver(inbound("m-first", "t-first", `Sam Lee <${SAM}>`, { internalDate: Date.now() }));
+    google.deliver(inbound("m-stuck", "t-stuck", `Sam Lee <${SAM}>`, { internalDate: Date.now() - DAY }));
+    let tries = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!/\/threads\/t-stuck\b/.test(String(input))) return await google.fetch(input, init);
+      // The last try goes on past a thread it can't read. The sync fails on the first one while it is here.
+      if (++tries === 5) await t.mutation(internal.comma.gmailSync.saveUnreadable, { accountId, read: [], failed: [{ threadId: "t-first", error: "500" }] });
+      return Response.json({ error: { status: "INTERNAL" } }, { status: 500 });
+    });
+    await t.action(internal.comma.gmailSync.startBackfill, { accountId, resync: true });
+    await settle(t);
+    expect(tries).toBeGreaterThanOrEqual(5);
+    expect((await syncState(t)).unreadable.sort()).toEqual(["t-first", "t-stuck"]);
   });
 
   test("chunks more than 25 departed inbox threads across left-inbox steps and skips unreadable ones without looping", async () => {
@@ -598,6 +831,28 @@ describe("attachments", () => {
     expect((await rows(t)).length).toBe(3);
   });
 
+  test("mail Gmail moves out of Updates gets its whole text and its files", async () => {
+    google.deliver(inbound("m-up", "t-up", "Venue <billing@venue.test>", {
+      labelIds: ["INBOX", "UNREAD", "CATEGORY_UPDATES"], subject: "Invoice #43", snippet: "Your invoice is", text: "Your invoice is attached, due Friday.", html: "<p>Your invoice is attached, due Friday.</p>",
+      files: [{ filename: "invoice-43.pdf", mimeType: "application/pdf", data: "%PDF-1.7 invoice" }],
+    }));
+    const { t, as } = await setup();
+    await connect(t, as);
+    const message = async () => (await t.run((ctx) => ctx.db.query("comma_messages").collect())).find((row) => row.guid === "m-up")!;
+    expect(await message()).toMatchObject({ text: "Your invoice is", attachmentGuids: [], gmail: { bulk: true } });
+    google.relabel("t-up", { remove: ["CATEGORY_UPDATES"], add: ["CATEGORY_PERSONAL"] });
+    await t.action(internal.comma.gmailSync.backstop, {});
+    await settle(t);
+    expect(await message()).toMatchObject({ text: "Your invoice is attached, due Friday.", attachmentGuids: ["m-up:1"], gmail: { bulk: false, html: expect.stringContaining("due Friday") } });
+    expect((await thread(t, "t-up"))!.lastMessage).toMatchObject({ text: "Your invoice is attached, due Friday." });
+    expect((await rows(t)).map((row) => [row.filename, row.originalStorageId !== undefined])).toEqual([["invoice-43.pdf", true]]);
+    // Held in full now, so another label costs one small read.
+    const full = fullReads("t-up").length;
+    google.relabel("t-up", { add: ["Paid"] });
+    await t.action(internal.comma.gmailSync.backstop, {});
+    expect(fullReads("t-up").length).toBe(full);
+  });
+
   test("the files backfill gives messages stored before attachments their files, and stops at the end", async () => {
     invoice();
     const { t, as } = await setup();
@@ -619,6 +874,48 @@ describe("attachments", () => {
     expect(stored.every((row) => row.originalStorageId !== undefined)).toBe(true);
     const [message] = await t.run((ctx) => ctx.db.query("comma_messages").filter((q) => q.eq(q.field("guid"), "m-inv")).collect());
     expect(message!.attachmentGuids).toHaveLength(3);
+  });
+
+  test("a token that runs out partway through a page doesn't stop the files backfill", async () => {
+    invoice();
+    const { t, as } = await setup();
+    await connect(t, as);
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query("comma_attachments").collect()) await ctx.db.delete(row._id);
+      const message = (await ctx.db.query("comma_messages").collect()).find((row) => row.guid === "m-inv")!;
+      await ctx.db.patch(message._id, { attachmentGuids: [] });
+    });
+    let lapsed = false;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (lapsed || !String(input).includes("/threads/")) return await google.fetch(input, init);
+      lapsed = true;
+      return Response.json({ error: { status: "UNAUTHENTICATED" } }, { status: 401 });
+    });
+    await t.action(internal.comma.gmailSync.startFilesBackfill, {});
+    await settle(t);
+    expect(lapsed).toBe(true);
+    expect((await rows(t)).map((row) => row.originalStorageId !== undefined)).toEqual([true, true, true]);
+  });
+
+  test("a file that never arrived is fetched on the next full read, and nothing is listed twice", async () => {
+    invoice();
+    const { t, as } = await setup();
+    await connect(t, as);
+    const held = (await rows(t)).map((row) => row.guid);
+    // As a download that used up its tries: the message lists the file, and no copy of it was kept.
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.query("comma_attachments").collect()).find((attachment) => attachment.guid === "m-inv:1")!;
+      await ctx.storage.delete(row.originalStorageId!);
+      await ctx.db.patch(row._id, { originalStorageId: undefined });
+    });
+    const before = google.gmailCalls("/attachments/").length;
+    await t.action(internal.comma.gmailSync.startFilesBackfill, {});
+    await settle(t);
+    const stored = await rows(t);
+    expect(stored.map((row) => row.guid)).toEqual(held);
+    expect(await bytes(t, stored.find((row) => row.guid === "m-inv:1")!.originalStorageId!)).toBe("%PDF-1.7 invoice");
+    // The files it already holds are not fetched again.
+    expect(google.gmailCalls("/attachments/").length - before).toBe(1);
   });
 
   test("retries transient Gmail attachment download 500s and decodes large base64url payloads accurately", async () => {

@@ -17,7 +17,6 @@ export type SessionOptionsInput = {
   sessionId: string;
   resume: boolean;
   append: string;
-  onTurnEnd?: (reset: () => void) => void;
 };
 
 export type SessionsDeps = {
@@ -120,20 +119,15 @@ export class Sessions extends SessionsCore<Live> {
     const existing = chat.sessionId ?? this.sessionIds.get(chatId);
     const sessionId = existing ?? await this.deps.reserve(chatId, `Comma · ${context.title}`);
     const append = systemAppend({ addendum: this.deps.readAddendum(), conversationId: chat.conversationId, context, elsewhere, now: now(), timeZone: this.deps.timeZone });
-    const turnEndCallbacks: (() => void)[] = [];
     const session = new AgentSession({
       sessionId,
       selection,
-      options: this.deps.options({
-        chatId, chat, selection, sessionId, resume: Boolean(existing), append,
-        onTurnEnd: (reset) => turnEndCallbacks.push(reset),
-      }),
+      options: this.deps.options({ chatId, chat, selection, sessionId, resume: Boolean(existing), append }),
       query: this.deps.query,
       now,
       writeItems: (items) => this.writeItems(chatId, items),
       writeState: (state) => this.writeState(chatId, state),
       onError: (error) => this.log(`${chatId}: ${String(error)}`),
-      onTurnEnd: () => { for (const reset of turnEndCallbacks) reset(); },
     });
     return {
       session,

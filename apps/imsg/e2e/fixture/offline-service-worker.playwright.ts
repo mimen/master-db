@@ -387,11 +387,14 @@ test("self-removing replacement worker clears cached shells, unregisters itself,
       await reg?.update();
     });
 
-    await expect.poll(async () => page.evaluate(async () => {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      const keys = (await caches.keys()).filter((k) => k.startsWith("comma-shell-"));
-      return { regs: regs.length, keys: keys.length };
-    }), { timeout: 15_000 }).toEqual({ regs: 0, keys: 0 });
+    // The replacement reloads the page once it is done, so a check caught by that reload is asked again.
+    await expect(async () => {
+      expect(await page.evaluate(async () => {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        const keys = (await caches.keys()).filter((k) => k.startsWith("comma-shell-"));
+        return { regs: regs.length, keys: keys.length };
+      })).toEqual({ regs: 0, keys: 0 });
+    }).toPass({ timeout: 15_000 });
   } finally {
     await context.close();
     await server.close().catch(() => undefined);

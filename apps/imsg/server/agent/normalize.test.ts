@@ -202,10 +202,10 @@ describe("Normalizer", () => {
     expect(items).toEqual([]);
   });
 
-  test("a steer-induced empty result keeps the turn open and the steer's answer ends it", () => {
+  test("the result of a turn a steer cut off keeps the turn open and the steer's answer ends it", () => {
     const items = run(new Normalizer(), [
       [assistant("msg_6", "f1", { type: "tool_use", id: "tool_1", name: "Bash", input: { command: "date +%S" } }), 0],
-      [result("result_steered", "", { queued_turn_count: 0 }), 10, true],
+      [result("result_steered", "", { terminal_reason: "aborted_tools" }), 10, true],
       [assistant("msg_7", "f2", { type: "text", text: "STEERED" }), 20],
       [result("result_final", "STEERED"), 30, false],
     ]);
@@ -222,8 +222,8 @@ describe("Normalizer", () => {
     ]);
   });
 
-  test("a non-empty result while a steer is pending still ends the turn", () => {
-    expect(new Normalizer().consume(result("r3", "finished before the steer"), 0, true)).toEqual([
+  test("a turn that finished before the steer reached it still ends", () => {
+    expect(new Normalizer().consume(result("r3", "finished before the steer", { terminal_reason: "completed" }), 0, true)).toEqual([
       { key: "r3", entry: { kind: "turn_end", outcome: "completed", durationMs: 1200 } },
     ]);
   });

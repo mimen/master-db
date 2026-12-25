@@ -372,7 +372,7 @@ export const landFoundSend = internalMutation({
       const result: CommandResult = row.payload.kind === "sendAttachment"
         ? { kind: "sendAttachment", ok: true, guid, slack: sent }
         : { kind: "send", guid, slack: sent };
-      await ctx.db.patch(row._id, { status: "sent", error: undefined, resultGuid: guid, result, updatedAt: Date.now() });
+      await ctx.db.patch(row._id, { status: "sent", error: undefined, resultGuid: guid, result, foundAt: Date.now(), updatedAt: Date.now() });
       await landSlackSend(ctx, row.route.accountId, row.conversationId, sent);
       if (row.payload.kind === "send") await completePendingSend(ctx, clientKey, "sent", guid);
       return true;

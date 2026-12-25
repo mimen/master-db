@@ -112,3 +112,39 @@ test("one failing group photo does not block mirroring subsequent group photos",
     err.mockRestore();
   }
 });
+
+test("a photo BlueBubbles can't serve is asked for once an hour, while a dropped connection is retried at once", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const err = spyOn(console, "error").mockImplementation(() => {});
+  let now = 1_000_000;
+  let connected = true;
+  const asked: string[] = [];
+  const mirror = new GroupPhotoMirror({
+    downloadAttachment: async (guid) => {
+      asked.push(guid);
+      if (!connected) throw new Error("Unable to connect");
+      return guid === "bad" ? new Response("missing", { status: 404 }) : new Response(bytes);
+    },
+  }, new OverlayDb(":memory:"), new FakeIngest(), () => now);
+  try {
+    for (let refresh = 0; refresh < 5; refresh++) {
+      mirror.observe([group("bad")]);
+      await mirror.flush();
+      await mirror.flush();
+      now += 2 * 60_000;
+    }
+    expect(asked).toEqual(["bad"]);
+    now += 60 * 60_000;
+    mirror.observe([group("bad")]);
+    await mirror.flush();
+    expect(asked).toEqual(["bad", "bad"]);
+
+    asked.length = 0;
+    connected = false;
+    mirror.observe([group("good")]);
+    await mirror.flush();
+    connected = true;
+    await mirror.flush();
+    expect(asked).toEqual(["good", "good"]);
+  } finally { mirror.stop(); warn.mockRestore(); err.mockRestore(); }
+});

@@ -9,11 +9,11 @@ import { internalAction } from "../_generated/server";
 
 import { GMAIL_API, googleApi, GoogleApiError } from "./gmailApi";
 import { findPart, type Part } from "./gmailMessage";
+import { rateLimitWait } from "./rateLimitWait";
 
 /** Larger files keep their row and tile, and are never fetched. Matches slackFiles.MAX_FILE_BYTES. */
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const FILE_RETRY_MS = [30_000, 120_000, 300_000];
-const MAX_RATE_LIMIT_RETRIES = 10;
 
 const part = v.object({ attachmentId: v.id("comma_attachments"), partId: v.string(), mimeType: v.string() });
 
@@ -63,7 +63,7 @@ export const downloadFiles = internalAction({
       } catch (error) {
         const rateLimited = error instanceof GoogleApiError && error.rateLimited;
         const transient = rateLimited || !(error instanceof GoogleApiError) || error.status >= 500;
-        const wait = rateLimited ? (rateLimits < MAX_RATE_LIMIT_RETRIES ? 30_000 : undefined) : FILE_RETRY_MS[attempt];
+        const wait = rateLimited ? rateLimitWait(rateLimits, 30_000) : FILE_RETRY_MS[attempt];
         if (transient && wait !== undefined) {
           await ctx.scheduler.runAfter(wait, internal.comma.gmailFileDownload.downloadFiles, {
             accountId, messageId, parts: parts.slice(index), attempt: rateLimited ? attempt : attempt + 1,

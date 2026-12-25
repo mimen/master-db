@@ -34,6 +34,9 @@ function hasOpenModal(): boolean {
   for (let i = 0; i < els.length; i++) {
     const el = els[i]!;
     if (el.getClientRects().length === 0) continue;
+    // A narrow window draws the side pane as an overlay, which react-native-web marks as a dialog. It is still the pane:
+    // ⌘I closes it, and the list behind it answers.
+    if (el.querySelector('[data-utility-presentation="overlay"]')) continue;
     const inner = el.querySelector("[tabindex],[role]");
     if (inner && getComputedStyle(inner).pointerEvents === "none") continue;
     return true;
@@ -62,6 +65,9 @@ export function installKeyboardDispatcher(): () => void {
     const cmd = binding.commandId;
     if (cmd !== "navigation.escape" && cmd !== "navigation.close" && cmd !== "palette.open" && hasOpenModal()) return;
     if ((cmd === "composer.focus" || cmd === "conversation.activate") && isInteractiveTarget(event.target)) return;
+
+    // Stepping through the list takes the keyboard there, so the next Enter opens the row, not the tab or button last clicked.
+    if ((cmd === "conversation.next" || cmd === "conversation.previous") && isInteractiveTarget(event.target)) (event.target as HTMLElement).blur();
 
     if (binding.preventDefault) event.preventDefault();
     runCommand(cmd, "keyboard");

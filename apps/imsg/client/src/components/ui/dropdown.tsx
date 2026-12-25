@@ -1,29 +1,16 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { Fragment, useEffect, useEffectEvent, useId, useRef, useState, type JSX, type ReactNode } from "react";
-import {
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-  type LayoutChangeEvent,
-  type StyleProp,
-  type ViewStyle,
-} from "react-native";
-import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from "react-native-reanimated";
-import { Springs } from "@/constants/springs";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useEffect, useEffectEvent, useRef, useState, type JSX, type ReactNode } from "react";
+import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
-import { Radius, Weight } from "@/constants/tokens";
+import { Radius } from "@/constants/tokens";
 import { useTheme } from "@/hooks/use-theme";
 import { useTypeRamp } from "@/hooks/use-type";
 import { toolbarTitle } from "@/lib/header-font";
+import { showToast } from "@/lib/toast";
 
-import { initialIndex, menuKey, placeMenu, type Rect } from "./dropdown-model";
-import { focusVisible, type InteractionState } from "./interaction";
+import { DropdownMenu, loadDropdownMenu } from "./dropdown-menu";
+import { initialIndex, type Rect } from "./dropdown-model";
+import { focusRing, focusVisible, type InteractionState } from "./interaction";
 
 export interface DropdownOption<T extends string | number> {
   readonly value: T;
@@ -65,10 +52,20 @@ export interface DropdownProps<T extends string | number> {
   readonly renderOption?: (option: DropdownOption<T>, selected: boolean) => ReactNode;
 }
 
-const web = Platform.OS === "web";
-
-// RN's Role union omits "listbox"; react-native-web renders it, VoiceOver on iOS ignores it.
-const LISTBOX = { role: "listbox" } as object;
+/** What the open menu needs; dropdown-menu.tsx draws it as a sheet on a phone, dropdown-menu.web.tsx as a listbox. */
+export interface DropdownMenuProps<T extends string | number> {
+  readonly label: string;
+  readonly anchor: Rect | null;
+  readonly options: readonly DropdownOption<T>[];
+  readonly value: T;
+  readonly active: number;
+  readonly menuWidth?: number;
+  readonly align: "start" | "end";
+  readonly onActive: (index: number) => void;
+  readonly onChoose: (index: number) => void;
+  readonly onClose: () => void;
+  readonly renderOption?: (option: DropdownOption<T>, selected: boolean) => ReactNode;
+}
 
 /**
  * A field showing the current value with an up-down chevron. On web it opens an
@@ -87,12 +84,14 @@ export function Dropdown<T extends string | number>({ label, value, options, onC
   const bare = chip || title;
 
   const open = (): void => {
-    setActive(initialIndex(options.map((option) => option.value), value));
-    fieldRef.current?.measureInWindow((x, y, width, height) => setAnchor({ x, y, width, height }));
+    loadDropdownMenu().then(() => {
+      setActive(initialIndex(options.map((option) => option.value), value));
+      fieldRef.current?.measureInWindow((x, y, width, height) => setAnchor({ x, y, width, height }));
+    }, () => showToast("Couldn't open the menu. Try again."));
   };
   const close = (): void => {
     setAnchor(null);
-    if (web) fieldRef.current?.focus();
+    if (Platform.OS === "web") fieldRef.current?.focus();
   };
   const choose = (index: number): void => {
     const option = options[index];
@@ -110,7 +109,7 @@ export function Dropdown<T extends string | number>({ label, value, options, onC
     open();
   });
   useEffect(() => {
-    if (!web) return;
+    if (Platform.OS !== "web") return;
     window.addEventListener("keydown", onTriggerKey, true);
     return () => window.removeEventListener("keydown", onTriggerKey, true);
   }, []);
@@ -128,7 +127,7 @@ export function Dropdown<T extends string | number>({ label, value, options, onC
           title ? styles.title : chip ? styles.chip : styles.field,
           bare ? { backgroundColor: "transparent" } : { backgroundColor: theme.surface, borderColor: theme.dividerStrong },
           (state.hovered || (bare && state.pressed)) && { backgroundColor: bare ? theme.rowHover : theme.backgroundElement },
-          focusVisible(state) && ({ outlineColor: theme.focusRing, outlineStyle: "solid", outlineWidth: 2, outlineOffset: 1 } as ViewStyle),
+          focusVisible(state) && focusRing(theme),
           style,
         ]}
       >
@@ -148,245 +147,19 @@ export function Dropdown<T extends string | number>({ label, value, options, onC
           </>
         )}
       </Pressable>
-      {web ? (
-        <WebMenu
-          label={label}
-          anchor={anchor}
-          options={options}
-          value={value}
-          active={active}
-          menuWidth={menuWidth}
-          align={title ? "start" : "end"}
-          renderOption={renderOption}
-          onActive={setActive}
-          onChoose={choose}
-          onClose={close}
-        />
-      ) : (
-        <NativeSheet label={label} visible={anchor !== null} options={options} value={value} onChoose={choose} onClose={close} />
-      )}
-    </>
-  );
-}
-
-interface MenuProps<T extends string | number> {
-  readonly label: string;
-  readonly anchor: Rect | null;
-  readonly options: readonly DropdownOption<T>[];
-  readonly value: T;
-  readonly active: number;
-  readonly menuWidth?: number;
-  readonly align: "start" | "end";
-  readonly onActive: (index: number) => void;
-  readonly onChoose: (index: number) => void;
-  readonly onClose: () => void;
-  readonly renderOption?: (option: DropdownOption<T>, selected: boolean) => ReactNode;
-}
-
-function WebMenu<T extends string | number>(props: MenuProps<T>): JSX.Element {
-  return (
-    <Modal visible={props.anchor !== null} transparent animationType="none" onRequestClose={props.onClose}>
-      <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={props.onClose} />
-      {props.anchor ? <WebMenuContent {...props} anchor={props.anchor} /> : null}
-    </Modal>
-  );
-}
-
-function WebMenuContent<T extends string | number>({ label, anchor, options, value, active, menuWidth, align, onActive, onChoose, onClose, renderOption }: Omit<MenuProps<T>, "anchor"> & { readonly anchor: Rect }): JSX.Element {
-  const theme = useTheme();
-  const type = useTypeRamp();
-  const viewport = useWindowDimensions();
-  const reduceMotion = useReducedMotion();
-  const listId = useId();
-  const listRef = useRef<View>(null);
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  const progress = useSharedValue(0);
-  // A menu that opens under a resting pointer must not steal the keyboard highlight.
-  const pointerMoved = useRef(false);
-  const entered = useRef(false);
-
-  // Window capture runs before the app's document-level shortcut dispatcher, so J, K
-  // and the arrows move the menu instead of the conversation list while it is open.
-  const onMenuKey = useEffectEvent((event: KeyboardEvent): void => {
-    const result = menuKey(event.key, active, options.length);
-    event.stopPropagation();
-    if (!result) return;
-    event.preventDefault();
-    if (result.kind === "move") onActive(result.index);
-    else if (result.kind === "select") onChoose(result.index);
-    else onClose();
-  });
-  useEffect(() => {
-    window.addEventListener("keydown", onMenuKey, true);
-    return () => window.removeEventListener("keydown", onMenuKey, true);
-  }, []);
-
-  const place = size ? placeMenu(anchor, size, viewport, align) : null;
-
-  const animated = useAnimatedStyle(() => ({
-    opacity: progress.value,
-    transform: [{ scale: 0.98 + 0.02 * progress.value }],
-  }));
-
-  const onLayout = (event: LayoutChangeEvent): void => {
-    const { width, height } = event.nativeEvent.layout;
-    if (!size || size.width !== width || size.height !== height) setSize({ width, height });
-    if (!entered.current) {
-      entered.current = true;
-      progress.value = reduceMotion ? 1 : withSpring(1, Springs.snappy);
-      listRef.current?.focus();
-    }
-  };
-
-  const width = Math.max(anchor.width, menuWidth ?? 0);
-  const optionId = (index: number): string => `${listId}-${index}`;
-
-  return (
-    <Animated.View
-      onLayout={onLayout}
-      style={[
-        styles.menu,
-        { width, backgroundColor: theme.popBg, boxShadow: theme.popShadow, maxHeight: viewport.height - 16 },
-        place ? { left: place.left, top: place.top } : { left: anchor.x, top: anchor.y + anchor.height + 4 },
-        animated,
-        { transformOrigin: `${place && place.top < anchor.y ? "bottom" : "top"} ${align === "start" ? "left" : "right"}` } as ViewStyle,
-      ]}
-    >
-      <ScrollView bounces={false}>
-        <View
-          ref={listRef}
-          aria-label={label}
-          tabIndex={-1}
-          onPointerMove={() => {
-            pointerMoved.current = true;
-          }}
-          {...({ role: "listbox", "aria-activedescendant": optionId(active) } as object)}
-          style={styles.list}
-        >
-          {options.map((option, index) => {
-            const selected = option.value === value;
-            return (
-              <Fragment key={String(option.value)}>
-                <SectionStart options={options} index={index} />
-                <Pressable
-                  id={optionId(index)}
-                  role="option"
-                  aria-selected={selected}
-                  tabIndex={-1}
-                  onHoverIn={() => {
-                    if (pointerMoved.current) onActive(index);
-                  }}
-                  onPointerMove={() => {
-                    if (index !== active) onActive(index);
-                  }}
-                  onPress={() => onChoose(index)}
-                  style={[renderOption ? styles.customOption : styles.option, index === active && { backgroundColor: theme.popSelected }]}
-                >
-                  {renderOption ? renderOption(option, selected) : (<>
-                  <View style={styles.check}>
-                    {selected && <Ionicons name="checkmark" size={15} color={theme.text} />}
-                  </View>
-                  <View style={styles.optionBody}>
-                    <View style={styles.optionTitle}>
-                      {option.icon ?? (option.dot && <View style={[styles.dot, { backgroundColor: option.dot }]} />)}
-                      <Text numberOfLines={1} style={[styles.optionLabel, { color: theme.text, fontSize: type.body }]}>{option.label}</Text>
-                      {option.detail && !option.description && (
-                        <Text style={{ color: theme.textTertiary, fontSize: type.secondary }}>{option.detail}</Text>
-                      )}
-                      {option.trailing && <Text style={[styles.trailing, { color: theme.textTertiary, fontSize: type.secondary }]}>{option.trailing}</Text>}
-                    </View>
-                    {option.description && (
-                      <Text style={[styles.description, { color: theme.textTertiary, fontSize: type.secondary }]}>{option.description}</Text>
-                    )}
-                  </View>
-                  </>)}
-                </Pressable>
-              </Fragment>
-            );
-          })}
-        </View>
-      </ScrollView>
-    </Animated.View>
-  );
-}
-
-interface SheetProps<T extends string | number> {
-  readonly label: string;
-  readonly visible: boolean;
-  readonly options: readonly DropdownOption<T>[];
-  readonly value: T;
-  readonly onChoose: (index: number) => void;
-  readonly onClose: () => void;
-}
-
-function NativeSheet<T extends string | number>({ label, visible, options, value, onChoose, onClose }: SheetProps<T>): JSX.Element {
-  const theme = useTheme();
-  const type = useTypeRamp();
-  const insets = useSafeAreaInsets();
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Cancel" style={[StyleSheet.absoluteFill, { backgroundColor: theme.backdrop }]} onPress={onClose} />
-      <View style={[styles.sheet, { paddingBottom: insets.bottom + 8 }]}>
-        <View {...LISTBOX} aria-label={label} style={[styles.sheetGroup, { backgroundColor: theme.popBg }]}>
-          <Text style={[styles.sheetTitle, { color: theme.textTertiary, fontSize: type.secondary }]}>{label}</Text>
-          {options.map((option, index) => {
-            const selected = option.value === value;
-            return (
-              <Fragment key={String(option.value)}>
-                <SectionStart options={options} index={index} sheet />
-                <Pressable
-                  role="option"
-                  aria-selected={selected}
-                  onPress={() => onChoose(index)}
-                  style={({ pressed }) => [
-                    styles.sheetOption,
-                    { borderTopColor: theme.divider },
-                    pressed && { backgroundColor: theme.popSelected },
-                  ]}
-                >
-                  <View style={styles.optionBody}>
-                    <View style={styles.optionTitle}>
-                      {option.icon ?? (option.dot && <View style={[styles.dot, { backgroundColor: option.dot }]} />)}
-                      <Text numberOfLines={1} style={[styles.optionLabel, { color: theme.text, fontSize: type.title }]}>{option.label}</Text>
-                      {option.detail && !option.description && <Text style={{ color: theme.textTertiary, fontSize: type.body }}>{option.detail}</Text>}
-                      {option.trailing && <Text style={[styles.trailing, { color: theme.textTertiary, fontSize: type.body }]}>{option.trailing}</Text>}
-                    </View>
-                    {option.description && <Text style={[styles.description, { color: theme.textTertiary, fontSize: type.secondary }]}>{option.description}</Text>}
-                  </View>
-                  {selected && <Ionicons name="checkmark" size={20} color={theme.accent} />}
-                </Pressable>
-              </Fragment>
-            );
-          })}
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onClose}
-          style={({ pressed }) => [styles.sheetCancel, { backgroundColor: theme.popBg }, pressed && { opacity: 0.7 }]}
-        >
-          <Text style={{ color: theme.accent, fontSize: type.title, fontWeight: "600" }}>Cancel</Text>
-        </Pressable>
-      </View>
-    </Modal>
-  );
-}
-
-/** The hairline and heading that open a new section. The sheet's rows draw their own hairlines. */
-function SectionStart<T extends string | number>({ options, index, sheet = false }: {
-  readonly options: readonly DropdownOption<T>[];
-  readonly index: number;
-  readonly sheet?: boolean;
-}): JSX.Element | null {
-  const theme = useTheme();
-  const type = useTypeRamp();
-  const section = options[index]?.section;
-  if (section === undefined || (index > 0 && options[index - 1]?.section === section)) return null;
-  return (
-    <>
-      {index > 0 && !sheet && <View style={[styles.separator, { backgroundColor: theme.divider }]} />}
-      {section !== "" && (
-        <Text style={[styles.heading, sheet && styles.sheetHeading, { color: theme.textTertiary, fontSize: sheet ? type.secondary : type.caption }]}>{section}</Text>
-      )}
+      <DropdownMenu
+        label={label}
+        anchor={anchor}
+        options={options}
+        value={value}
+        active={active}
+        menuWidth={menuWidth}
+        align={title ? "start" : "end"}
+        renderOption={renderOption}
+        onActive={setActive}
+        onChoose={choose}
+        onClose={close}
+      />
     </>
   );
 }
@@ -407,40 +180,4 @@ const styles = StyleSheet.create({
   titleText: { flexShrink: 1 },
   value: { flex: 1 },
   dot: { width: 8, height: 8, borderRadius: Radius.full },
-  menu: { position: "absolute", borderRadius: Radius.md, overflow: "hidden" },
-  // The listbox holds focus for its keys; the highlighted option is the visible focus.
-  list: { padding: 5, outlineWidth: 0 },
-  option: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-    paddingVertical: 7,
-    paddingLeft: 8,
-    paddingRight: 10,
-    borderRadius: Radius.sm,
-    cursor: "pointer",
-  } as ViewStyle,
-  customOption: { borderRadius: Radius.sm, cursor: "pointer" } as ViewStyle,
-  check: { width: 18, paddingTop: 1, alignItems: "center" },
-  optionBody: { flex: 1 },
-  optionTitle: { flexDirection: "row", alignItems: "center", gap: 6 },
-  optionLabel: { flexShrink: 1 },
-  trailing: { marginLeft: "auto", paddingLeft: 12 },
-  separator: { height: StyleSheet.hairlineWidth, marginHorizontal: 6, marginVertical: 4 },
-  heading: { fontWeight: Weight.semibold, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 3 },
-  sheetHeading: { paddingHorizontal: 18, paddingTop: 14, paddingBottom: 6 },
-  description: { marginTop: 1, lineHeight: 16 },
-  sheet: { position: "absolute", left: 8, right: 8, bottom: 0, gap: 8 },
-  sheetGroup: { borderRadius: Radius.lg, overflow: "hidden" },
-  sheetTitle: { textAlign: "center", paddingVertical: 12 },
-  sheetOption: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    minHeight: 56,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  sheetCancel: { borderRadius: Radius.lg, minHeight: 56, alignItems: "center", justifyContent: "center" },
 });

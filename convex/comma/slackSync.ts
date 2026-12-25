@@ -13,6 +13,7 @@ import { resurfaceOnMessages } from "./later";
 import { MODEL_TEXT_UNSET } from "./messageShape";
 import { landEcho, refreshLastMessage } from "./pendingSends";
 import { schedulePersonSummaries } from "./personSummaries";
+import { rateLimitWait } from "./rateLimitWait";
 import { parseRetryAfterSeconds } from "./retryAfter";
 import { slackApi, SlackApiError, type SlackParams } from "./slackApi";
 import { slackToken } from "./slackAuth";
@@ -466,9 +467,8 @@ export const backfill = internalAction({
     } catch (error) {
       if (error instanceof SlackApiError && error.code === "ratelimited") {
         const rateLimits = (state.rateLimits ?? 0) + 1;
-        if (rateLimits >= BACKFILL_RATE_LIMITS) throw error;
         next = { ...state, rateLimits };
-        delay = parseRetryAfterSeconds(error.retryAfterSeconds !== undefined ? String(error.retryAfterSeconds) : null) * 1000;
+        delay = rateLimitWait(rateLimits, parseRetryAfterSeconds(error.retryAfterSeconds !== undefined ? String(error.retryAfterSeconds) : null) * 1000);
       } else {
         const failures = (state.failures ?? 0) + 1;
         if (failures >= BACKFILL_RETRIES) throw error;
@@ -483,7 +483,6 @@ export const backfill = internalAction({
 });
 
 const BACKFILL_RETRIES = 5;
-const BACKFILL_RATE_LIMITS = 20;
 const BACKFILL_RETRY_MS = [15_000, 30_000, 60_000, 120_000, 300_000];
 const TRANSIENT_SLACK_CODES = new Set(["ratelimited", "internal_error", "fatal_error", "request_timeout", "service_unavailable"]);
 

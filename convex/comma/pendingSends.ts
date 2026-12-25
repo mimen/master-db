@@ -8,8 +8,7 @@ import type { CommaPendingSendState } from "../schema/comma/validators";
 
 import { internalMutation, mutation } from "./changeLog";
 import { findMessage } from "./conversationLookup";
-import { EXPIRING_KINDS, enqueueCommand } from "./enqueue";
-import { laneOfRow } from "./lanes";
+import { beingChecked, enqueueCommand, EXPIRING_KINDS, STILL_CHECKING } from "./enqueue";
 import { FLAT_MESSAGE_UNSET, isPreviewable, messageImessage, scopeOf } from "./messageShape";
 import { carryTempAnchor, refreshMentionAnchor } from "./triage";
 
@@ -186,32 +185,33 @@ export const cancelSend = mutation({
   },
 });
 
-/** Slack and Gmail check unknown sends at 20 s and 2 min; refuse Retry during that window so it never sends a duplicate. */
-const UNKNOWN_CHECK_WINDOW_MS = 2 * 60_000 + 15_000;
-
 /**
  * Sends a stranded send again as a new send under `retryKey`, in place of the old bubble. Only the user asks for
- * this: an unknown send may have gone out, so nothing retries one on its own.
+ * this: an unknown send may have gone out, so nothing retries one on its own. A device can still show an earlier try,
+ * so the last one decides. `clientSentAt`: when the user tapped, so a tap on a dead connection never goes out hours later.
  */
 export const retrySend = mutation({
-  args: { clientKey: v.string(), retryKey: v.string() },
+  args: { clientKey: v.string(), retryKey: v.string(), clientSentAt: v.optional(v.number()) },
   returns: v.id("comma_outbox"),
-  handler: async (ctx, { clientKey, retryKey }) => {
+  handler: async (ctx, { clientKey, retryKey, clientSentAt }) => {
     await assertAllowed(ctx);
     const retried = await ctx.db.query("comma_outbox").withIndex("by_clientKey", (q) => q.eq("clientKey", retryKey)).unique();
     if (retried) return retried._id;
-    const row = await sendRow(ctx, clientKey);
-    if (!row?.conversationId || (row.status !== "failed" && row.status !== "unknown")) throw new ConvexError("Only a send that did not go out can be retried");
-    if (row.status === "unknown" && laneOfRow(row).onUnknown && Date.now() - row.updatedAt < UNKNOWN_CHECK_WINDOW_MS) {
-      throw new ConvexError("Still checking whether this send went through. Wait a moment before trying again.");
+    const tapped = await sendRow(ctx, clientKey);
+    if (!tapped?.conversationId || (tapped.status !== "failed" && tapped.status !== "unknown")) throw new ConvexError("Only a send that did not go out can be retried");
+    let row = tapped;
+    while (row.retriedAs) {
+      const next = await sendRow(ctx, row.retriedAs);
+      if (!next) break;
+      row = next;
     }
-    if (row.retriedAs) {
-      const prior = await sendRow(ctx, row.retriedAs);
-      if (prior && prior.status !== "failed" && prior.status !== "unknown") return prior._id;
+    if (row.status !== "failed" && row.status !== "unknown") return row._id;
+    if (beingChecked(row)) throw new ConvexError(STILL_CHECKING);
+    const { id } = await enqueueCommand(ctx, { clientKey: retryKey, conversationId: tapped.conversationId, payload: row.payload, clientSentAt });
+    for (const key of new Set([clientKey, row.clientKey])) {
+      const pending = await pendingRow(ctx, key);
+      if (pending) await ctx.db.delete(pending._id);
     }
-    const pending = await pendingRow(ctx, clientKey);
-    if (pending) await ctx.db.delete(pending._id);
-    const { id } = await enqueueCommand(ctx, { clientKey: retryKey, conversationId: row.conversationId, payload: row.payload });
     await ctx.db.patch(row._id, { retriedAs: retryKey });
     return id;
   },

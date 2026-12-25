@@ -96,6 +96,15 @@ describe("agentPersonContext", () => {
     expect(texts(result)).toContain("are you coming?");
   });
 
+  test("a long message cut at an emoji keeps none of it, since Convex refuses to return half of one", async () => {
+    const { t, read, dm, crew } = await setup();
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.query("comma_messages").withIndex("by_conversation_date", (q) => q.eq("conversationId", crew).eq("dateCreated", 120)).unique())!;
+      await ctx.db.patch(row._id, { text: `${"a".repeat(499)}\u{1F600} and more` });
+    });
+    expect(texts(await read({ conversationId: dm }))).toContain("a".repeat(499));
+  });
+
   test("pages by count, characters and time", async () => {
     const { read, dm } = await setup();
     expect(await read({ conversationId: dm, limit: 2 })).toMatchObject({ lines: [{ at: 140 }, { at: 125 }], more: true });

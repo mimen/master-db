@@ -9,7 +9,7 @@
     "dev": "bunx convex dev",
     "dev:imsg": "bun --cwd apps/imsg run dev:server",
     "test:imsg": "cd apps/imsg && bun test",
-    "test:imsg:macos": "cd apps/imsg && bun test server/thumbnail.test.ts server/agent/attachments.test.ts scripts/desktop-deployment.test.ts scripts/mini-launchagents.test.ts scripts/web-publication.test.ts",
+    "test:imsg:macos": "cd apps/imsg && bun test server/thumbnail.test.ts server/agent/attachments.test.ts scripts/desktop-deployment.test.ts scripts/mini-launchagents.test.ts scripts/laptop-launchagents.test.ts scripts/web-publication.test.ts",
     "lint": "eslint . --ext .ts,.tsx && bun run lint:app && bun run lint:imsg",
     "lint:app": "cd app && bun run lint",
     "lint:imsg": "cd apps/imsg && bun run lint",

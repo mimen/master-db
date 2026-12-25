@@ -69,6 +69,7 @@ export class ReconcileBridge {
         if (seq >= this.cursor) max = this.cursor;
         else throw new Error("Source ROWID reset, refusing to move cursor backwards");
       }
+      let complete = true;
       for (let after = this.cursor; after < max; after += 1000) {
         const through = Math.min(after + 1000, max);
         const unique = new Map<string, BBMessage>();
@@ -87,15 +88,16 @@ export class ReconcileBridge {
           if (!fetched) throw new Error(`Missing inventory message ${row.guid}`);
           unique.set(row.guid, { ...fetched, originalROWID: row.originalROWID });
         }
-        await writer.postMessages([...unique.values()]);
-        await this.checkpoint(through);
+        // The cursor waits before the first page with a held message, so a passing error can't skip it; later pages still post.
+        if ((await writer.postReadable([...unique.values()])).held.size) complete = false;
+        if (complete) await this.checkpoint(through);
       }
       // Bound ROWIDs as well as dates so arrivals cannot shift offset pages mid-scan.
       const afterDate = now() - RESCAN_MS - 1;
       for (let offset = 0; ; offset += 1000) {
         const page = bbValue(await writer.deps.bb.queryMessages({ limit: 1000, offset,
           rowidRange: { after: 0, through: max }, dateCreatedAfter: afterDate }));
-        await writer.postMessages([...new Map(page.map((row) => [row.guid, row])).values()]);
+        await writer.postReadable([...new Map(page.map((row) => [row.guid, row])).values()]);
         if (page.length < 1000) break;
       }
       const at = now();

@@ -49,6 +49,8 @@ export class MessageWriter {
   private latestInboundAt = new Map<string, number>();
   private chatsWarmed = false;
   private warming: Promise<void> | null = null;
+  private warmed!: () => void;
+  private readonly firstRefresh = new Promise<void>((resolve) => { this.warmed = resolve; });
 
   /** True when any sibling chat has observed an inbound message newer than `at` (C7). */
   hasInboundAfter(chatGuids: readonly string[], at: number): boolean {
@@ -120,19 +122,21 @@ export class MessageWriter {
     this.chats = chats;
     await this.upsertChats();
     this.chatsWarmed = true;
+    this.warmed();
   }
 
-  /** Ensures the initial chat directory and inbound timestamps have loaded at least once before outbox commands use them. */
+  /**
+   * Resolves once the chat directory and inbound timestamps have loaded, whoever loads them. The startup reconcile
+   * loads them first and then holds the writer for its whole rescan, so this doesn't wait its turn behind that.
+   */
   async ensureChatsWarmed(): Promise<void> {
     if (this.chatsWarmed) return;
-    if (!this.warming) {
-      this.warming = this.exclusive(async () => {
-        if (!this.chatsWarmed) await this.refreshChats();
-      }).finally(() => {
-        this.warming = null;
-      });
-    }
-    await this.warming;
+    this.warming ??= this.exclusive(async () => {
+      if (!this.chatsWarmed) await this.refreshChats();
+    }).finally(() => {
+      this.warming = null;
+    });
+    await Promise.race([this.firstRefresh, this.warming]);
   }
 
   /**
@@ -177,11 +181,39 @@ export class MessageWriter {
     await this.upsertChats();
   }
 
-  /** Posts each message whose version Convex has not accepted yet, with its attachments, and returns those rows. */
+  /** Why BlueBubbles could not read a chat the directory lacks, or null once its conversation is known. */
+  private async readChat(chatGuid: string): Promise<string | null> {
+    let fetched: Result<BBChat>;
+    try {
+      fetched = await this.deps.bb.getChat(chatGuid);
+    } catch (error) {
+      return String(error);
+    }
+    if (!fetched.ok) return fetched.error;
+    this.chats.set(chatGuid, fetched.value);
+    await this.upsertChats();
+    return this.conversationIds.has(chatGuid) ? null : `Unresolved conversation ${chatGuid}`;
+  }
+
+  /** Posts messages as postReadable does, and throws when a chat could not be read. */
   async postMessages(raw: BBMessage[]): Promise<MessageRow[]> {
+    const { rows, held } = await this.postReadable(raw);
+    const [reason] = held.values();
+    if (reason !== undefined) throw new Error(`BlueBubbles: ${reason}`);
+    return rows;
+  }
+
+  /**
+   * Posts each message whose version Convex has not accepted yet, with its attachments, and returns those rows. One
+   * chat BlueBubbles can't read holds back only its own messages: `held` has why, by message guid, for the caller to
+   * post again.
+   */
+  async postReadable(raw: BBMessage[]): Promise<{ rows: MessageRow[]; held: Map<string, string> }> {
     this.forgetPostedDaily();
     const messages: MessageRow[] = [];
     const attachments: AttachmentRow[] = [];
+    const held = new Map<string, string>();
+    const unreadableChats = new Map<string, string>();
     for (const message of raw) {
       const base = sourceVersion(message);
       const chatGuid = message.chats?.[0]?.guid;
@@ -190,20 +222,17 @@ export class MessageWriter {
         continue;
       }
       if (!this.conversationIds.has(chatGuid)) {
-        const fetched = await this.deps.bb.getChat(chatGuid);
-        if (!fetched.ok) {
-          // Only skip on a confirmed BlueBubbles 404 (e.g. a deleted or participant-less chat); transient errors must retry.
-          if (CONFIRMED_404.test(fetched.error)) {
-            console.warn(`comma bridge: skipping ${message.guid} for missing chat ${chatGuid}: ${fetched.error}`);
-            continue;
-          }
-          throw new Error(`BlueBubbles: ${fetched.error}`);
+        const unreadable = unreadableChats.get(chatGuid) ?? await this.readChat(chatGuid);
+        if (unreadable !== null) {
+          unreadableChats.set(chatGuid, unreadable);
+          // Only a confirmed BlueBubbles 404 (e.g. a deleted or participant-less chat) skips a message; any other error may pass.
+          const gone = CONFIRMED_404.test(unreadable);
+          console.warn(`comma bridge: ${gone ? "skipping" : "holding"} ${message.guid} for ${gone ? "missing" : "unreadable"} chat ${chatGuid}: ${unreadable}`);
+          if (!gone) held.set(message.guid, unreadable);
+          continue;
         }
-        this.chats.set(chatGuid, fetched.value);
-        await this.upsertChats();
       }
-      const id = this.conversationIds.get(chatGuid);
-      if (!id) throw new Error(`Unresolved conversation ${chatGuid}`);
+      const id = this.conversationIds.get(chatGuid)!;
       const row = toMessageRow(message, id, 0);
       if (!row.isFromMe && !row.isGroupEvent && !row.retracted && row.dateCreated > 0) {
         this.noteInbound(chatGuid, row.dateCreated);
@@ -223,7 +252,7 @@ export class MessageWriter {
     for (const batch of batches(attachments)) await this.deps.ingest.post("attachments", { attachments: batch });
     for (const row of messages) this.postedVersions.set(row.guid, row.sourceVersion);
     if (attachments.length) this.onAttachments?.(attachments, Date.now());
-    return messages;
+    return { rows: messages, held };
   }
 }
 
@@ -259,28 +288,19 @@ export class LiveBridge {
           console.warn(`comma bridge live: reading ${message.guid}: ${String(error)}`);
         }
         if (fetched) {
-          this.unreadable.delete(message.guid);
           read.push(message);
           hydrated.push(mergeMessage(fetched, message));
-          continue;
-        }
-        // A message BlueBubbles can't read yet is read again, but never holds up the rest. Reconcile picks up one dropped here.
-        const reads = (this.unreadable.get(message.guid) ?? 0) + 1;
-        if (reads < UNREADABLE_READS) {
-          this.unreadable.set(message.guid, reads);
-          unread.push(message.guid);
-          continue;
-        }
-        console.error(`comma bridge live: dropping ${message.guid}, unreadable after ${reads} reads`);
+        } else if (this.readAgain(message)) unread.push(message.guid);
+      }
+      const { rows, held } = await writer.postReadable(hydrated);
+      const landed = read.filter((message) => !held.has(message.guid));
+      if (landed.length) await writer.deps.ingest.post("sync", { key: "continuous", lastEventAt: this.lastEventAt ?? undefined });
+      onMessages?.(rows);
+      for (const message of landed) {
         this.unreadable.delete(message.guid);
         if (this.messages.get(message.guid) === message) this.messages.delete(message.guid);
       }
-      const rows = await writer.postMessages(hydrated);
-      if (read.length) await writer.deps.ingest.post("sync", { key: "continuous", lastEventAt: this.lastEventAt ?? undefined });
-      onMessages?.(rows);
-      for (const message of read) {
-        if (this.messages.get(message.guid) === message) this.messages.delete(message.guid);
-      }
+      for (const message of read) if (held.has(message.guid) && this.readAgain(message)) unread.push(message.guid);
       if (unread.length) throw new Error(`Messages not yet readable: ${unread.join(", ")}`);
     }));
     this.unsubscribe = writer.deps.bb.onEvent((event) => {
@@ -299,6 +319,22 @@ export class LiveBridge {
       }
     });
     this.work.request();
+  }
+
+  /**
+   * Whether a message BlueBubbles could not read yet, or whose chat it could not, stays queued. It never holds up the
+   * rest. One dropped here is still ahead of reconcile's cursor or inside its rescan, so reconcile posts it later.
+   */
+  private readAgain(message: BBMessage): boolean {
+    const reads = (this.unreadable.get(message.guid) ?? 0) + 1;
+    if (reads < UNREADABLE_READS) {
+      this.unreadable.set(message.guid, reads);
+      return true;
+    }
+    console.error(`comma bridge live: dropping ${message.guid}, unreadable after ${reads} reads`);
+    this.unreadable.delete(message.guid);
+    if (this.messages.get(message.guid) === message) this.messages.delete(message.guid);
+    return false;
   }
 
   get pending(): number { return this.messages.size + this.work.pending + this.presence.pending; }

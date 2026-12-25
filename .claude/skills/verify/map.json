@@ -115,6 +115,16 @@
         "comma_conversation_state +1"
       ],
       "when": "^convex/comma/(triage|later|queries|internal)|^apps/imsg/shared/(chat-state|platform-profile)"
+    },
+    "drafts": {
+      "what": "a draft an agent leaves in Comma can be sent, in iMessage and Slack, with and without files",
+      "cmd": [
+        "bun --no-env-file .claude/skills/verify/jobs/drafts.ts"
+      ],
+      "expect": [
+        "says every draft Comma takes can be sent"
+      ],
+      "when": "^convex/comma/(t3Drafts|drafts|outbox|slackLane|slackEvents|routeSupport)|^apps/imsg/shared/platform-profile|^convex/schema/comma/validators"
     }
   }
 }

@@ -235,10 +235,11 @@ export function SheetFooter({ onAttach, attaching, note, error, onLater, ready, 
   onSend: () => void;
 }): React.JSX.Element {
   const theme = useTheme();
+  const canSend = ready && !sending;
   return (
     <View style={[styles.footer, { borderTopColor: theme.divider }]}>
       {onAttach ? (
-        <IconButton label={attaching ? "Attaching…" : "Attach files"} onPress={onAttach}>
+        <IconButton label={attaching ? "Attaching…" : "Attach files"} disabled={attaching} onPress={onAttach}>
           {({ active }) => <HugeiconsIcon icon={Attachment01Icon} size={18} color={active ? theme.text : theme.icon} strokeWidth={1.6} />}
         </IconButton>
       ) : null}
@@ -247,10 +248,10 @@ export function SheetFooter({ onAttach, attaching, note, error, onLater, ready, 
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Send later"
-          accessibilityState={{ disabled: !ready }}
-          disabled={!ready}
+          accessibilityState={{ disabled: !canSend }}
+          disabled={!canSend}
           onPress={onLater}
-          style={({ hovered }) => [styles.later, { opacity: ready ? 1 : 0.45 }, hovered && ready && { backgroundColor: theme.rowHover }]}
+          style={({ hovered }) => [styles.later, { opacity: canSend ? 1 : 0.45 }, hovered && canSend && { backgroundColor: theme.rowHover }]}
         >
           <Ionicons name="time-outline" size={15} color={theme.icon} />
           <Text style={[styles.laterText, { color: theme.textSecondary }]}>Send later</Text>
@@ -259,10 +260,10 @@ export function SheetFooter({ onAttach, attaching, note, error, onLater, ready, 
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={sending ? "Sending" : "Send"}
-        accessibilityState={{ disabled: !ready }}
-        disabled={!ready}
+        accessibilityState={{ disabled: !canSend }}
+        disabled={!canSend}
         onPress={onSend}
-        style={({ hovered, pressed }) => [styles.send, { backgroundColor: theme.accent, opacity: ready ? (pressed ? 0.8 : hovered ? 0.9 : 1) : 0.45 }]}
+        style={({ hovered, pressed }) => [styles.send, { backgroundColor: theme.accent, opacity: canSend ? (pressed ? 0.8 : hovered ? 0.9 : 1) : 0.45 }]}
       >
         <Text style={[styles.sendText, { color: theme.onAccent }]}>{sending ? "Sending…" : "Send"}</Text>
       </Pressable>

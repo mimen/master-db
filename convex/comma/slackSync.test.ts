@@ -612,6 +612,25 @@ describe("files", () => {
     expect(await t.run((ctx) => ctx.db.system.query("_storage").collect())).toEqual([]);
   });
 
+  test("a file waits out a rate limit however long it lasts, and still lands", async () => {
+    const { t, as } = await connected();
+    slack.channel({ id: "D1", type: "im", user: SAM });
+    const ts = ago(1);
+    const flyer = slack.file("F1", "flyer.png", "image/png", 2048);
+    let refused = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === flyer.url_private && refused < 15) {
+        refused++;
+        return new Response(null, { status: 429, headers: { "Retry-After": "30" } });
+      }
+      return await slack.fetch(input, init);
+    });
+    await post(t, eventCallback("Ev1", messageEvent("D1", "im", { subtype: "file_share", user: SAM, text: "", ts, files: [flyer] })));
+    await settle(t);
+    expect(refused).toBe(15);
+    expect(await as.query(api.comma.media.attachmentMedia, { guid: `D1:${ts}:F1` })).toMatchObject({ originalUrl: expect.any(String) });
+  });
+
   test("an image lands inline from storage, read with the token, and the lightbox finds it by its guid", async () => {
     const { t, as } = await connected();
     slack.channel({ id: "D1", type: "im", user: SAM });
@@ -826,6 +845,25 @@ describe("the backstop cron", () => {
       attachments: [{ text: "Quoted message body" }, { fallback: "Fallback line" }],
     });
     expect(parsed?.text).toBe("Quoted message body\n\nFallback line");
+  });
+
+  test("a message forwarded with a comment keeps the comment and the forwarded words, not the previews beside them", () => {
+    const parsed = parseSlackMessage({
+      ts: "100.1", user: SAM, text: "see this <https://news.test/a>",
+      attachments: [
+        { is_share: true, is_msg_unfurl: true, text: "Load-in moved to 3pm" },
+        { is_msg_unfurl: true, text: "A message somebody linked" }, { from_url: "https://news.test/a", text: "A long article description." },
+      ],
+    });
+    expect(parsed?.text).toBe("see this <https://news.test/a>\n\nLoad-in moved to 3pm");
+  });
+
+  test("a link preview is never stored as something the sender typed", () => {
+    const parsed = parseSlackMessage({
+      ts: "100.1", user: SAM, text: "look <https://news.test/a>",
+      attachments: [{ from_url: "https://news.test/a", title: "An article", text: "A long article description.", fallback: "An article" }],
+    });
+    expect(parsed?.text).toBe("look <https://news.test/a>");
   });
 
   test("backfill retries a transient network error instead of stopping permanently", async () => {

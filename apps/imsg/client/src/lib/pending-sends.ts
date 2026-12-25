@@ -8,7 +8,7 @@ import type { MentionAnnotation } from "@shared/mentions";
 import { messageService } from "@shared/platform-profile";
 import { NOT_SENT_AFTER_MS, NOT_SENT_ERROR, pendingClientKey, pendingGuid, type PendingSendState } from "@shared/pending-send";
 import type { BridgeMessage, ChatSummary, ConversationId, Message, Platform } from "@shared/types";
-import type { ResultFor } from "./command-results";
+import { CommandResultError, type ResultFor } from "./command-results";
 import { commaOutbox, pendingSendsApi } from "./convex-api";
 import { runCommandVia, watchCommandVia, type ResultCommandClient } from "./convex-commands";
 import { settleTemp, upsertMessage } from "./message-window";
@@ -325,6 +325,11 @@ async function deliver(conversationId: ConversationId, bubble: Message, client: 
     return landed;
   } catch (error) {
     if (cancelled.has(clientKey)) throw new SendCancelledError();
+    if (error instanceof CommandResultError) {
+      // It went out and only its result is missing, so Convex's own row for it takes over from this bubble.
+      pendingSends.retain(conversationId, (m) => m.guid !== bubble.guid);
+      return bubble;
+    }
     const isNotSent = (error instanceof Error && error.message === NOT_SENT_ERROR)
       || (typeof error === "object" && error !== null && "data" in error && (error as { data: unknown }).data === NOT_SENT_ERROR);
     return fail(isNotSent ? "notSent" : "failed", error, neverQueued.has(clientKey));
