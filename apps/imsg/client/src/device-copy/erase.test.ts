@@ -128,18 +128,22 @@ test("raising the copy version erases the saved list with the messages, and keep
   };
   let handle: PageWorker | null = null;
   let erasures = 0;
+  /** What the worker itself said, status by status. */
+  const statuses: boolean[] = [];
   class PageWorker {
     onmessage: ((event: { data: FromWorker }) => void) | null = null;
     constructor() { handle = this; }
     postMessage(message: ToWorker) { queueMicrotask(() => scope.onmessage?.({ data: message })); }
     receive(message: FromWorker) {
+      if (message.type === "status") statuses.push(message.status.filled);
       // The list changes on screen just before the page hears of the erase, and again just after.
       if (message.type === "erased") saveChatSnapshot(list("just before"));
       this.onmessage?.({ data: message });
       if (message.type !== "erased") return;
       erasures++;
-      // Until the erase is through, the copy still calls itself filled.
-      this.onmessage?.({ data: { type: "status", status: { loaded: true, filled: true, caughtUp: false } } });
+      // From the moment it knows it has to go until it has filled again, the copy calls itself not filled.
+      this.onmessage?.({ data: { type: "status", status: { loaded: true, filled: false, caughtUp: false } } });
+      expect(statuses[statuses.length - 1]).toBe(false);
       saveChatSnapshot(list("just after"));
     }
   }

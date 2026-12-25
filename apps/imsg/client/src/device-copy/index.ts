@@ -73,6 +73,9 @@ type MessageRow = Row & { conversationId: string; guid: string; gmail?: { html?:
 
 const STORAGE_FIELDS = ["photoStorageId", "groupPhotoStorageId", "thumbStorageId", "originalStorageId"] as const;
 
+/** What must be done before anything is built on the copy, from the least to the most thorough. */
+const [NOTHING, READ, ERASE, GIVE_UP] = [0, 1, 2, 3];
+
 class Damaged extends Error {}
 /** The disk moved on under this copy: another window wrote it. What is in memory no longer matches, so read it again. */
 class Replaced extends Error {}
@@ -125,7 +128,12 @@ class Copy implements DeviceCopy {
   private loaded: Promise<void> = Promise.resolve();
   private indexed: Promise<void> = Promise.resolve();
   private isLoaded = false;
+  /** The last read of the disk found a record missing or unreadable. */
   private damaged = false;
+  /** Read the disk again, erase the copy, or erase it because access is gone. It stays until that has succeeded. */
+  private needs = NOTHING;
+  /** A step that fills or follows is in the queue, or waiting to try again. */
+  private fillWaits = false;
   /** The newest copy already shown, if it has been read again since. */
   private shown: Meta | null = null;
   private caughtUp = false;
@@ -158,12 +166,9 @@ class Copy implements DeviceCopy {
       if (!this.deps.server.connected()) this.setCaughtUp(false);
     }));
     const early = this.load(true);
-    // First in the queue, so nothing is applied over rows that are still being read. Something done meanwhile would be.
-    void this.enqueue(async () => {
-      await this.settled();
-      await this.fillAndWatch();
-      this.changed();
-    });
+    // Every step waits until the disk has been read, so nothing is applied over rows that are still coming in.
+    void this.enqueue(async () => { this.changed(); });
+    this.fillSoon();
     await early;
   }
 
@@ -216,16 +221,29 @@ class Copy implements DeviceCopy {
     return early;
   }
 
-  /** Waits until the disk has been read. A copy that turned out damaged starts over. */
-  private async settled(): Promise<void> {
-    try {
-      await this.indexed;
-    } catch {
-      // The disk failed once; `enqueue` comes back here after a pause if it fails again.
-      void this.load();
-      await this.indexed;
+  /**
+   * Waits until the disk has been read, and then does what the copy needs before anything is built on it. When that
+   * fails, `needs` still says so, and whatever step comes next tries again.
+   */
+  private async putRight(): Promise<void> {
+    await this.indexed.catch(() => { this.need(READ); });
+    if (this.damaged) this.need(ERASE);
+    if (this.needs === NOTHING) return;
+    this.stopWatching();
+    this.setCaughtUp(false);
+    while (this.needs !== NOTHING) {
+      if (this.needs === READ) {
+        void this.load();
+        await this.indexed;
+        if (this.needs === READ) this.needs = this.damaged ? ERASE : NOTHING;
+      } else await this.startOver();
     }
-    if (this.damaged) await this.startOver();
+    this.changed();
+    this.fillSoon();
+  }
+
+  private need(what: number): void {
+    this.needs = Math.max(this.needs, what);
   }
 
   private async loadRows(meta: Meta): Promise<void> {
@@ -284,30 +302,21 @@ class Copy implements DeviceCopy {
   /**
    * Runs one step at a time, and resolves once this one has run. A step that fails leaves the copy as it was, and runs
    * again once that is put right. One that needs the server steps aside meanwhile, so nothing local waits for it.
+   * Only here is it known that the disk is not merely a step ahead, with a write of this window's own on its way.
    */
   private enqueue(step: () => Promise<void>): Promise<void> {
     return new Promise((resolve) => {
       const attempt = () => {
         this.queue = this.queue.then(async () => {
-          let repair: (() => Promise<void>) | null = null;
           while (!this.stopped) {
             try {
-              if (repair) {
-                await repair();
-                repair = null;
-                void this.enqueue(() => this.fillAndWatch());
-              }
-              if (this.damaged) {
-                // Whatever was to be done, it can't be built on a copy with a hole in it. The erase may have failed before.
-                await this.settled();
-                void this.enqueue(() => this.fillAndWatch());
-              }
+              await this.putRight();
               await step();
               break;
             } catch (error) {
               if (this.stopped) break;
-              if (error instanceof Replaced) repair = () => this.readAgain();
-              else if (error instanceof Damaged) repair = () => this.startOver();
+              if (error instanceof Replaced) this.need(READ);
+              else if (error instanceof Damaged) this.need(ERASE);
               else {
                 const refused = isRefusal(error);
                 if (!refused) this.retrying++;
@@ -323,6 +332,16 @@ class Copy implements DeviceCopy {
         });
       };
       attempt();
+    });
+  }
+
+  /** Whoever is already waiting to fill does it for everyone. */
+  private fillSoon(): void {
+    if (this.fillWaits) return;
+    this.fillWaits = true;
+    void this.enqueue(async () => {
+      await this.fillAndWatch();
+      this.fillWaits = false;
     });
   }
 
@@ -376,11 +395,10 @@ class Copy implements DeviceCopy {
     this.cleanups.push(this.deps.after(DENIED_EVERY_MS, () => { this.mayCountRefusal = true; }));
     if (++this.refusals < DENIED_AFTER) return;
     this.refusals = 0;
-    const kept = this.meta !== null;
-    // Without a copy too: the list saved beside it may still be there. Unsent drafts live elsewhere and stay.
-    void this.enqueue(() => this.startOver(true));
-    // Access may come back, and then it fills again. Without a copy, a fill is already waiting to try.
-    if (kept) void this.enqueue(() => this.fillAndWatch());
+    // Without a copy too: the list saved beside it may still be there. Unsent drafts live elsewhere and stay. If access
+    // comes back, it fills again.
+    this.need(GIVE_UP);
+    void this.enqueue(async () => {});
   }
 
   private stopWatching(): void {
@@ -402,7 +420,8 @@ class Copy implements DeviceCopy {
       // Ask again before throwing anything away: the answer may have been an old one.
       const now = await this.read<Followed>(FOLLOW, { after: meta.place });
       if (now.version === meta.version && !now.refill) return await this.receive(now, meta.place);
-      await this.startOver();
+      this.need(ERASE);
+      await this.putRight();
       return await this.fillAndWatch();
     }
     const moved = !reaches(meta.place, all.place);
@@ -486,17 +505,21 @@ class Copy implements DeviceCopy {
   }
 
   /** Throws the copy away. Whoever asks next fills it again. */
-  private async startOver(force = false): Promise<void> {
-    this.stopWatching();
-    this.setCaughtUp(false);
+  private async startOver(): Promise<void> {
+    const what = this.needs;
     // Damage another window has already repaired is not a reason to throw its copy away, but revocation always erases.
-    if (!force && this.metaBytes && !await this.diskIsOurs()) return await this.readAgain();
+    if (what === ERASE && this.metaBytes && !await this.diskIsOurs()) {
+      if (this.needs === what) this.needs = READ;
+      return;
+    }
     await this.deps.storage.clear();
     this.forget();
     this.meta = null;
     this.metaBytes = null;
     this.loaded = this.indexed = Promise.resolve();
-    this.changed();
+    // There is nothing left to read, also when the first read never succeeded.
+    this.isLoaded = true;
+    if (this.needs === what) this.needs = NOTHING;
   }
 
   /** Whether the disk still holds what this copy last read or wrote. */
@@ -516,17 +539,9 @@ class Copy implements DeviceCopy {
     this.generation++;
   }
 
-  private async readAgain(): Promise<void> {
-    if (this.meta && await this.diskIsOurs()) return;
-    this.stopWatching();
-    void this.load();
-    await this.settled();
-    this.changed();
-  }
-
   /** False while the copy is behind something it has already shown. */
   private isCurrent(): boolean {
-    if (!this.meta?.filled || this.damaged) return false;
+    if (!this.meta?.filled || this.damaged || this.needs !== NOTHING) return false;
     return !this.shown || this.shown.version !== this.meta.version || reaches(this.meta.place, this.shown.place);
   }
 
@@ -766,25 +781,11 @@ class Copy implements DeviceCopy {
         const value = await this.answer(question);
         if (generation === this.generation) return { value, complete: this.isCurrent() };
       } catch (error) {
-        if (error instanceof Replaced) {
-          await this.enqueue(() => this.readAgain());
-          void this.enqueue(() => this.fillAndWatch());
-          if (!this.stopped) continue;
-        } else if (error instanceof Damaged) {
-          // While this window stores a change, the disk is a step ahead of memory. In the queue nothing is being stored.
-          let damaged = false;
-          await this.enqueue(async () => {
-            try {
-              await this.answer(question);
-            } catch (again) {
-              if (!(again instanceof Damaged)) throw again;
-              damaged = true;
-              await this.startOver();
-              void this.enqueue(() => this.fillAndWatch());
-            }
-          });
-          if (!damaged && !this.stopped) continue;
-        } else throw error;
+        if (!(error instanceof Replaced) && !(error instanceof Damaged)) throw error;
+        // While this window stores a change, the disk is a step ahead of memory. In the queue nothing is being stored, so
+        // if it fails there too, the copy is put right first.
+        await this.enqueue(async () => { await this.answer(question); });
+        if (!this.stopped) continue;
         const nothing = question.ask === "messages" ? { rows: [], done: false }
           : question.ask === "search" ? { rows: [], total: 0, conversationIds: [] } : question.ask === "conversation" ? null : [];
         return { value: nothing, complete: false };

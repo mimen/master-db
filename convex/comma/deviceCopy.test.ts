@@ -929,6 +929,101 @@ describe("the device copy ends where the server is", () => {
     expect(answer.complete).toBe(true);
   }, 30_000);
 
+  test("a reload that fails halfway is done again before anything is built upon it", async () => {
+    const w = world(rng(48));
+    const { does } = life(w, rng(48));
+    for (let i = 0; i < 12; i++) await does.chat();
+    const stored = disk();
+    const [net, slowNet] = [w.connect(), w.connect()];
+    const quick = await start(w, stored.open().storage, net.server);
+    await net.push();
+    await quiet(quick);
+    const { storage } = stored.open();
+    let failing = 0;
+    let failed = 0;
+    // A large read fails where the small ones go through.
+    const slow = await start(w, { ...storage, entries: async (store) => {
+      if (store === "rows" && failing > 0) { failing--; failed++; throw new Error("The disk could not be read"); }
+      return await storage.entries(store);
+    } }, slowNet.server);
+    await quiet(slow);
+    // The other window stores something, so this one has to read the disk again.
+    await does.message();
+    await net.push();
+    await quiet(quick);
+    quick.stop();
+    failing = 2;
+    await does.message();
+    await slowNet.push();
+    await tick(300);
+    expect(failed).toBe(2);
+    slow.stop();
+
+    const offline = w.connect();
+    offline.up = false;
+    const cold = await start(w, stored.open().storage, offline.server);
+    await expectSame(w, cold);
+    cold.stop();
+  }, 30_000);
+
+  test("a device that gets its access back fills again, though the erase failed at first", async () => {
+    const w = world(rng(49));
+    const { step } = life(w, rng(49));
+    for (let i = 0; i < 20; i++) await step();
+    const stored = disk();
+    const { storage } = stored.open();
+    let failures = 0;
+    const net = w.connect();
+    const copy = await start(w, { ...storage, clear: async () => { if (failures++ === 0) throw new Error("The disk could not be written"); await storage.clear(); } }, net.server);
+    await net.push();
+    await quiet(copy);
+    net.denied = true;
+    for (let i = 0; i < 9; i++) { await net.push(); await tick(100); }
+    expect({ failed: failures > 1, left: stored.data.size }).toEqual({ failed: true, left: 0 });
+    net.denied = false;
+    await net.push();
+    await quiet(copy);
+    await expectSame(w, copy);
+    copy.stop();
+  }, 30_000);
+
+  test("damage a change comes across is put right, though the erase failed at first", async () => {
+    const w = world(rng(50));
+    const { does, chats } = life(w, rng(50));
+    for (let i = 0; i < 4; i++) await does.chat();
+    const stored = disk();
+    const net = w.connect();
+    const first = await start(w, stored.open().storage, net.server);
+    await net.push();
+    await quiet(first);
+    first.stop();
+    const { storage } = stored.open();
+    let failures = 0;
+    const fail = () => { if (failures++ === 0) throw new Error("QuotaExceededError"); };
+    const later = w.connect();
+    const copy = await start(w, { ...storage,
+      clear: async () => { fail(); await storage.clear(); },
+      commit: async (writes, only) => { if (writes.length > 1 && writes.every(({ value }) => value === null)) fail(); return await storage.commit(writes, only); },
+    }, later.server);
+    await quiet(copy);
+    for (const chat of chats) stored.data.delete(`messages\n${chat.id}`);
+    const said: { value: unknown; complete: boolean }[] = [];
+    const question: Question = { ask: "conversations" };
+    copy.follow(question, (answer) => { said.push(answer); });
+    await tick(5);
+    const before = seen(await serverSays(w, question));
+    await does.edit();
+    await later.push();
+    await tick(20);
+    await quiet(copy);
+    await tick(20);
+    expect(failures).toBeGreaterThan(1);
+    const now = seen(await serverSays(w, question));
+    for (const answer of said.filter(({ complete }) => complete)) expect([before, now]).toContainEqual(seen(answer.value));
+    await expectSame(w, copy);
+    copy.stop();
+  }, 30_000);
+
   test("revocation still erases the device copy when another window wrote meta last", async () => {
     const w = world(rng(12));
     const { does } = life(w, rng(12));
