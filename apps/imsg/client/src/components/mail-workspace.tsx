@@ -806,7 +806,8 @@ function useInlineImages(attachments: readonly Attachment[]): Readonly<Record<st
 function SendState({ clientKey, state, onEdit }: { clientKey: string; state: NonNullable<Email["sendState"]>; onEdit?: (email?: UnsentEmail) => boolean }): JSX.Element {
   const theme = useTheme();
   const stranded = state === "failed" || state === "notSent";
-  const [row] = useQuery(commaApi.outboxStatusFor, stranded ? { clientKeys: [clientKey] } : "skip") ?? [];
+  const rows = useQuery(commaApi.outboxStatusFor, stranded ? { clientKeys: [clientKey] } : "skip");
+  const row = rows?.[0];
   const copy = state === "queued" || state === "sending" ? "Sending…"
     : state === "notSent" ? "Not sent. Nothing took it in time."
       : row?.status === "unknown" ? "Not sure this went through. Check Sent in Gmail before sending again."
@@ -816,7 +817,8 @@ function SendState({ clientKey, state, onEdit }: { clientKey: string; state: Non
   const discard = () => run((client) => mailSendActionsVia(client).cancel(clientKey), "Couldn't discard it.");
   const actions = !stranded ? [] : [
     ...(row?.status === "unknown" ? [] : [{ label: "Retry", onPress: () => run((client) => mailSendActionsVia(client).retry(clientKey, `send-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`), "Couldn't send it again.") }]),
-    ...(onEdit ? [{ label: "Edit and resend", onPress: () => { if (onEdit(row?.email)) discard(); } }] : []),
+    // Editing takes the failed email away, so it waits until what it carried is known.
+    ...(onEdit && rows ? [{ label: "Edit and resend", onPress: () => { if (onEdit(row?.email)) discard(); } }] : []),
     { label: "Discard", onPress: discard },
   ];
   return (

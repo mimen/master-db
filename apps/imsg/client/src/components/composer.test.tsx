@@ -304,6 +304,22 @@ if (process.env.COMMA_COMPOSER_CHILD !== "1") {
       expect(thread.banner()).toBe(null);
     });
 
+    test(`${os}: when two replies fail, the words that come back keep the message they answer`, async () => {
+      platform = os;
+      const thread = await mount({ conversationId: ONE });
+      await choose(target("A"));
+      await type("The blue one");
+      await attach();
+      await press("Send");
+      await choose(target("B"));
+      await attach();
+      await type("The red one");
+      await press("Send");
+      await end(uploads[0]!, "fail");
+      await end(uploads[1]!, "fail");
+      expect([thread.text(), thread.banner()]).toEqual(["The blue one", "Message A"]);
+    });
+
     for (const [slack, name] of [[false, "an iMessage"], [true, "a Slack"]] as const) {
       test(`${os}: ${name} photo that may have gone stays out of the composer, with its caption`, async () => {
         platform = os;

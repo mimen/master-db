@@ -84,6 +84,9 @@ if (process.env.COMMA_MAIL_WORKSPACE_CHILD !== "1") {
   const failed = { _id: "2", guid: "temp-lost", isFromMe: true, sender: null, text: "Six works.", dateCreated: 2, attachments: [], replyToGuid: "m1", sendState: "failed", gmail: { from: { address: "me@example.com", name: null }, to: [sam], cc: [] } };
   const discarded: unknown[] = [];
   let unsent: object | null = null;
+  /** What the server answers about the failed email: undefined while it loads. */
+  let outbox: () => object[] | undefined;
+  const failedRow = () => [{ status: "failed", error: "offline", ...(unsent ? { email: unsent } : {}) }];
   mock.module("@/lib/identity", () => ({ convexClient: { mutation: async (_ref: unknown, args: unknown) => { discarded.push(args); } } }));
   const messages = [received, failed];
   mock.module("convex/react", () => ({
@@ -92,7 +95,7 @@ if (process.env.COMMA_MAIL_WORKSPACE_CHILD !== "1") {
     useQuery: (ref: Parameters<typeof getFunctionName>[0], args: unknown) => {
       if (args === "skip") return undefined;
       const name = getFunctionName(ref);
-      return name.endsWith(":listAccounts") ? [] : name.endsWith(":outboxStatusFor") ? [{ status: "failed", error: "offline", ...(unsent ? { email: unsent } : {}) }] : null;
+      return name.endsWith(":listAccounts") ? [] : name.endsWith(":outboxStatusFor") ? outbox() : null;
     },
   }));
 
@@ -126,6 +129,7 @@ if (process.env.COMMA_MAIL_WORKSPACE_CHILD !== "1") {
     discarded.length = 0;
     toasts.length = 0;
     unsent = null;
+    outbox = failedRow;
   });
 
   for (const os of ["ios", "web"] as const) {
@@ -168,6 +172,19 @@ if (process.env.COMMA_MAIL_WORKSPACE_CHILD !== "1") {
       expect(getSavedEmailReply(thread)).toMatchObject({
         mode: "replyAll", text: "Six works.", subjectText: "Load-in, moved", to: [sam], cc: [{ address: "pat@example.com", name: null }], files: [{ storageId: "s1", on: true }],
       });
+    });
+
+    test(`${os}: a failed email can't be edited until its Cc and files are known, and can when the server never got it`, async () => {
+      platform = os;
+      outbox = () => undefined;
+      await open();
+      expect(document.body.textContent).toContain("Discard");
+      expect(document.body.textContent).not.toContain("Edit and resend");
+      await leave();
+      outbox = () => [];
+      await open();
+      await press("Edit and resend");
+      expect(body()).toBe("Six works.");
     });
 
     test(`${os}: a half-written reply kept under a forward comes back instead of being replaced`, async () => {
