@@ -1,10 +1,10 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalQuery, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { assertAllowed } from "../_lib/authed";
 import {
-  commandReceipt, commandResult, legacyTriagePayload, outboxDoc, outboxLane, outboxPayload, outboxStatus,
+  commandReceipt, commandResult, draftAttachment, legacyTriagePayload, outboxDoc, outboxLane, outboxPayload, outboxStatus,
   type CommaOutboxLane, type CommaOutboxPayload, type CommaOutboxStatus,
 } from "../schema/comma/validators";
 
@@ -125,16 +125,29 @@ export const getCommand = query({
 
 export const outboxStatusFor = query({
   args: { clientKeys: v.array(v.string()) },
-  returns: v.array(v.object({ clientKey: v.string(), status: outboxStatus, error: v.optional(v.string()) })),
+  returns: v.array(v.object({
+    clientKey: v.string(), status: outboxStatus, error: v.optional(v.string()),
+    /** A reply that did not go out: who it was to and what it carried, so editing it starts from the same email. */
+    email: v.optional(v.object({ to: v.array(v.string()), cc: v.array(v.string()), subject: v.string(), files: v.array(draftAttachment) })),
+  })),
   handler: async (ctx, { clientKeys }) => {
     await assertAllowed(ctx);
-    const rows: { clientKey: string; status: Doc<"comma_outbox">["status"]; error?: string }[] = [];
+    const rows: { clientKey: string; status: Doc<"comma_outbox">["status"]; error?: string; email?: { to: string[]; cc: string[]; subject: string; files: Infer<typeof draftAttachment>[] } }[] = [];
     for (const clientKey of clientKeys.slice(0, 100)) {
       const row = await ctx.db
         .query("comma_outbox")
         .withIndex("by_clientKey", (q) => q.eq("clientKey", clientKey))
         .unique();
-      if (row) rows.push({ clientKey, status: row.status, ...(row.error ? { error: row.error } : {}) });
+      if (!row) continue;
+      const email = (row.status === "failed" || row.status === "unknown") && row.payload.kind === "send" ? row.payload.email : undefined;
+      const files = await Promise.all((email?.attachments ?? []).map(async ({ storageId, filename, mimeType }) => {
+        const stored = await ctx.db.system.get(storageId);
+        return stored ? [{ storageId, filename, mimeType, size: stored.size }] : [];
+      }));
+      rows.push({
+        clientKey, status: row.status, ...(row.error ? { error: row.error } : {}),
+        ...(email ? { email: { to: email.to, cc: email.cc, subject: email.subject, files: files.flat() } } : {}),
+      });
     }
     return rows;
   },
