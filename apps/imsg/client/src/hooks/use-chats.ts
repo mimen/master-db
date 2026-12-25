@@ -23,7 +23,8 @@ interface UseChatsResult {
   allChats: ChatSummary[];
   counts: StateCounts | null;
   loading: boolean;
-  error: string | null;
+  /** "behind": connected, but something on screen comes from a copy that is behind. Sending works. */
+  error: "offline" | "behind" | null;
   refresh: () => void;
 }
 
@@ -128,7 +129,8 @@ export function useChats(state: StateFilter, type: TypeFilter, freezeMembership 
   const tried = connection.hasEverConnected || connection.connectionRetries > 0;
   const unreachable = useSyncExternalStore(signIn.subscribe, () => signIn.state() === "unreachable", () => false);
   const old = useOldOnScreen();
-  const error = !browserOnline || unreachable || old || (tried && !isCaughtUp(connection)) ? "offline" : null;
+  const offline = !browserOnline || unreachable || ((tried || old) && !isCaughtUp(connection));
+  const error = offline ? "offline" : old ? "behind" : null;
 
   // Passive review lenses (Unread, Settled) freeze membership so an item does
   // not jump while it is being inspected. The active triage queues enumerated

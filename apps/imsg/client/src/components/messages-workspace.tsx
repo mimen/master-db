@@ -443,7 +443,8 @@ export function MessagesWorkspace({
       counts={counts}
       filters={{ state, type }}
       loading={loading}
-      offline={error !== null}
+      offline={error === "offline"}
+      behind={error === "behind"}
       wide={wide}
       active={active}
       selectedId={wide ? selected?.conversationId : undefined}

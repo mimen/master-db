@@ -15,7 +15,7 @@ const SCENARIOS = {
   miniLater: "the Mini is out of reach and the device has no session of its own: it waits, and that is no refusal",
   renewal: "a token that runs out while the page is offline is renewed once it is back",
   asleep: "a machine that sleeps for longer than its token lasts is signed in again, and nothing is asked without a sign-in",
-  slowAnswers: "signed in, but Convex takes half a minute to answer: the copy stays on screen and says that it is not current",
+  slowAnswers: "signed in, but Convex takes half a minute to answer: the copy stays, says that it is catching up, and a message goes out at once",
   refused: "a device whose session was taken away erases its copy after three refusals a minute apart, not before",
 } as const;
 type Scenario = keyof typeof SCENARIOS;
@@ -399,12 +399,15 @@ if (!scenario) {
       await until("the copy's list", () => list[0] === "from yesterday");
       expect(bar, "a start is not old yet").toBeNull();
       await seconds(30);
-      expect(state()).toEqual({ ...well, list: ["from yesterday"], bar: "offline", sent: [] });
+      expect(state()).toEqual({ ...well, list: ["from yesterday"], bar: "behind", sent: [] });
+      write();
+      await until("the message", () => server.sent.length > 0, 3);
+      expect(state()).toMatchObject({ bar: "behind", sent: ["comma/outbox:enqueue"] });
       silent = false;
       news("from today");
       await until("today's list", () => list[0] === "from today");
       await until("no bar", () => bar === null);
-      expect(state()).toEqual({ ...well, list: ["from today"], bar: null, sent: [] });
+      expect(state()).toEqual({ ...well, list: ["from today"], bar: null, sent: ["comma/outbox:enqueue"] });
     },
     async refused() {
       own();

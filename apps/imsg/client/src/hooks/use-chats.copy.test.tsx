@@ -96,9 +96,13 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
 
   let shown: (string | undefined)[] = [];
   let error: string | null = null;
+  /** Every value the bar has gone through. */
+  let said: (string | null)[] = [];
   function List() {
     shown = (useConvexChats().chats ?? []).map((chat) => chat.lastMessage?.text);
-    error = useChats("all", "all").error;
+    const next = useChats("all", "all").error;
+    if (next !== error) said.push(next);
+    error = next;
     return null;
   }
   let thread: string[] = [];
@@ -167,10 +171,36 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
     await open(convex.client);
     expect({ shown, error }, "a start that is only a moment old").toEqual({ shown: ["from yesterday"], error: null });
     await seconds(30);
-    expect({ shown, error }).toEqual({ shown: ["from yesterday"], error: "offline" });
+    expect({ shown, error }).toEqual({ shown: ["from yesterday"], error: "behind" });
     answered = true;
     await convex.answers();
     expect({ shown, error }, "though the copy is still behind").toEqual({ shown: ["from today"], error: null });
+  });
+
+  test("an old copy says that it is catching up only while connected, and goes over to offline and back without a gap", async () => {
+    setOnline(true);
+    const copy = fakeCopy(behind, { value: rows("from yesterday"), complete: true });
+    setCopyRuntimeForTests(createCopyRuntime(copy.link, null, () => true));
+    const convex = fakeConvex(connected, () => undefined);
+    await open(convex.client);
+    await seconds(30);
+    said = [];
+    await convex.connection({ isWebSocketConnected: false, connectionRetries: 1 });
+    await convex.connection({ isWebSocketConnected: true });
+    await convex.connection(connected);
+    await convex.connection({ isWebSocketConnected: false, connectionRetries: 1, hasEverConnected: true });
+    await copy.tell(caughtUp);
+    await convex.connection(connected);
+    expect(said).toEqual(["offline", "behind", "offline", null]);
+  });
+
+  test("a start that is not connected yet and shows an old copy is offline, not catching up", async () => {
+    setOnline(true);
+    setCopyRuntimeForTests(createCopyRuntime(fakeCopy(behind, { value: rows("from yesterday"), complete: true }).link, null));
+    await open(fakeConvex(never, () => undefined).client);
+    expect(error).toBeNull();
+    await seconds(30);
+    expect(error).toBe("offline");
   });
 
   test("a start that is answered in time never shows the bar", async () => {
@@ -193,7 +223,7 @@ if (process.env.COMMA_CHATS_COPY_CHILD !== "1") {
       () => answered ? { page: [message("from today")], isDone: true, continueCursor: "" } : undefined);
     await open(convex.client, true);
     await seconds(30);
-    expect({ shown, thread, error }).toEqual({ shown: ["from today"], thread: ["from yesterday"], error: "offline" });
+    expect({ shown, thread, error }).toEqual({ shown: ["from today"], thread: ["from yesterday"], error: "behind" });
     answered = true;
     await convex.answers();
     expect({ shown, thread, error }).toEqual({ shown: ["from today"], thread: ["from today"], error: null });
