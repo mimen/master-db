@@ -27,15 +27,21 @@ fail() {
 
 # Secrets are read here, not from bun: op spawned from bun under launchd hangs.
 secret() { "$OP" read "$1" </dev/null 2>/dev/null; }
-# 1Password references come from the environment, so vault and item names stay out of this public repository.
-SAVED_INGEST_SECRET=$(secret "${SAVED_INGEST_SECRET_REF:?set SAVED_INGEST_SECRET_REF to the op:// reference of the saved-ingest secret}")
+# Optional local env file for non-login launchd runs, keeping personal URLs and 1Password refs out of the public repo.
+ENV_FILE="${SAVED_JOB_ENV_FILE:-$HOME/.config/saved-items/env}"
+[ -f "$ENV_FILE" ] && source "$ENV_FILE"
+
+[ -z "${SAVED_INGEST_URL:-}" ] && { echo "ERROR: SAVED_INGEST_URL is not set" >&2; fail 3; }
+[ -z "${SAVED_INGEST_SECRET_REF:-}" ] && { echo "ERROR: SAVED_INGEST_SECRET_REF is not set" >&2; fail 3; }
+SAVED_INGEST_SECRET=$(secret "$SAVED_INGEST_SECRET_REF")
 [ -z "$SAVED_INGEST_SECRET" ] && { echo "ERROR: op read Saved Ingest Secret failed" >&2; fail 3; }
-export SAVED_INGEST_SECRET
+export SAVED_INGEST_URL SAVED_INGEST_SECRET
 
 case "$JOB" in
   x)
+    [ -z "${X_API_ITEM_REF:-}" ] && { echo "ERROR: X_API_ITEM_REF is not set" >&2; fail 3; }
     for pair in X_API_KEY:api_key X_API_SECRET:api_secret X_ACCESS_TOKEN:access_token X_ACCESS_SECRET:access_secret; do
-      value=$(secret "${X_API_ITEM_REF:?set X_API_ITEM_REF to the op://<vault>/<item> holding the X API keys}/${pair#*:}")
+      value=$(secret "${X_API_ITEM_REF}/${pair#*:}")
       [ -z "$value" ] && { echo "ERROR: op read X API sproutbeats/${pair#*:} failed" >&2; fail 3; }
       export "${pair%%:*}=$value"
     done
