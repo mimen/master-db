@@ -120,7 +120,7 @@ export const test = base.extend<DeskFixture, WorkerFixture>({
         __fixtureHasFullscreenListener?: () => boolean;
         __fixtureSetFullscreen?: (value: boolean) => void;
         __TAURI__?: {
-          core: { invoke: (command: string) => Promise<unknown> };
+          core: { invoke: (command: string, args?: { url?: string }) => Promise<unknown> };
           event: { listen: () => Promise<() => void> };
           window: { getCurrentWindow: () => typeof currentWindow };
         };
@@ -133,7 +133,12 @@ export const test = base.extend<DeskFixture, WorkerFixture>({
       };
       target.__TAURI__ = {
         core: {
-          invoke: async (command: string): Promise<unknown> => {
+          invoke: async (command: string, args?: { url?: string }): Promise<unknown> => {
+            // The real shell hands a web address to the browser.
+            if (command === "plugin:opener|open_url") {
+              window.open(args?.url, "_blank", "noopener");
+              return null;
+            }
             if (command === "message_copy_key") return "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
             throw new Error(`Command ${command} not found`);
           },
