@@ -19,9 +19,9 @@ interface ThreadReads {
 export function useThreadReads({ conversationId, exists, messages, newestMessages, previewOnly }: ThreadReads): void {
   const convex = useConvex();
   const observer = useRef(createInboundReadObserver());
-  // A read covers every message dated up to it, which is how Convex judges it too. One made while the device copy is
-  // behind (`held`) covers only what was on screen.
-  const lastRead = useRef({ until: -Infinity, held: false });
+  // A read covers what was on screen when it was sent. Convex caps it at the newest message it holds by then, so one that
+  // lands later is unread there, even if it was sent before the read. `held`: the device copy was behind.
+  const lastRead = useRef({ until: 0, held: false });
   const openedReadId = useRef<ConversationId | null>(null);
   useEffect(() => {
     if (!exists || previewOnly) return;
@@ -29,7 +29,7 @@ export function useThreadReads({ conversationId, exists, messages, newestMessage
     const shownUntil = newestShownAt(shown);
     const behind = copyIsBehind(convex);
     const read = () => {
-      lastRead.current = { until: behind ? shownUntil : Date.now(), held: behind };
+      lastRead.current = { until: shownUntil, held: behind };
       readChat(conversationId, shownUntil).catch(() => undefined);
     };
     if (openedReadId.current !== conversationId) {
@@ -38,6 +38,8 @@ export function useThreadReads({ conversationId, exists, messages, newestMessage
       openedReadId.current = conversationId;
       read();
     }
+    // Opened before anything was on screen: that read covered what comes first.
+    if (lastRead.current.until === 0) lastRead.current.until = shownUntil;
     const arrived = observer.current.observe(conversationId, shown, true, lastRead.current.until);
     // The observer lets a first page pass, because opening reads it. A held read covered less than that.
     const { until, held } = lastRead.current;

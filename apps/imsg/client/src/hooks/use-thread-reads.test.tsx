@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
-import type { ConversationId } from "@shared/types";
+import type { ConversationId, Message } from "@shared/types";
 import type { CopyLink } from "@/device-copy/link";
 import type { Answer, CopyStatus, Question } from "@/device-copy/port";
 
@@ -472,6 +472,71 @@ if (process.env.COMMA_THREAD_READS_TEST_CHILD !== "1") {
       expect(server.reads).toHaveLength(2);
     });
   }
+
+  /** A message lands in the open thread, from the server and through the copy. */
+  const lands = async (guid: string, dateCreated: number) => {
+    await arrives(guid, A, dateCreated);
+    pull();
+    await show();
+    await settle();
+  };
+
+  test("a message sent before the thread was opened that lands after it is read on screen", async () => {
+    await open(A);
+    expect(server.reads).toHaveLength(1);
+    await lands("a2", 2_000);
+    expect(seen).toEqual(["a1", "a2"]);
+    expect(server.unread(A)).toEqual([]);
+    await show();
+    await settle();
+    expect(server.reads, "once for the opening and once for a2").toHaveLength(2);
+  });
+
+  test("two quick texts, the second sent before the first was read: both are read on screen", async () => {
+    const realNow = Date.now;
+    const at = (now: number) => { Date.now = () => now; };
+    try {
+      at(10_000);
+      await open(A);
+      at(13_000);
+      await lands("a2", 11_000);
+      expect(server.reads).toHaveLength(2);
+      at(14_000);
+      await lands("a3", 12_000);
+      expect(seen).toEqual(["a1", "a2", "a3"]);
+      expect(server.unread(A)).toEqual([]);
+      expect(server.reads).toHaveLength(3);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  test("a preview reads nothing that lands in it", async () => {
+    await open(A, true);
+    await lands("a2", 2_000);
+    expect(seen).toEqual(["a1", "a2"]);
+    expect(server.reads).toEqual([]);
+  });
+
+  test("a thread that opens empty and fills in pieces is read once, and again for what lands after", async () => {
+    const message = (guid: string, dateCreated: number, isFromMe = false) => ({ guid, dateCreated, isFromMe, isGroupEvent: false, retracted: false }) as Message;
+    function Filling({ messages }: { messages: readonly Message[] }) {
+      useThreadReads({ conversationId: A, exists: true, messages, newestMessages: [], previewOnly: false });
+      return null;
+    }
+    const fill = async (...messages: Message[]) => {
+      await act(async () => { root.render(createElement(ConvexProvider, { client: client as never }, createElement(Filling, { messages }))); });
+      await settle();
+    };
+    const mine = message("mine", 3_000, true);
+    await fill();
+    expect(server.reads).toHaveLength(1);
+    await fill(mine);
+    await fill(message("a1", 1_000), mine);
+    expect(server.reads, "an older page is not an arrival").toHaveLength(1);
+    await fill(message("a1", 1_000), mine, message("a2", 4_000));
+    expect(server.reads).toHaveLength(2);
+  });
 
   test("after a fall back to the server's own answers, offline too, a read is sent as before", async () => {
     sideBySide.plantDifference("*");
