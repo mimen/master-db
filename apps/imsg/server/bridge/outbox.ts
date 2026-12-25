@@ -105,30 +105,42 @@ class LaneDrain {
   }
 
   /**
-   * Tells Convex how a command ended, and throws while the receipt still has to be kept. Convex refusing it (HTTP 400,
-   * or a 5xx again and again) must not wedge the lane, so a plainer receipt is tried. An outage refuses that too, and
-   * then a command that ran keeps its receipt. One that did not has no outcome to lose: its lease expires instead.
+   * Tells Convex how a command ended, and throws while the receipt still has to be kept. A receipt Convex will never take
+   * must not wedge the lane, so a plainer one is tried. One that did not run has no outcome to lose: its lease expires.
    */
   private async record(row: OutboxRow, completion: Bodies["complete"]): Promise<void> {
+    const reason = await this.refusal(row, completion);
+    if (reason === null || completion.status !== "sent") return;
+    for (const receipt of plainerReceipts(row, completion, reason)) if (await this.refusal(row, receipt) === null) return;
+  }
+
+  /**
+   * Null once Convex has taken the receipt, or why it never will: HTTP 400, or a 5xx again and again while it answers for
+   * the command's lease. An outage refuses both, and then this throws and the receipt is kept, since the plainer one
+   * tried next could be what the end of the outage lets through: a text that went out, recorded as unknown.
+   */
+  private async refusal(row: OutboxRow, receipt: Bodies["complete"]): Promise<string | null> {
     const { ingest } = this.deps;
-    try {
-      await ingest.post("complete", completion);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const refused = /\bHTTP 400\b/.test(message) || (/\bHTTP 5\d\d\b/.test(message) && ++this.refusals >= RECEIPT_REFUSALS);
-      if (!refused) throw error;
-      console.error(`outbox:${this.lane} completion refused for ${row.clientKey}: ${message}`);
-      if (completion.status !== "sent") return;
-      for (const receipt of plainerReceipts(row, completion, message)) {
-        try {
-          await ingest.post("complete", receipt);
-          return;
-        } catch (plainerError) {
-          console.error(`outbox:${this.lane} ${receipt.status} receipt refused for ${row.clientKey}: ${String(plainerError)}`);
-        }
+    const refusedAs = async (): Promise<string | null> => {
+      try {
+        await ingest.post("complete", receipt);
+        return null;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/\bHTTP (400|5\d\d)\b/.test(message)) return message;
+        throw error;
       }
-      throw error;
+    };
+    const message = await refusedAs();
+    if (message === null) return null;
+    let refused: string | null = message;
+    if (!/\bHTTP 400\b/.test(message)) {
+      if (++this.refusals < RECEIPT_REFUSALS) throw new Error(message);
+      await ingest.post("renew", { clientKey: row.clientKey, claimToken: row.claimToken ?? "", now: this.deps.now(), leaseMs: LEASE_MS });
+      refused = await refusedAs();
     }
+    if (refused !== null) console.error(`outbox:${this.lane} ${receipt.status} receipt refused for ${row.clientKey}: ${refused}`);
+    return refused;
   }
 
   stop(): void {

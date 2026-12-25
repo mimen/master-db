@@ -362,7 +362,8 @@ test("a completion Convex keeps answering with a 500 stops blocking the lane, an
     for (let pass = 0; pass < 4; pass++) await bridge.flush();
     expect(completions(h.ingest)).toEqual([]);
     await bridge.flush();
-    expect(refused()).toBe(5);
+    // Five passes, then once more after Convex answered for the lease.
+    expect(refused()).toBe(6);
     const [first, second] = completions(h.ingest);
     expect(first).toEqual({ clientKey: "k1", claimToken: "claim-k1", status: "sent", resultGuid: expect.any(String) });
     expect(second).toMatchObject({ clientKey: "k2", status: "sent", result: { kind: "send" } });
@@ -384,21 +385,83 @@ test("a command whose result a client waits on ends unknown, not sent, when Conv
   } finally { bridge.stop(); log.mockRestore(); }
 });
 
+/** Convex answering a lane nothing but `error`, until `ends` says the outage is over. */
+function outage(ingest: FakeIngest, error: string, ends: () => boolean) {
+  const post = ingest.post.bind(ingest);
+  let down = true;
+  ingest.post = (async (kind: Parameters<typeof post>[0], body: Parameters<typeof post>[1]) => {
+    if (kind === "complete" || kind === "renew") {
+      down &&= !ends();
+      if (down) throw new Error(error);
+    }
+    return post(kind, body);
+  }) as typeof ingest.post;
+}
+
 test("an outage keeps the receipt however long it lasts, and the send is recorded in full when it ends", async () => {
   const log = spyOn(console, "error").mockImplementation(() => {});
   const h = harness();
   await h.writer.refreshChats();
   h.ingest.outboxRows.push(row("k1", { kind: "send", text: "once" }));
-  let down = true;
-  refuseCompletions(h.ingest, "k1", "Comma ingest complete HTTP 503", () => down);
+  let over = false;
+  outage(h.ingest, "Comma ingest complete HTTP 503", () => over);
   const bridge = h.start();
   try {
     for (let pass = 0; pass < 12; pass++) await bridge.flush();
     expect(bridge.inFlight).toBe(1);
-    down = false;
+    over = true;
     await bridge.flush();
     expect(completions(h.ingest)).toEqual([expect.objectContaining({ clientKey: "k1", status: "sent", result: expect.anything() })]);
     expect(h.bb.sentTexts).toHaveLength(1);
+  } finally { bridge.stop(); log.mockRestore(); }
+});
+
+test("an outage that ends between two receipts never leaves a text that went out as unknown, whichever call it ends at", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (let endsAt = 1; endsAt <= 24; endsAt++) {
+      const h = harness();
+      await h.writer.refreshChats();
+      h.ingest.outboxRows.push(row("k1", { kind: "send", text: "once" }), row("file", { kind: "createFaceTimeLink" }));
+      let calls = 0;
+      outage(h.ingest, "Comma ingest HTTP 500", () => ++calls > endsAt);
+      const bridge = h.start();
+      try {
+        for (let pass = 0; pass < 30; pass++) await bridge.flush();
+        expect(completions(h.ingest).map((done) => [done.clientKey, done.status, "result" in done]), `ends at call ${endsAt}`).toEqual([["k1", "sent", true], ["file", "sent", true]]);
+        expect(h.bb.sentTexts.filter((text) => text.message === "once")).toHaveLength(1);
+      } finally { bridge.stop(); }
+    }
+  } finally { log.mockRestore(); }
+});
+
+test("why BlueBubbles refused a text is still recorded after an outage", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("k1", { kind: "send", text: "once" }));
+  let over = false;
+  outage(h.ingest, "Comma ingest complete HTTP 500", () => over);
+  const bridge = h.start({ handlers: { send: { execute: async () => { throw new Error("Not a phone number"); } } } });
+  try {
+    for (let pass = 0; pass < 12; pass++) await bridge.flush();
+    over = true;
+    await bridge.flush();
+    expect(completions(h.ingest)).toEqual([expect.objectContaining({ clientKey: "k1", status: "failed", error: "Not a phone number" })]);
+  } finally { bridge.stop(); log.mockRestore(); }
+});
+
+test("a command whose every receipt Convex refuses does not hold up the texts behind it", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const h = harness();
+  await h.writer.refreshChats();
+  h.ingest.outboxRows.push(row("k1", { kind: "send", text: "first" }), row("k2", { kind: "send", text: "second" }));
+  refuseCompletions(h.ingest, "k1", "Comma ingest complete HTTP 500", () => true);
+  const bridge = h.start();
+  try {
+    for (let pass = 0; pass < 6; pass++) await bridge.flush();
+    expect(completions(h.ingest)).toEqual([expect.objectContaining({ clientKey: "k2", status: "sent" })]);
+    expect(h.bb.sentTexts.map((text) => text.message)).toEqual(["first", "second"]);
   } finally { bridge.stop(); log.mockRestore(); }
 });
 
