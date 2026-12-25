@@ -1,3 +1,4 @@
+import { joining } from "./same-rows";
 import type { FunctionReturnType } from "convex/server";
 import { agentAttention, mostUrgent } from "@shared/agent-attention";
 import { isPendingGuid } from "@shared/pending-send";
@@ -93,11 +94,9 @@ type ConvexDraftListItem = FunctionReturnType<typeof commaApi.listDrafts>[number
 export function withDrafts(chats: ChatSummary[], drafts: readonly ConvexDraftListItem[]): ChatSummary[] {
   if (drafts.length === 0) return chats;
   const byConversation = new Map(drafts.map(({ conversationId, ...draft }) => [conversationId, draft]));
-  return chats.map((chat) => {
-    const draft = byConversation.get(chat.conversationId);
-    return draft ? { ...chat, draft } : chat;
-  });
+  return chats.map((chat) => addDraft(chat, byConversation.get(chat.conversationId)));
 }
+const addDraft = joining((chat, draft: NonNullable<ChatSummary["draft"]>) => ({ ...chat, draft }));
 
 type ConvexTalkEntry = FunctionReturnType<typeof talkItemsApi.listOpen>[number];
 
@@ -105,48 +104,29 @@ type ConvexTalkEntry = FunctionReturnType<typeof talkItemsApi.listOpen>[number];
 export function withTalk(chats: ChatSummary[], entries: readonly ConvexTalkEntry[]): ChatSummary[] {
   if (entries.length === 0) return chats;
   const byConversation = new Map(entries.map(({ conversationId, ...talk }) => [conversationId, talk]));
-  return chats.map((chat) => {
-    const talk = byConversation.get(chat.conversationId);
-    return talk ? { ...chat, talk } : chat;
-  });
+  return chats.map((chat) => addTalk(chat, byConversation.get(chat.conversationId)));
 }
+const addTalk = joining((chat, talk: NonNullable<ChatSummary["talk"]>) => ({ ...chat, talk }));
 
 type RowAgent = NonNullable<ChatSummary["agent"]>;
+const addAgent = joining((chat, agent: RowAgent) => ({ ...chat, agent }));
 
-function sameAgent(a: RowAgent | undefined, b: RowAgent): boolean {
-  return a !== undefined && a.attention === b.attention && a.chatId === b.chatId && a.title === b.title &&
-    a.openCount === b.openCount && a.activityAt === b.activityAt && a.preview?.kind === b.preview?.kind && a.preview?.text === b.preview?.text;
-}
-
-/**
- * Summarizes each conversation's unsettled agent chats by its most urgent one. `previous` is this
- * function's last result: a row whose fields and agent did not change comes back as that same
- * object, and an unchanged list as that same array, because listAgentChats re-sends every summary
- * when any one chat moves.
- */
-export function withAgents(chats: ChatSummary[], summaries: readonly AgentChatSummary[], previous: ChatSummary[]): ChatSummary[] {
+/** Summarizes each conversation's unsettled agent chats by its most urgent one. listAgentChats re-sends every summary when any one chat moves. */
+export function withAgents(chats: ChatSummary[], summaries: readonly AgentChatSummary[]): ChatSummary[] {
   if (summaries.length === 0) return chats;
   const open = new Map<string, AgentChatSummary[]>();
   for (const summary of summaries) {
     if (summary.settledAt === undefined) open.set(summary.conversationId, [...(open.get(summary.conversationId) ?? []), summary]);
   }
-  const before = new Map(previous.map((row) => [row.conversationId, row]));
-  const joined = chats.map((chat) => {
+  return chats.map((chat) => {
     const mine = open.get(chat.conversationId);
     const top = mine && mostUrgent(mine);
-    if (!mine || !top) return chat;
-    const attention = agentAttention(top);
-    if (attention === "settled") return chat;
-    const agent: RowAgent = {
+    const attention = top && agentAttention(top);
+    if (!mine || !top || !attention || attention === "settled") return chat;
+    return addAgent(chat, {
       attention, chatId: top._id, title: top.title, ...(top.preview ? { preview: top.preview } : {}), openCount: mine.length, activityAt: top.updatedAt,
-    };
-    const last = before.get(chat.conversationId);
-    const keys = Object.keys(chat) as (keyof ChatSummary)[];
-    const unchanged = last !== undefined && sameAgent(last.agent, agent) &&
-      Object.keys(last).length === keys.length + 1 && keys.every((key) => last[key] === chat[key]);
-    return unchanged ? last : { ...chat, agent };
+    });
   });
-  return joined.length === previous.length && joined.every((row, index) => row === previous[index]) ? previous : joined;
 }
 
 function visibleAttachments(attachments: ConvexMessage["attachments"]): ConvexMessage["attachments"] {

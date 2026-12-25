@@ -1,6 +1,6 @@
 import type { ConnectionState } from "convex/browser";
 import { usePaginatedQuery, useQuery } from "convex/react";
-import { createElement, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Platform } from "react-native";
 import { bridgeSnapshot, getSealedChatSnapshot, saveChatSnapshot, subscribeSealedChatSnapshot } from "@/lib/chat-snapshot";
 import { agentApi } from "@/lib/agent-api";
@@ -14,10 +14,12 @@ import { usePendingRenames } from "@/lib/pending-renames";
 import { useDirectoryWithPendingSends } from "@/lib/pending-sends";
 import { useAgentSettings } from "@/lib/settings";
 import { signIn } from "@/lib/sign-in";
+import { sharedBy } from "@/lib/same-rows";
 import { computeCounts, matchesFilters } from "@shared/chat-state";
 import type { ChatSummary, StateCounts, StateFilter, TypeFilter } from "@shared/types";
 import { ChatDirectoryContext, useChatDirectory } from "./use-chat-directory";
 import { useConnection } from "./use-connection";
+import { useSameList } from "./use-same-list";
 
 interface UseChatsResult {
   chats: ChatSummary[];
@@ -56,17 +58,12 @@ export function useConvexChats(): { chats: ChatSummary[] | null } {
   useEffect(() => {
     if (status === "CanLoadMore") loadMore(CONVERSATION_PAGE * 2);
   }, [status, loadMore]);
-  // An optimistic update hands back the untouched rows themselves, so they keep their summaries and rows skip rendering.
-  const summaries = useRef(new WeakMap<ConvexConversation, ChatSummary>());
-  const toSummaries = useCallback((rows: readonly ConvexConversation[]) => rows.map((row) => {
-    let chat = summaries.current.get(row);
-    if (!chat) summaries.current.set(row, chat = conversationToChat(row));
-    return chat;
-  }), []);
-  const chats = useMemo(() => toSummaries(results), [results, toSummaries]);
+  // The copy's rows and the server's are different objects that mostly say the same, and share their summaries.
+  const [summaryOf] = useState(() => sharedBy((row: ConvexConversation) => row._id, (row) => conversationToChat(row)));
+  const chats = useSameList(useMemo(() => results.map(summaryOf), [results, summaryOf]));
   const rawCopyRows = copyAnswer?.complete ? (copyAnswer.value as ConvexConversation[]) : null;
   const copyRows = useMemo(() => applyCopyOverlays(rawCopyRows, overlays), [rawCopyRows, overlays]);
-  const copyChats = useMemo(() => (copyRows ? toSummaries(copyRows) : null), [copyRows, toSummaries]);
+  const copyChats = useMemo(() => copyRows && copyRows.map(summaryOf), [copyRows, summaryOf]);
 
   const useCopy = copyRows !== null && (status !== "Exhausted" || shouldUseCopy({
     key: "conversations",
@@ -84,8 +81,7 @@ export function useConvexChats(): { chats: ChatSummary[] | null } {
     saveChatSnapshot(chats);
   }, [status, chats]);
   const bridged = useMemo(() => (snapshot && status !== "Exhausted" ? bridgeSnapshot(chats, snapshot) : chats), [snapshot, status, chats]);
-  if (useCopy && copyChats) return { chats: copyChats };
-  return { chats: status === "LoadingFirstPage" ? snapshot : bridged };
+  return { chats: useSameList(useCopy && copyChats ? copyChats : status === "LoadingFirstPage" ? snapshot : bridged) };
 }
 
 const hasTried = (state: ConnectionState) => state.hasEverConnected || state.connectionRetries > 0;
@@ -102,15 +98,9 @@ export function ChatDirectoryProvider({ children }: { readonly children: ReactNo
   const talk = useQuery(talkItemsApi.listOpen, {});
   const { agentPane } = useAgentSettings();
   const agentChats = useQuery(agentApi.listAgentChats, agentPane ? {} : "skip");
-  // Two memos: withDrafts makes new rows, so rerunning it on an agent list update would cost every drafted row its identity.
   const drafted = useMemo(() => conversations && drafts ? withDrafts(conversations, drafts) : conversations, [conversations, drafts]);
   const talked = useMemo(() => drafted && talk ? withTalk(drafted, talk) : drafted, [drafted, talk]);
-  const joined = useRef<ChatSummary[]>([]);
-  const chats = useMemo(() => {
-    if (!talked || !agentChats) return talked;
-    joined.current = withAgents(talked, agentChats, joined.current);
-    return joined.current;
-  }, [talked, agentChats]);
+  const chats = useSameList(useMemo(() => talked && agentChats ? withAgents(talked, agentChats) : talked, [talked, agentChats]));
   const shown = usePendingRenames(useDirectoryWithPendingSends(chats));
   return createElement(ChatDirectoryContext.Provider, { value: shown }, children);
 }
