@@ -21,7 +21,9 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
   const { JSDOM } = await import("jsdom");
   const { createElement, memo, Profiler } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const { ConvexProvider, ConvexReactClient } = await import("convex/react");
+  const convexReact = await import("convex/react");
+  const { ConvexProvider, ConvexReactClient } = convexReact;
+  mock.module("convex/react", () => ({ ...convexReact, useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }) }));
   const { syncServer } = await import("@/lib/sync-server.fixture");
   type CopyLink = import("@/device-copy/link").CopyLink;
   type CopyStatus = import("@/device-copy/port").CopyStatus;
@@ -68,6 +70,12 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
       service: "iMessage", error: 0, edited: false, retracted: false, isTapback: false, reactions: [], isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 1, attachments: [],
     }));
   };
+  /** Three threads of one newsletter, and two people who are owed a reply. */
+  const email = (i: number, from: string): Record<string, unknown> => ({
+    _id: `e-${i}`, platform: "gmail", primaryChatGuid: `gmail:${i}`, displayName: from, isGroup: false, participants: [{ address: `${from}@example.com` }], subject: `Subject ${i}`,
+    lastMessage: { guid: `mail-${i}`, text: "hello", dateCreated: 900 - i, isFromMe: false }, unreadCount: 1, unread: { count: 1, firstAt: 900 - i }, gmail: { bulk: from === "news" }, flags: { unresponded: true, unread: true },
+  });
+  let emails = ["news", "news", "news", "ann", "bob"].map((from, i) => email(i, from));
   const agents = [5, 9].map((i) => ({ _id: `a-${i}`, conversationId: id(i), title: "Venues", state: "running", model: "m", effort: "high", createdAt: 1, updatedAt: 1 }));
   const server = syncServer((name, args) => {
     if (name === "comma/queries:listConversations") {
@@ -80,6 +88,7 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
       const all = messagesOf(String(args.conversationId)), from = Number(cursor ?? 0);
       return { page: all.slice(from, from + numItems), isDone: from + numItems >= all.length, continueCursor: String(from + numItems) };
     }
+    if (name === "comma/queries:listEmailThreads") return { page: emails, isDone: true, continueCursor: "end" };
     if (name === "comma/history:messageWindow") return messagesOf(String(args.conversationId)).slice(0, 40).reverse();
     if (name === "comma/drafts:listDrafts" || /listDrafts$/.test(name)) return [3, 7].map((i) => ({ conversationId: id(i), text: "a draft", updatedAt: 1, source: "user", attachmentCount: 0 }));
     if (/listOpen$/.test(name)) return [4, 8].map((i) => ({ conversationId: id(i), count: 1, why: "call back" }));
@@ -87,7 +96,8 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
     if (/getCommand$/.test(name)) return { commandId: "cmd", clientKey: "k", status: "sent", result: { kind: "markRead", ok: true }, updatedAt: 1 };
     return null;
   }, (name, args) => {
-    if (name === "comma/triage:markRead") read(Number(String(args.conversationId).slice(2)));
+    const of = String(args.conversationId);
+    if (name === "comma/triage:markRead" && of.startsWith("c-")) read(Number(of.slice(2)));
     return "cmd";
   });
   const client = new ConvexReactClient("https://example-123.convex.cloud", { webSocketConstructor: server.Socket, unsavedChangesWarning: false, logger: false });
@@ -125,6 +135,7 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
   await import("@/lib/conversation-state");
   const { ChatDirectoryProvider, useChats } = await import("./use-chats");
   const { useThread } = await import("./use-thread");
+  const { TodayProvider, useToday } = await import("./use-today");
   const sideBySide = createSideBySide({ store: null, flushAfterMs: 0 });
   setCopyRuntimeForTests(createCopyRuntime(link, sideBySide));
 
@@ -133,6 +144,7 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
   let lists = 0;
   let lastList: ChatSummary[] = [];
   let shown: ChatSummary[] = [];
+  let today: Pick<ReturnType<typeof useToday>, "mail" | "regularSenders"> = { mail: [], regularSenders: new Set() };
   const names = new Set<string>();
   const drawnRows = new Set<string>();
   const Row = memo(function Row({ chat }: { chat: ChatSummary }) {
@@ -140,9 +152,10 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
     drawnRows.add(chat.conversationId);
     return null;
   });
-  /** Stands where the workspace does: everything it draws hangs off these, and it hands the open thread its row. */
+  /** Stands where the workspace and its list pane do: all they draw hangs off these, and it hands the open thread its row. */
   function Workspace({ of }: { of: ConversationId }) {
     const { chats, allChats, counts } = useChats("all", "all", false, null);
+    today = useToday();
     drawn.push("workspace");
     shown = allChats;
     for (const chat of allChats) names.add(chat.displayName);
@@ -169,7 +182,7 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
   /** Until nothing has come for five looks in a row. */
   const quiet = async () => { for (let still = 0; still < 5; still++) { await pause(); if (await server.deliver()) still = -1; } };
   const show = (of: ConversationId) => root.render(createElement(ConvexProvider, { client }, createElement(Profiler, { id: "list", onRender: () => { commits++; } },
-    createElement(ChatDirectoryProvider, null, createElement(Workspace, { of })))));
+    createElement(ChatDirectoryProvider, null, createElement(TodayProvider, null, createElement(Workspace, { of }))))));
   const start = async () => {
     show(id(20));
     await quiet();
@@ -209,6 +222,42 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
     expect(shown[2]!.flags.unread).toBe(false);
     expect(compared(), "the copy is still compared with the server").toBeGreaterThan(before);
     expect(sideBySide.isFallenBack()).toBe(false);
+  });
+
+  test("what changes in the mail reaches Today with the server's answer", async () => {
+    const change = async (next: typeof emails) => {
+      emails = next;
+      server.push();
+      await quiet();
+      return { mail: today.mail.map((chat) => `${chat.displayName}${chat.flags.unread ? ", unread" : ""}`), regular: [...today.regularSenders] };
+    };
+    const [one, two, three, ann, bob] = emails as [typeof emails[0], typeof emails[0], typeof emails[0], typeof emails[0], typeof emails[0]];
+    const regular = ["news@example.com"];
+    expect(await change(emails)).toEqual({ mail: ["ann, unread", "bob, unread"], regular });
+    expect(await change([email(5, "cat"), one, two, three, ann, bob]), "a new email").toEqual({ mail: ["cat, unread", "ann, unread", "bob, unread"], regular });
+    const { unread: _unread, unreadCount: _count, ...rest } = ann;
+    const seen = { ...rest, flags: { unresponded: true } };
+    expect(await change([one, two, three, seen, bob]), "a read, and an archive").toEqual({ mail: ["ann", "bob, unread"], regular });
+    expect(await change([one, two, three, { ...seen, displayName: "Ann Lee" }, bob]), "a sender's name").toEqual({ mail: ["Ann Lee", "bob, unread"], regular });
+    expect(await change([one, two, bob]), "too few from one sender").toEqual({ mail: ["bob, unread"], regular: [] });
+    expect(await change([one, two, bob, email(6, "bob"), email(7, "bob")]), "a sender who became a regular").toEqual({ mail: ["bob, unread", "bob, unread", "bob, unread"], regular: ["bob@example.com"] });
+    const both = [email(7, "bob"), one, two, three, bob, email(6, "bob")];
+    expect((await change(both)).regular).toEqual(["bob@example.com", ...regular]);
+    const last = today.regularSenders;
+    await change([...both].reverse());
+    expect(today.regularSenders, "the same senders in another order").toBe(last);
+  });
+
+  test("an email read here is read in Today at once", async () => {
+    emails = [email(0, "news"), email(1, "ann")];
+    server.push();
+    await quiet();
+    expect(today.mail[0]!.flags.unread).toBe(true);
+    const { conversationState } = await import("@/lib/conversation-state");
+    void (await conversationState()).read("e-1" as ConversationId, 900);
+    await pause();
+    expect(today.mail[0]!.flags.unread, "before the server has answered").toBe(false);
+    await quiet();
   });
 
   test("a row the copy has wrong is never shown", async () => {

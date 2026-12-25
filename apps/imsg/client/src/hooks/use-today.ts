@@ -2,10 +2,12 @@ import { useConvex, useConvexAuth, usePaginatedQuery, useQuery } from "convex/re
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { todayWindow } from "@shared/today";
 import type { ChatSummary } from "@shared/types";
-import { conversationToChat } from "@/lib/convex-adapters";
+import { conversationToChat, type ConvexConversation } from "@/lib/convex-adapters";
 import { commaApi, todayApi } from "@/lib/convex-api";
 import { inLens, regularSenders } from "@/lib/mail-lens";
+import { sharedBy } from "@/lib/same-rows";
 import { toTodayView, type TodayMode, type TodayView } from "@/lib/today";
+import { useSameList } from "./use-same-list";
 
 interface TodayContextValue {
   day: string;
@@ -46,21 +48,19 @@ export function TodayProvider({ children }: { readonly children: ReactNode }) {
   return createElement(TodayContext.Provider, { value }, children);
 }
 
-const NO_MAIL: readonly ChatSummary[] = [];
-
 // ponytail: the newest 50 inbox threads, as the Mail list starts; a People thread past them stays in Mail until it is newer.
 function useTodayMail(): { mail: readonly ChatSummary[]; regular: ReadonlySet<string> } {
   const { isAuthenticated } = useConvexAuth();
   const { results } = usePaginatedQuery(commaApi.listEmailThreads, isAuthenticated ? {} : "skip", { initialNumItems: 50 });
-  const mail = useMemo(() => {
-    const people = results.filter((row) => inLens(row, "people"));
-    return people.length ? people.map(conversationToChat) : NO_MAIL;
-  }, [results]);
-  const regular = useMemo(() => regularSenders(results), [results]);
-  return { mail, regular };
+  // While a read is on its way, Convex hands these threads over anew with every answer to anything. What still says the
+  // same stays the same object: the list pane and the composer hang off this, and drew again for each one.
+  const [summaryOf] = useState(() => sharedBy((row: ConvexConversation) => row._id, conversationToChat));
+  const mail = useSameList(useMemo(() => results.filter((row) => inLens(row, "people")).map(summaryOf), [results, summaryOf]));
+  const senders = useSameList(useMemo(() => [...regularSenders(results)].sort(), [results]));
+  return { mail, regular: useMemo(() => new Set(senders), [senders]) };
 }
 
-const OUTSIDE: TodayContextValue = { day: "", dayStart: 0, view: undefined, request: async () => undefined, mail: NO_MAIL, regularSenders: new Set() };
+const OUTSIDE: TodayContextValue = { day: "", dayStart: 0, view: undefined, request: async () => undefined, mail: [], regularSenders: new Set() };
 
 export function useToday(): TodayContextValue {
   return useContext(TodayContext) ?? OUTSIDE;
