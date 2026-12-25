@@ -1,5 +1,6 @@
 import { SAVED_LIST } from "@/device-copy/saved-list";
 import type { ChatSummary } from "@shared/types";
+import { sameList } from "./same-rows";
 
 /**
  * Legacy plaintext snapshot helpers. On web, plaintext conversation previews are no longer persisted to
@@ -78,9 +79,11 @@ function openSealedSnapshot(): Promise<SealedItemStore> {
 }
 
 let writes: Promise<void> = Promise.resolve();
+/** The rows last saved, so a change further down the list writes nothing. Forgotten when a write fails, so the next change tries again. */
+let lastSaved: readonly ChatSummary[] | null = null;
 /** One write at a time, in the order asked, so a save still being sealed can't land after the list was erased. */
 const write = (run: (items: SealedItemStore) => Promise<void>): Promise<void> =>
-  writes = writes.then(openSealedSnapshot).then(run).catch(() => undefined);
+  writes = writes.then(openSealedSnapshot).then(run).catch(() => { lastSaved = null; });
 
 /** The copy erased itself and hasn't filled since, so this device may have lost access and saves no list. */
 let erased = false;
@@ -115,6 +118,13 @@ export function subscribeSealedChatSnapshot(listener: () => void): () => void {
 }
 
 let scrubbed = false;
+/** Each row's text, written once for as long as the row is the same. */
+const texts = new WeakMap<ChatSummary, string>();
+const textOf = (chat: ChatSummary): string => {
+  let text = texts.get(chat);
+  if (text === undefined) texts.set(chat, text = JSON.stringify(chat));
+  return text;
+};
 
 /**
  * Scrubs any legacy plaintext list or thread cache and writes the newest rows into sealed storage
@@ -126,13 +136,17 @@ export function saveChatSnapshot(chats: readonly ChatSummary[]): void {
     clearPlaintextSnapshots();
   }
   if (typeof document === "undefined" || erased) return;
-  const payload = JSON.stringify({ version: VERSION, chats: chats.slice(0, SNAPSHOT_MAX) });
+  const kept = chats.slice(0, SNAPSHOT_MAX);
+  if (lastSaved && sameList(lastSaved, kept) === lastSaved) return;
+  lastSaved = kept;
+  const payload = `{"version":${VERSION},"chats":[${kept.map(textOf).join()}]}`;
   void write((items) => items.setItem(KEY, payload));
 }
 
 /** For when the device copy erases itself: the list as last shown goes too, from memory and from storage. */
 export function forgetChatSnapshot(): Promise<void> {
   erased = true;
+  lastSaved = null;
   cachedSnapshot = null;
   notifySnapshotListeners();
   return write((items) => items.removeItem(KEY));

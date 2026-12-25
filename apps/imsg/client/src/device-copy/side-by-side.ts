@@ -44,8 +44,8 @@ export interface SideBySideRecord {
 export interface CompareInput {
   /** Stable key for the question being compared (e.g. "conversations", "messages:<id>:50"). */
   key: string;
-  /** Raw conversation IDs included in this comparison; hashed before storage. */
-  conversationIds?: readonly string[];
+  /** Raw conversation IDs included in this comparison; hashed before storage. A function when the list is long: it runs only for a comparison that counts. */
+  conversationIds?: readonly string[] | (() => readonly string[]);
   /** Platforms covered by this comparison. */
   platforms?: readonly SideBySidePlatform[];
   copyValue: unknown;
@@ -239,6 +239,10 @@ export function createSideBySide(deps: SideBySideDeps = {}): SideBySide {
   const activeDiffs = new Map<string, { startedAt: number; cancel: () => void }>();
   const lastSignature = new Map<string, string>();
   const dayConvSets = new Map<string, Set<string>>();
+  /** The IDs of each day before they were hashed, so a list of thousands is hashed once a day and not at every change. In memory only. */
+  const dayRawIds = new Map<string, Set<string>>();
+  /** The two values last compared under a key, and how they read. A screen that draws again compares the same two. */
+  const lastRead = new Map<string, { copyValue: unknown; liveValue: unknown; keys: [string, string] }>();
 
   const notify = () => {
     for (const listener of listeners) listener();
@@ -286,14 +290,19 @@ export function createSideBySide(deps: SideBySideDeps = {}): SideBySide {
     if (!cancelFlush) cancelFlush = after(flushAfterMs, persistNow);
   };
 
-  const recordComparison = (conversationIds?: readonly string[], platforms?: readonly SideBySidePlatform[], copyValue?: unknown) => {
+  const recordComparison = (conversationIds?: CompareInput["conversationIds"], platforms?: readonly SideBySidePlatform[], copyValue?: unknown) => {
     const key = dayKey(now());
     const day = todayBucket();
     day.comparisons++;
-    if (conversationIds?.length) {
+    const ids = typeof conversationIds === "function" ? conversationIds() : conversationIds;
+    if (ids?.length) {
       const seen = dayConvSets.get(key)!;
-      for (const rawId of conversationIds) {
+      let raw = dayRawIds.get(key);
+      if (!raw) dayRawIds.set(key, raw = new Set());
+      for (const rawId of ids) {
+        if (raw.has(rawId)) continue;
         if (seen.size >= MAX_CONVERSATIONS_PER_DAY) break;
+        raw.add(rawId);
         const hashed = hashConversationId(rawId);
         if (!seen.has(hashed)) {
           seen.add(hashed);
@@ -359,7 +368,9 @@ export function createSideBySide(deps: SideBySideDeps = {}): SideBySide {
       }
 
       const planted = isPlanted(key);
-      const [copyJson, liveJson] = compareKeys(copyValue, liveValue);
+      const read = lastRead.get(key);
+      const [copyJson, liveJson] = read && read.copyValue === copyValue && read.liveValue === liveValue ? read.keys : compareKeys(copyValue, liveValue);
+      lastRead.set(key, { copyValue, liveValue, keys: [copyJson, liveJson] });
       const equal = !planted && copyJson === liveJson;
       if (!sameViews) return { useCopy: equal, differed: !equal, fallenBack: false };
       const sig = `${planted ? "P" : "E"}:${copyJson}\0${liveJson}`;
@@ -407,6 +418,7 @@ export function createSideBySide(deps: SideBySideDeps = {}): SideBySide {
         }
       }
       lastSignature.delete(key);
+      lastRead.delete(key);
     },
 
     setReady(ready: boolean): void {

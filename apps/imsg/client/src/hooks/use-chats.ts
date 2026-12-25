@@ -68,7 +68,7 @@ export function useConvexChats(): { chats: ChatSummary[] | null } {
 
   const useCopy = copyRows !== null && (status !== "Exhausted" || shouldUseCopy({
     key: "conversations",
-    conversationIds: copyRows.map((row) => row._id),
+    conversationIds: () => copyRows.map((row) => row._id),
     copyValue: copyRows,
     liveValue: results,
     ready: caughtUp && browserOnline,

@@ -127,6 +127,7 @@ test("raising the copy version erases the saved list with the messages, and keep
     postMessage: (message) => { queueMicrotask(() => handle?.receive(message)); },
   };
   let handle: PageWorker | null = null;
+  const justBefore = list("just before");
   let erasures = 0;
   /** What the worker itself said, status by status. */
   const statuses: boolean[] = [];
@@ -137,7 +138,7 @@ test("raising the copy version erases the saved list with the messages, and keep
     receive(message: FromWorker) {
       if (message.type === "status") statuses.push(message.status.filled);
       // The list changes on screen just before the page hears of the erase, and again just after.
-      if (message.type === "erased") saveChatSnapshot(list("just before"));
+      if (message.type === "erased") saveChatSnapshot(justBefore);
       this.onmessage?.({ data: message });
       if (message.type !== "erased") return;
       erasures++;
@@ -173,10 +174,19 @@ test("raising the copy version erases the saved list with the messages, and keep
   expect(await items.getItem(DRAFTS)).toBe("an unsent draft");
   expect(await items.getItem(WAITING)).toBe("a waiting send");
 
-  // It has filled again, so the server still answers this device, and the next list is kept.
+  // It has filled again, so the server still answers this device, and the next list is kept, though its rows are the last saved.
+  saveChatSnapshot(justBefore);
+  await until(() => saved.has(LIST));
+  expect(await items.getItem(LIST)).toContain("just before");
+
+  // The same rows again write nothing, and a changed one does.
+  saved.delete(LIST);
+  saveChatSnapshot([...justBefore]);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(saved.has(LIST)).toBe(false);
   saveChatSnapshot(list("after it filled again"));
   await until(() => saved.has(LIST));
-  expect(await items.getItem(LIST)).toContain("after it filled again");
+  expect(JSON.parse((await items.getItem(LIST))!)).toMatchObject({ chats: [{ displayName: "after it filled again" }] });
 });
 
 test("the saved list goes in the same write as the copy, so quitting in between can't leave it", async () => {

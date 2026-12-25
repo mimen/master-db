@@ -206,6 +206,43 @@ describe("side-by-side comparator", () => {
     })).toEqual({ useCopy: false, differed: false, fallenBack: true });
   });
 
+  test("a list compared again at every draw reads nothing twice, counts once, and still falls back after 10 s", () => {
+    const clock = fakeClock();
+    const sbs = createSideBySide({ store: null, now: clock.now, after: clock.after, flushAfterMs: 0 });
+    let read = 0;
+    let listed = 0;
+    const row = (id: number, text: string) => ({ _id: `c${id}`, get text() { read++; return text; } });
+    const shared = Array.from({ length: 100 }, (_, id) => row(id, "same"));
+    const liveValue = [...shared, row(100, "new")];
+    const draw = (copyValue: unknown[]) => sbs.compare({
+      key: "conversations", conversationIds: () => { listed++; return shared.map(({ _id }) => _id); }, platforms: ["imessage"], copyValue, liveValue, ready: true,
+    });
+    const copyValue = [...shared, row(100, "old")];
+    expect(draw(copyValue)).toEqual({ useCopy: false, differed: true, fallenBack: false });
+    expect(read).toBe(102);
+    expect(listed).toBe(1);
+    for (let second = 0; second < 9; second++) {
+      clock.advance(1000);
+      expect(draw(copyValue)).toEqual({ useCopy: false, differed: true, fallenBack: false });
+    }
+    expect({ read, listed }).toEqual({ read: 102, listed: 1 });
+    clock.advance(1100);
+    expect(sbs.isFallenBack()).toBe(true);
+    expect(sbs.readRecord().days["2026-12-23"]).toMatchObject({ comparisons: 1, longDiffs: 1, conversations: shared.map(({ _id }) => hashConversationId(_id)) });
+  });
+
+  test("a value that changed is read again, whichever side it came from", () => {
+    const sbs = createSideBySide({ store: null, flushAfterMs: 0 });
+    const says = (text: string) => [{ _id: "c1", text }];
+    const compare = (copyValue: unknown, liveValue: unknown) => sbs.compare({ key: "conversations", copyValue, liveValue, ready: true }).useCopy;
+    const [copy, live] = [says("hi"), says("hi")];
+    expect(compare(copy, live)).toBe(true);
+    expect(compare(copy, says("edited"))).toBe(false);
+    expect(compare(says("edited"), says("edited"))).toBe(true);
+    expect(compare(says("older"), says("edited"))).toBe(false);
+    expect(compare(copy, live)).toBe(true);
+  });
+
   test("disconnecting cancels active diff timers so offline gaps never trip fallback", () => {
     const store = memoryStore();
     const clock = fakeClock();
