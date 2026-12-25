@@ -260,6 +260,50 @@ if (process.env.COMMA_COMPOSER_CHILD !== "1") {
       expect([thread.banner(), thread.staged()]).toEqual(["Message A", 1]);
     });
 
+    test(`${os}: a second reply to the same message, sent while the first one's photo uploads, is a reply too`, async () => {
+      platform = os;
+      const thread = await mount({ conversationId: ONE });
+      const message = target("A");
+      await choose(message);
+      await attach();
+      await press("Send");
+      await choose(message);
+      expect(thread.banner()).toBe("Message A");
+      await type("And one more thing");
+      await press("Send");
+      await end(uploads[0]!, "done");
+      expect(texts).toMatchObject([{ text: "And one more thing", replyTo: { guid: "A" } }]);
+      expect(thread.banner()).toBe(null);
+    });
+
+    test(`${os}: a failed reply's words come back under their own target, not one chosen since`, async () => {
+      platform = os;
+      const thread = await mount({ conversationId: ONE });
+      await choose(target("A"));
+      await type("The blue one");
+      await attach();
+      await press("Send");
+      await choose(target("B"));
+      await end(uploads[0]!, "fail");
+      expect([thread.banner(), thread.text(), thread.staged()]).toEqual(["Message A", "The blue one", 1]);
+    });
+
+    test(`${os}: a reply that failed keeps its target when another was sent meanwhile, until it is taken off`, async () => {
+      platform = os;
+      const thread = await mount({ conversationId: ONE });
+      await choose(target("A"));
+      await type("The blue one");
+      await attach();
+      await press("Send");
+      await choose(target("B"));
+      await type("Yes");
+      await press("Send");
+      await end(uploads[0]!, "fail");
+      expect([thread.banner(), thread.text(), thread.staged()]).toEqual(["Message A", "The blue one", 1]);
+      await press("Clear reply");
+      expect(thread.banner()).toBe(null);
+    });
+
     for (const [slack, name] of [[false, "an iMessage"], [true, "a Slack"]] as const) {
       test(`${os}: ${name} photo that may have gone stays out of the composer, with its caption`, async () => {
         platform = os;

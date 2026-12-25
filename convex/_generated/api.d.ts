@@ -1497,6 +1497,17 @@ export declare const api: {
         { clientKeys: Array<string> },
         Array<{
           clientKey: string;
+          email?: {
+            cc: Array<string>;
+            files: Array<{
+              filename: string;
+              mimeType: string;
+              size: number;
+              storageId: Id<"_storage">;
+            }>;
+            subject: string;
+            to: Array<string>;
+          };
           error?: string;
           status: "pending" | "claimed" | "sent" | "failed" | "unknown";
         }>

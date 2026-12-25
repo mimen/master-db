@@ -83,6 +83,7 @@ if (process.env.COMMA_MAIL_WORKSPACE_CHILD !== "1") {
   const received = { _id: "1", guid: "m1", isFromMe: false, sender: sam, text: "Load in at 6?", dateCreated: 1, attachments: [], gmail: { from: sam, to: [], cc: [] } };
   const failed = { _id: "2", guid: "temp-lost", isFromMe: true, sender: null, text: "Six works.", dateCreated: 2, attachments: [], replyToGuid: "m1", sendState: "failed", gmail: { from: { address: "me@example.com", name: null }, to: [sam], cc: [] } };
   const discarded: unknown[] = [];
+  let unsent: object | null = null;
   mock.module("@/lib/identity", () => ({ convexClient: { mutation: async (_ref: unknown, args: unknown) => { discarded.push(args); } } }));
   const messages = [received, failed];
   mock.module("convex/react", () => ({
@@ -91,7 +92,7 @@ if (process.env.COMMA_MAIL_WORKSPACE_CHILD !== "1") {
     useQuery: (ref: Parameters<typeof getFunctionName>[0], args: unknown) => {
       if (args === "skip") return undefined;
       const name = getFunctionName(ref);
-      return name.endsWith(":listAccounts") ? [] : name.endsWith(":outboxStatusFor") ? [{ status: "failed", error: "offline" }] : null;
+      return name.endsWith(":listAccounts") ? [] : name.endsWith(":outboxStatusFor") ? [{ status: "failed", error: "offline", ...(unsent ? { email: unsent } : {}) }] : null;
     },
   }));
 
@@ -124,6 +125,7 @@ if (process.env.COMMA_MAIL_WORKSPACE_CHILD !== "1") {
     clearSavedEmailReply(thread);
     discarded.length = 0;
     toasts.length = 0;
+    unsent = null;
   });
 
   for (const os of ["ios", "web"] as const) {
@@ -154,6 +156,32 @@ if (process.env.COMMA_MAIL_WORKSPACE_CHILD !== "1") {
       expect(body()).toBe("Open reply");
       expect(discarded).toEqual([]);
       expect(toasts).toHaveLength(1);
+    });
+
+    test(`${os}: a failed reply all comes back with its Cc, subject and files`, async () => {
+      platform = os;
+      unsent = { to: ["Sam Lee <sam@example.com>"], cc: ["pat@example.com"], subject: "Load-in, moved", files: [{ storageId: "s1", filename: "plan.pdf", mimeType: "application/pdf", size: 9 }] };
+      await open();
+      await press("Edit and resend");
+      expect(discarded).toEqual([{ clientKey: "lost" }]);
+      await leave();
+      expect(getSavedEmailReply(thread)).toMatchObject({
+        mode: "replyAll", text: "Six works.", subjectText: "Load-in, moved", to: [sam], cc: [{ address: "pat@example.com", name: null }], files: [{ storageId: "s1", on: true }],
+      });
+    });
+
+    test(`${os}: a half-written reply kept under a forward comes back instead of being replaced`, async () => {
+      platform = os;
+      await open();
+      await reply();
+      await act(async () => type("Half of a long answer"));
+      await press("Forward to the message from Sam Lee");
+      await press("Edit and resend");
+      expect(body()).toBe("Half of a long answer");
+      expect(discarded).toEqual([]);
+      expect(toasts).toHaveLength(1);
+      await leave();
+      expect(getSavedEmailReply(thread)).toMatchObject({ text: "Half of a long answer" });
     });
 
     test(`${os}: reopened words are kept when the thread closes before they are changed`, async () => {

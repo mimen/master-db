@@ -318,12 +318,13 @@ export function Composer({
   }
   const textRef = useRef(text);
   textRef.current = text;
-  // The target of a reply whose files are still uploading. The thread holds it in case they fail; until then the composer
-  // stands as if it were cleared, so what is typed meanwhile is no reply to it.
-  const [uploadingReplyTo, setUploadingReplyTo] = useState<Message | null>(null);
-  const replyTo = threadReplyTo === uploadingReplyTo ? null : threadReplyTo;
-  const threadReplyToRef = useRef(threadReplyTo);
-  threadReplyToRef.current = threadReplyTo;
+  /** The target of a reply that did not go out whole, back with what is left of it. One chosen in the thread wins. */
+  const [returnedReplyTo, setReturnedReplyTo] = useState<Message | null>(null);
+  const replyTo = threadReplyTo ?? returnedReplyTo;
+  const clearReply = () => {
+    setReturnedReplyTo(null);
+    onClearReply();
+  };
   /** The thread outlives this composer when the user opens another conversation in it. */
   const leftRef = useRef(false);
   const [pending, setPending] = useState<PendingAttachment[]>([]);
@@ -639,13 +640,8 @@ export function Composer({
       replacePending([]);
       clearText();
       setDraft(conversationId, "");
-      if (activeReplyTo) setUploadingReplyTo(activeReplyTo);
-      /** Shows the target again, or clears it once the reply has gone, unless another was chosen meanwhile. */
-      const endUpload = (gone: boolean) => {
-        if (!activeReplyTo) return;
-        setUploadingReplyTo((current) => (current === activeReplyTo ? null : current));
-        if (gone && !leftRef.current && threadReplyToRef.current === activeReplyTo) onClearReply();
-      };
+      // Let go of now, so what is written while the files upload is no reply, and the same message can be chosen again.
+      if (replyTo) clearReply();
       setBusy(true);
       // Confirm on touch-up, not on upload completion — Apple plays the whoosh
       // when you commit, and a confirmation that waits on the network reads as lag.
@@ -671,7 +667,6 @@ export function Composer({
           onSending();
           textSent = true;
         }
-        endUpload(true);
         setStatus("sent");
         // No playSend() here — confirmation already fired on touch-up above.
       } catch (error) {
@@ -682,14 +677,19 @@ export function Composer({
         // What did not go out comes back: the files still to send, and the text unless it already went.
         stage(attachments.slice(sent));
         const textLeft = (caption !== undefined && sent === 0) || (textApart && !textSent);
-        if (textLeft && textRef.current.trim().length === 0) {
+        const wordsBack = textLeft && textRef.current.trim().length === 0;
+        if (wordsBack) {
           textRef.current = trimmed;
           setText(trimmed);
           setMentions(outgoing.mentions);
           setSelection({ start: trimmed.length, end: trimmed.length });
         }
         if (textLeft && !getDraft(conversationId)) setDraft(conversationId, trimmed);
-        endUpload(!textLeft && sent === attachments.length);
+        // Its target comes back with it. A message chosen meanwhile gives way only when these words are in the field.
+        if (activeReplyTo && !leftRef.current && (textLeft || sent < attachments.length)) {
+          if (wordsBack) onClearReply();
+          setReturnedReplyTo(activeReplyTo);
+        }
         showToast(messagingCommandError(error, `Couldn't send the attachment. ${checkExecutor}`));
       } finally {
         for (const attachment of attachments.slice(0, sent)) cleanupPendingAttachment(attachment);
@@ -702,7 +702,7 @@ export function Composer({
     const landed = pendingSends.send({ ...chat, isGroup }, { text: trimmed, replyTo, mentions: outgoingMentions });
     clearText();
     setDraft(conversationId, "");
-    if (replyTo) onClearReply();
+    if (replyTo) clearReply();
     onSending();
     playSend();
     hapticSend();
@@ -1068,7 +1068,7 @@ ${url}` : url;
           });
           clearText();
           setDraft(conversationId, "");
-          if (replyTo) onClearReply();
+          if (replyTo) clearReply();
           showToast(`Scheduled ${option.label.toLowerCase()}`);
         },
       })),
@@ -1323,7 +1323,7 @@ ${url}` : url;
           setCustomScheduleOpen(false);
           clearText();
           setDraft(conversationId, "");
-          if (replyTo) onClearReply();
+          if (replyTo) clearReply();
           showToast("Message scheduled");
           void scheduleLater(sendAt).catch((error: unknown) => {
             textRef.current = restore.text;
@@ -1359,7 +1359,7 @@ ${url}` : url;
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Clear reply"
-            onPress={onClearReply}
+            onPress={clearReply}
             hitSlop={8}
             style={({ hovered, pressed }) => [styles.bannerClear, hovered && !pressed && { backgroundColor: theme.backgroundSelected }, pressed && { backgroundColor: theme.backgroundSelected, opacity: HOVER_DIM }]}
           >
