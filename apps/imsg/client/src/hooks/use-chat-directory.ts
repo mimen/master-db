@@ -21,7 +21,7 @@ export function useChatDirectory(): ChatSummary[] | null {
 export function useConversation(conversationId: ConversationId | null): ChatSummary | null | undefined {
   const known = useChatDirectory()?.find((chat) => chat.conversationId === conversationId);
   const copyAnswer = useCopyFollow(conversationId && !known ? { ask: "conversation", conversationId } : null);
-  const overlays = useCopyOverlays();
+  const overlays = useCopyOverlays(conversationId !== null && !known);
   const rawCopyRow = copyAnswer?.complete ? (copyAnswer.value as ConvexConversation | null) : undefined;
   const copyRow = useMemo(() => applyCopyOverlayToRow(rawCopyRow, overlays), [rawCopyRow, overlays]);
   const fetched = useQuery(commaApi.getConversation, conversationId && !known ? { conversationId } : "skip");

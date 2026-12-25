@@ -77,9 +77,16 @@ export function getCopyOverlays(): readonly CopyOverlayEntry[] {
   return entries;
 }
 
-/** Subscribes to active in-flight conversation overlays via `useSyncExternalStore` (zero `useEffect`s). */
-export function useCopyOverlays(): readonly CopyOverlayEntry[] {
-  return useSyncExternalStore(subscribeCopyOverlays, getCopyOverlays, getCopyOverlays);
+const NONE: readonly CopyOverlayEntry[] = [];
+const none = () => NONE;
+
+/**
+ * Subscribes to active in-flight conversation overlays via `useSyncExternalStore` (zero `useEffect`s). `needed` is false
+ * for a reader whose row comes from the list, which has them applied: every read, settle and pin would draw it again.
+ */
+export function useCopyOverlays(needed = true): readonly CopyOverlayEntry[] {
+  const read = needed ? getCopyOverlays : none;
+  return useSyncExternalStore(subscribeCopyOverlays, read, read);
 }
 
 /** Applies all active overlays for `row._id` in registration order; returns `row` untouched when none match. */

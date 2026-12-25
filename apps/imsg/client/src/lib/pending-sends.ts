@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { useConvexConnectionState } from "convex/react";
+import { useConnection } from "@/hooks/use-connection";
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
 import type { GenericId } from "convex/values";
 import { EXECUTOR_NAME } from "@shared/executors";
@@ -492,7 +492,7 @@ const EXECUTOR_GONE_MS = 3 * 60_000;
 
 /** `route` is the send's platform and account: its executor's heartbeat is the one a queued send waits on. */
 export function useSendWaiting(queued: boolean, route: { platform: Platform }): boolean {
-  const { isWebSocketConnected } = useConvexConnectionState();
+  const isWebSocketConnected = useConnection((state) => state.isWebSocketConnected);
   const lastSeenAt = useRouteStatus(route)?.lastSeenAt;
   const [slow, setSlow] = useState(false);
   useEffect(() => {

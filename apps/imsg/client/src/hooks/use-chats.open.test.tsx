@@ -193,9 +193,9 @@ if (process.env.COMMA_OPEN_COST_CHILD !== "1") {
   const compared = () => Object.values(sideBySide.readRecord().days).reduce((sum, day) => sum + day.comparisons, 0);
 
   // Lower these with the code. A number that has to go up is a screen that pays for more than what changed.
-  const HERE = { commits: 3, "list changes": 1, workspace: 3, thread: 5, rows: 5, "different rows": 5, "summaries made": 2, withDrafts: 1, withTalk: 1, withAgents: 1, "rows counted": COUNT, saveChatSnapshot: 1 };
-  const IN_ALL = { ...HERE, commits: 10, "summaries made": 32, "list changes": 3, workspace: 6, rows: 85, "different rows": 40, withDrafts: 3, withTalk: 3, withAgents: 3, "rows counted": 3 * COUNT, saveChatSnapshot: 6, thread: 10 };
-  const CORRECTED = { row: { ...HERE, commits: 1, workspace: 1, thread: 1, rows: 40, "different rows": 40 }, thread: 4 };
+  const HERE = { commits: 3, "list changes": 1, workspace: 2, thread: 5, rows: 5, "different rows": 5, "summaries made": 2, withDrafts: 1, withTalk: 1, withAgents: 1, "rows counted": COUNT, saveChatSnapshot: 1 };
+  const IN_ALL = { ...HERE, commits: 9, "summaries made": 32, "list changes": 3, workspace: 4, rows: 85, "different rows": 40, withDrafts: 3, withTalk: 3, withAgents: 3, "rows counted": 3 * COUNT, saveChatSnapshot: 6, thread: 9 };
+  const CORRECTED = { row: { ...HERE, commits: 1, workspace: 1, thread: 1, rows: 40, "different rows": 40 }, thread: 3 };
 
   test("an open and its read", async () => {
     await start();

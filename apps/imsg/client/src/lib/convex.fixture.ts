@@ -141,7 +141,7 @@ function subscribeToConnectionState(callback: () => void): () => void {
 
 export const convexClient = { query: call, mutation, action: call,
   watchQuery: <Ref extends Query>(ref: Ref, args: FunctionArgs<Ref>) => fixtureCommandWatch(() => call(ref, args)),
-  connectionState: () => ({ isWebSocketConnected: online() }),
+  connectionState: () => ({ isWebSocketConnected: online(), hasEverConnected: true, connectionRetries: 0 }),
   subscribeToConnectionState,
 };
 

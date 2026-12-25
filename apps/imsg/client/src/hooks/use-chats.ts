@@ -1,4 +1,5 @@
-import { useConvexConnectionState, usePaginatedQuery, useQuery } from "convex/react";
+import type { ConnectionState } from "convex/browser";
+import { usePaginatedQuery, useQuery } from "convex/react";
 import { createElement, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Platform } from "react-native";
 import { bridgeSnapshot, getSealedChatSnapshot, saveChatSnapshot, subscribeSealedChatSnapshot } from "@/lib/chat-snapshot";
@@ -16,6 +17,7 @@ import { signIn } from "@/lib/sign-in";
 import { computeCounts, matchesFilters } from "@shared/chat-state";
 import type { ChatSummary, StateCounts, StateFilter, TypeFilter } from "@shared/types";
 import { ChatDirectoryContext, useChatDirectory } from "./use-chat-directory";
+import { useConnection } from "./use-connection";
 
 interface UseChatsResult {
   chats: ChatSummary[];
@@ -40,7 +42,7 @@ const CONVERSATIONS_QUESTION: Question = { ask: "conversations" };
 export function useConvexChats(): { chats: ChatSummary[] | null } {
   const copyAnswer = useCopyFollow(CONVERSATIONS_QUESTION);
   const overlays = useCopyOverlays();
-  const connection = useConvexConnectionState();
+  const caughtUp = useConnection(isCaughtUp);
   const browserOnline = useBrowserOnline();
 
   // A new message re-runs the page holding its conversation, and the busiest conversations sit
@@ -71,7 +73,7 @@ export function useConvexChats(): { chats: ChatSummary[] | null } {
     conversationIds: copyRows.map((row) => row._id),
     copyValue: copyRows,
     liveValue: results,
-    ready: isCaughtUp(connection) && browserOnline,
+    ready: caughtUp && browserOnline,
   }));
   useShowsCopy(useCopy);
 
@@ -85,6 +87,8 @@ export function useConvexChats(): { chats: ChatSummary[] | null } {
   if (useCopy && copyChats) return { chats: copyChats };
   return { chats: status === "LoadingFirstPage" ? snapshot : bridged };
 }
+
+const hasTried = (state: ConnectionState) => state.hasEverConnected || state.connectionRetries > 0;
 
 /**
  * Owns the app's one listConversations subscription. Each paginated query carries its own id,
@@ -122,14 +126,13 @@ export function useChats(state: StateFilter, type: TypeFilter, freezeMembership 
   const refresh = useCallback(() => undefined, []);
   // Convex reconnects on its own; this only surfaces the outage it is already riding out, until
   // the list has caught up. The browser notices a lost network first.
-  const connection = useConvexConnectionState();
+  const old = useOldOnScreen();
+  const away = useConnection((state) => (old || hasTried(state)) && !isCaughtUp(state));
   const browserOnline = useBrowserOnline();
   // Without a network the device copy still fills the screen, so a start on a plane says so too, and so does one on
   // Wi-Fi that reaches nothing, once a first try to connect has failed.
-  const tried = connection.hasEverConnected || connection.connectionRetries > 0;
   const unreachable = useSyncExternalStore(signIn.subscribe, () => signIn.state() === "unreachable", () => false);
-  const old = useOldOnScreen();
-  const offline = !browserOnline || unreachable || ((tried || old) && !isCaughtUp(connection));
+  const offline = !browserOnline || unreachable || away;
   const error = offline ? "offline" : old ? "behind" : null;
 
   // Passive review lenses (Unread, Settled) freeze membership so an item does
