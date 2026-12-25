@@ -1,14 +1,34 @@
 const http = require("node:http");
 const https = require("node:https");
 
+function parseOriginFormUrl(url) {
+  const raw = url ?? "/";
+  if (typeof raw !== "string" || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw, "http://localhost");
+    return parsed.origin === "http://localhost" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function shouldProxy(url) {
-  const pathname = new URL(url ?? "/", "http://localhost").pathname;
+  const parsed = parseOriginFormUrl(url);
+  if (!parsed) return false;
+  const pathname = parsed.pathname;
   return ["/api/health", "/api/convex-token", "/api/deploy/status", "/api/desktop-release", "/api/desktop-version"].includes(pathname)
     || /^\/api\/desktop-release\/artifact\/[^/]+$/.test(pathname);
 }
 
-function proxyRequest(request, response, upstreamUrl) {
-  const target = new URL(request.url ?? "/", upstreamUrl);
+function proxyRequest(request, response, upstreamUrl, parsedRequestUrl) {
+  const target = new URL(`${parsedRequestUrl.pathname}${parsedRequestUrl.search}`, upstreamUrl.origin);
+  if (target.origin !== upstreamUrl.origin) {
+    response.writeHead(400, { "content-type": "application/json; charset=utf-8" });
+    response.end(JSON.stringify({ error: "Bad request" }));
+    return;
+  }
   const transport = target.protocol === "https:" ? https : http;
   const headers = { ...request.headers, host: target.host, "x-comma-preview": "production-proxy" };
   const upstream = transport.request(target, {
@@ -45,11 +65,17 @@ function createDevRealDataMiddleware(next, upstreamUrl) {
     throw new Error("IMSG_DEV_UPSTREAM_URL must be an absolute HTTP(S) URL");
   }
   return (request, response, nextCallback) => {
-    if ((request.method === "GET" || request.method === "HEAD") && shouldProxy(request.url)) {
-      proxyRequest(request, response, parsed);
+    const parsedRequestUrl = parseOriginFormUrl(request.url);
+    if (!parsedRequestUrl) {
+      response.writeHead(400, { "content-type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: "Bad request" }));
       return;
     }
-    const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+    if ((request.method === "GET" || request.method === "HEAD") && shouldProxy(request.url)) {
+      proxyRequest(request, response, parsed, parsedRequestUrl);
+      return;
+    }
+    const pathname = parsedRequestUrl.pathname;
     if (pathname === "/api" || pathname.startsWith("/api/")) {
       response.writeHead(404, { "content-type": "application/json; charset=utf-8" });
       response.end(JSON.stringify({ error: "Not found" }));

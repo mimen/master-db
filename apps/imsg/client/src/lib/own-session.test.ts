@@ -75,3 +75,86 @@ test("a Mini that can't mint leaves the stored session alone", async () => {
   await h.session.keepFresh();
   expect(h.stored()).toBeNull();
 });
+
+test("concurrent renew calls share one refresh instead of replaying a single-use token", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let count = 0;
+  const h = harness({
+    refresh: async (refreshToken) => {
+      h.refreshes.push(refreshToken);
+      await gate;
+      count++;
+      return { token: `renewed-${count}`, refreshToken: `r-next-${count}` };
+    },
+  });
+  await h.session.keepFresh();
+
+  const first = h.session.renew();
+  const second = h.session.renew();
+  release();
+  expect(await Promise.all([first, second])).toEqual(["renewed-1", "renewed-1"]);
+  expect(h.refreshes).toEqual(["r1"]);
+  expect(h.stored()?.refreshToken).toBe("r-next-1");
+});
+
+test("cross-tab lock serialises rotations so two tabs never replay the same refresh token", async () => {
+  const items = new Map<string, string>();
+  let clock = 100 * DAY;
+  const seen = new Set<string>();
+  const refreshes: string[] = [];
+  let n = 0;
+  let lockTail: Promise<unknown> = Promise.resolve();
+  const sharedLock = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = lockTail.then(fn, fn);
+    lockTail = next.catch(() => {});
+    return next;
+  };
+  const sharedDeps: OwnSessionDeps = {
+    storage: {
+      getItem: async (key) => items.get(key) ?? null,
+      setItem: async (key, value) => { items.set(key, value); },
+      removeItem: async (key) => { items.delete(key); },
+    },
+    mint: async () => { n++; return { token: `minted-${n}`, refreshToken: `r${n}` }; },
+    refresh: async (refreshToken) => {
+      refreshes.push(refreshToken);
+      if (seen.has(refreshToken)) return null; // Convex revokes on replay
+      seen.add(refreshToken);
+      await Promise.resolve();
+      n++;
+      return { token: `renewed-${n}`, refreshToken: `r${n}` };
+    },
+    now: () => clock,
+    lock: sharedLock,
+  };
+  const tabA = createOwnSession(sharedDeps);
+  const tabB = createOwnSession(sharedDeps);
+  await tabA.keepFresh();
+
+  const [a, b] = await Promise.all([tabA.renew(), tabB.renew()]);
+  expect(a).toBe("renewed-2");
+  expect(b).toBe("renewed-3");
+  expect(refreshes).toEqual(["r1", "r2"]);
+});
+
+test("a slow mint never blocks renew, and two racing mints do not overwrite a fresher session", async () => {
+  let releaseMint!: () => void;
+  const mintGate = new Promise<void>((r) => { releaseMint = r; });
+  let mintCalls = 0;
+  const h = harness({
+    mint: async () => {
+      mintCalls++;
+      if (mintCalls === 2) await mintGate;
+      return { token: `minted-${mintCalls}`, refreshToken: `m${mintCalls}` };
+    },
+  });
+  await h.session.keepFresh();
+  h.advance(8 * DAY);
+
+  const slowKeepFresh = h.session.keepFresh();
+  expect(await h.session.renew()).toBe("renewed-1");
+  releaseMint();
+  await slowKeepFresh;
+  expect(h.stored()?.refreshToken).toBe("m2");
+});

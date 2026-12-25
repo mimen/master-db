@@ -2,6 +2,7 @@ import { ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
 import type { Hono } from "hono";
 
+import { CONVEX_TOKEN_CALLER_HEADER } from "../shared/convex-token-request";
 import type { Config } from "./config";
 
 // Declared locally: importing @convex-dev/auth/server pulls its DOM-flavoured
@@ -20,6 +21,39 @@ export type ConvexAuthClient = {
 
 const signIn: SignInAction = makeFunctionReference("auth:signIn");
 const REFRESH_MARGIN_MS = 10 * 60 * 1000;
+const TAILNET_HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/;
+
+function extractHostname(hostValue: string): string | null {
+  const trimmed = hostValue.trim().toLowerCase();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  if (trimmed.startsWith("[")) {
+    const close = trimmed.indexOf("]");
+    if (close < 0) return null;
+    const rest = trimmed.slice(close + 1);
+    if (rest && !/^:\d+$/.test(rest)) return null;
+    return trimmed.slice(1, close);
+  }
+  const colon = trimmed.indexOf(":");
+  if (colon >= 0) {
+    if (!/^:\d+$/.test(trimmed.slice(colon))) return null;
+    return trimmed.slice(0, colon);
+  }
+  return trimmed;
+}
+
+/**
+ * The request came to loopback or Tailscale Serve (*.ts.net) by name, which a rebound DNS name does not, and its caller
+ * meant to ask: Comma's own page, which the browser marks same-origin, or a caller that names itself. A redirect can do
+ * neither. Tailscale's login header is no proof of that, because it says whose machine asked, and the Mini is signed in too.
+ */
+export function isAllowedTokenRequest({ headers, url }: Pick<Request, "headers" | "url">): boolean {
+  const site = headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (site === "cross-site") return false;
+  if (site !== "same-origin" && !headers.get(CONVEX_TOKEN_CALLER_HEADER)?.trim()) return false;
+  const hostname = extractHostname(headers.get("host") ?? new URL(url).host);
+  if (!hostname) return false;
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || TAILNET_HOST.test(hostname);
+}
 
 function tokenExpiry(token: string): number {
   const payload = token.split(".")[1];
@@ -52,6 +86,9 @@ export function registerConvexTokenRoute(
 
   app.get("/api/convex-token", async (c) => {
     c.header("Cache-Control", "no-store");
+    if (!isAllowedTokenRequest(c.req.raw)) {
+      return c.json({ error: "Forbidden" }, 403);
+    }
     const secret = config.commaBridgeSecret;
     if (!config.convexCloudUrl || !secret || !client) {
       return c.json({ error: "Convex session unavailable" }, 503);

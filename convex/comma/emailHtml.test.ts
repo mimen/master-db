@@ -84,6 +84,24 @@ describe("cleanEmailHtml", () => {
     expect(html).not.toMatch(/<script|alert\(|image-set|track\.test/i);
     expect(html).toContain("<p>Safe</p>");
   });
+
+  test("CSS hex escapes, unclosed url()/image-set(), and comment-split tracking pixels are neutralized", () => {
+    const { html, blockedImages } = cleanEmailHtml(
+      `<style>@\\69mport "https://evil.test/x.css"; .b{background:\\75rl(https://track.test/a.gif)}</style>` +
+      `<style>\\3c /style><script>alert(1)</script></style>` +
+      `<div style="background-image: url(https://track.test/unclosed.gif"></div>` +
+      `<div style="background-image: \\69mage-set('https://track.test/set.gif' 1x"></div>` +
+      `<img src="https://track.test/p1.gif" style="width:/*c*/1px;height:/*c*/1px">` +
+      `<img src="https://track.test/p2.gif" style="display:/*c*/none">` +
+      `<img src="https://track.test/p3.gif" style="w\\69 dth:1px">` +
+      `<p>Clean</p>`,
+    );
+    expect(html).not.toContain("evil.test");
+    expect(html).not.toContain("track.test");
+    expect(html).not.toMatch(/<script|alert\(/i);
+    expect(blockedImages).toBe(0);
+    expect(html).toContain("<p>Clean</p>");
+  });
 });
 
 describe("htmlToText", () => {

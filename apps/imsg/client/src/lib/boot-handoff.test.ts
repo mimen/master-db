@@ -63,18 +63,18 @@ test("the Convex client connects on a boot socket that opened before it was take
 
 test("the boot script opens the Convex socket and requests the token before the bundle runs", () => {
   const sockets: string[] = [];
-  const fetched: Array<{ url: string; signal?: AbortSignal | null }> = [];
+  const fetched: Array<{ url: string; signal?: AbortSignal | null; named: boolean }> = [];
   const window: { __commaBoot?: BootHandoff } = {};
   new Function("window", "WebSocket", "fetch", bootScript(URL))(
     window,
     class { constructor(url: string) { sockets.push(url); } },
     (url: string, init?: RequestInit) => {
-      fetched.push({ url, signal: init?.signal });
+      fetched.push({ url, signal: init?.signal, named: new Headers(init?.headers).has("X-Comma-Client") });
       return Promise.reject(new Error("offline"));
     },
   );
   expect(sockets).toEqual([URL]);
-  expect(fetched.map((f) => f.url)).toEqual(["/api/convex-token"]);
+  expect(fetched.map((f) => [f.url, f.named])).toEqual([["/api/convex-token", true]]);
   expect(fetched[0]?.signal).toBeInstanceOf(AbortSignal);
   expect(window.__commaBoot?.socket).toBeDefined();
   expect(window.__commaBoot?.token).toBeInstanceOf(Promise);

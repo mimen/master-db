@@ -102,6 +102,8 @@ and what a message sends), `tool-summaries.ts`, `context.ts`, `tools.ts`, `attac
   fetches a Convex session from the Mini's `GET /api/convex-token`, which the Mini mints with the
   `tailnet` credentials provider and the bridge secret. Port 8447 is tailnet-only, so tailnet
   membership is the login; Convex's `authed*` guards still reject callers from the open internet.
+  The route answers Comma's own page or a caller that sends `X-Comma-Client`, so a program on the Mini that follows a
+  redirect to it gets nothing. Scripts outside this repo send the header too.
   Each device also holds its own session ([own-session.ts](client/src/lib/own-session.ts)), minted
   weekly by `GET /api/convex-token?session=1` and renewed against Convex directly, so an open client
   stays signed in while the Mini is down. Never share one refresh token between holders: Convex Auth

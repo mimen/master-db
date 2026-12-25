@@ -1,3 +1,5 @@
+import { CONVEX_TOKEN_HEADERS } from "@shared/convex-token-request";
+
 import { takeBootToken } from "./boot-handoff";
 import type { OwnSession } from "./own-session";
 
@@ -64,7 +66,7 @@ function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 function fetchWithTimeout(fetcher: typeof fetch, url: string): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MINI_TIMEOUT_MS);
-  return fetcher(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+  return fetcher(url, { signal: controller.signal, headers: CONVEX_TOKEN_HEADERS }).finally(() => clearTimeout(timer));
 }
 
 async function readToken(request: Promise<Response>): Promise<string | null> {

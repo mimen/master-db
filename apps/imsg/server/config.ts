@@ -89,6 +89,17 @@ export function loadConfig(): Config {
   };
 }
 
+/**
+ * Scratch branch previews share the Mini's `.env` so `/api/convex-token` works,
+ * but they must never start live outbox/chat.db/identity background workers
+ * against production Convex alongside the main server.
+ */
+export function shouldRunBackgroundServices(env: Record<string, string | undefined>): boolean {
+  if (env.COMMA_DISABLE_BACKGROUND_SERVICES === "1") return false;
+  if (env.COMMA_BRANCH_MANIFEST_PATH?.trim()) return false;
+  return true;
+}
+
 /** The AI process's model and Whisper settings; neither needs BlueBubbles. */
 export function loadAiSettings(env: Record<string, string | undefined>, gatewayKey: string): { ai: AiConfig; whisper: WhisperConfig } {
   return {

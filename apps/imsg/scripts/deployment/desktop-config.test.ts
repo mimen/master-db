@@ -11,6 +11,8 @@ const identity = deriveBranchIdentity({
 describe("Comma Dev Tauri config", () => {
   test("overrides every production-visible identity and URL", () => {
     const config = tauriConfig(identity, "https://mini.example:9001", "/tmp/icons");
+    const { app } = config as { app: { security: { capabilities: [string, { permissions: string[] }] } } };
+    expect(app.security.capabilities[1].permissions).not.toContain("opener:default");
     expect(config).toMatchObject({
       productName: "Comma Dev — feat-preview · f4a777",
       identifier: identity.bundleId,
@@ -32,7 +34,9 @@ describe("Comma Dev Tauri config", () => {
               permissions: expect.arrayContaining([
                 "core:default",
                 "core:window:allow-start-dragging",
-                "opener:default",
+                "core:window:allow-set-badge-count",
+                "opener:allow-open-url",
+                "opener:allow-default-urls",
               ]),
             },
           ],

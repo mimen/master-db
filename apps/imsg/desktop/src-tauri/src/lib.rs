@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use tauri::menu::{AboutMetadata, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_opener::OpenerExt;
 
 const SOURCE_SHA: &str = env!("COMMA_SOURCE_SHA");
 static ACTIVATION_STARTED: AtomicBool = AtomicBool::new(false);
@@ -261,6 +262,36 @@ fn should_close_window_directly(url: Option<&tauri::Url>, target_origin: Option<
     }
 }
 
+fn is_allowed_external_scheme(scheme: &str) -> bool {
+    matches!(scheme, "http" | "https" | "mailto" | "tel" | "facetime" | "facetime-audio")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum NavigationDecision {
+    Allow,
+    OpenExternal,
+    Deny,
+}
+
+fn navigation_decision(url: &tauri::Url, target_origin: Option<&str>) -> NavigationDecision {
+    if matches!(url.as_str(), "about:blank" | "about:srcdoc")
+        || matches!(url.scheme(), "blob" | "tauri")
+        || url.scheme() == reach::SCHEME
+    {
+        return NavigationDecision::Allow;
+    }
+    if target_origin.is_some_and(|origin| reach::matches_origin(url.as_str(), origin)) {
+        return NavigationDecision::Allow;
+    }
+    if target_origin.is_none() && matches!(url.host_str(), Some("tauri.localhost")) {
+        return NavigationDecision::Allow;
+    }
+    if matches!(url.scheme(), "mailto" | "tel" | "facetime" | "facetime-audio") {
+        return NavigationDecision::OpenExternal;
+    }
+    NavigationDecision::Deny
+}
+
 /// The Mini URL the window loads, when the app is a remote shell rather than bundled assets.
 fn remote_app_url(config: &tauri::Config) -> Option<tauri::Url> {
     #[cfg(dev)]
@@ -387,10 +418,27 @@ pub fn run() {
             }
             // Start the WKWebView and its direct load before building Cocoa menus so
             // WebContent boots in parallel with menu setup and never waits on a Mini health check.
+            let nav_target_origin = target.as_ref().map(reach::origin_prefix);
+            let nav_handle = app.handle().clone();
+            let new_window_handle = app.handle().clone();
             let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
                 .initialization_script(
                     "Object.defineProperty(window,'__IMSG_NATIVE_SHELL__',{value:true,enumerable:true});",
                 )
+                .on_navigation(move |url| match navigation_decision(url, nav_target_origin.as_deref()) {
+                    NavigationDecision::Allow => true,
+                    NavigationDecision::OpenExternal => {
+                        let _ = nav_handle.opener().open_url(url.as_str(), None::<&str>);
+                        false
+                    }
+                    NavigationDecision::Deny => false,
+                })
+                .on_new_window(move |url, _features| {
+                    if is_allowed_external_scheme(url.scheme()) {
+                        let _ = new_window_handle.opener().open_url(url.as_str(), None::<&str>);
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                })
                 .build()?;
             if let Some(ref url) = target {
                 reach::install_offline_fallback(&window, url);
@@ -427,8 +475,9 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_full_lowercase_sha, production_identity_allowed, should_close_window_directly,
-        valid_staged_sha, DesktopShellIdentity, PRODUCTION_BUNDLE_ID,
+        is_allowed_external_scheme, is_full_lowercase_sha, navigation_decision,
+        production_identity_allowed, should_close_window_directly, valid_staged_sha,
+        DesktopShellIdentity, NavigationDecision, PRODUCTION_BUNDLE_ID,
     };
     use std::path::Path;
     use tauri::Url;
@@ -497,5 +546,46 @@ mod tests {
         assert!(should_close_window_directly(Some(&offline), origin));
         assert!(should_close_window_directly(Some(&external), origin));
         assert!(!should_close_window_directly(Some(&app_page), origin));
+    }
+
+    #[test]
+    fn external_new_window_allowlist_blocks_unsafe_schemes() {
+        for allowed in ["http", "https", "mailto", "tel", "facetime", "facetime-audio"] {
+            assert!(is_allowed_external_scheme(allowed));
+        }
+        for blocked in ["file", "javascript", "data", "smb", "comma-offline", "blob"] {
+            assert!(!is_allowed_external_scheme(blocked));
+        }
+    }
+
+    #[test]
+    fn navigation_policy_confines_webview_to_origin_and_safe_subframes() {
+        let origin = Some("https://mini.example:8447");
+        for allowed in [
+            "https://mini.example:8447/",
+            "https://mini.example:8447/chat/123",
+            "comma-offline://localhost/",
+            "about:blank",
+            "about:srcdoc",
+            "blob:https://mini.example:8447/uuid",
+        ] {
+            let url = Url::parse(allowed).unwrap();
+            assert_eq!(navigation_decision(&url, origin), NavigationDecision::Allow, "{allowed}");
+        }
+        for open_external in ["mailto:alex@example.com", "tel:+15550001111", "facetime://+15550001111"] {
+            let url = Url::parse(open_external).unwrap();
+            assert_eq!(navigation_decision(&url, origin), NavigationDecision::OpenExternal, "{open_external}");
+        }
+        for denied in [
+            "https://evil.example/",
+            "https://mini.example:8448/",
+            "https://mini.example.evil.com/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+        ] {
+            let url = Url::parse(denied).unwrap();
+            assert_eq!(navigation_decision(&url, origin), NavigationDecision::Deny, "{denied}");
+        }
     }
 }

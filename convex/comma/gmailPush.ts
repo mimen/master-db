@@ -21,15 +21,23 @@ const CLOCK_SKEW_S = 60;
 type Jwk = JsonWebKey & { kid: string };
 let certs: { keys: Jwk[]; fetchedAt: number } | null = null;
 const CERTS_TTL_MS = 60 * 60_000;
+const CERTS_REFRESH_COOLDOWN_MS = 60_000;
+
+export function resetGoogleCertsCache(): void {
+  certs = null;
+}
 
 async function googleKey(kid: string): Promise<Jwk | undefined> {
-  const fresh = certs && Date.now() - certs.fetchedAt < CERTS_TTL_MS ? certs : null;
+  const now = Date.now();
+  const age = certs ? now - certs.fetchedAt : Infinity;
+  const fresh = certs && age >= 0 && age < CERTS_TTL_MS ? certs : null;
   const cached = fresh?.keys.find((key) => key.kid === kid);
   if (cached) return cached;
-  // A kid not in the cache may be a key Google rotated in since; read the keys again once.
+  // A kid not in the cache may be a key Google rotated in since; refresh at most once per cooldown window.
+  if (certs && age >= 0 && age < CERTS_REFRESH_COOLDOWN_MS) return undefined;
   const response = await fetch(GOOGLE_CERTS);
   if (!response.ok) return undefined;
-  certs = { keys: ((await response.json()) as { keys: Jwk[] }).keys, fetchedAt: Date.now() };
+  certs = { keys: ((await response.json()) as { keys: Jwk[] }).keys, fetchedAt: now };
   return certs.keys.find((key) => key.kid === kid);
 }
 
@@ -38,13 +46,17 @@ const json = (text: string): Record<string, unknown> => JSON.parse(new TextDecod
 
 /** The token's claims when Google signed it for this audience and service account, else null. */
 export async function verifyGoogleOidc(token: string, expected: { audience: string; email: string }, nowSeconds: number): Promise<Record<string, unknown> | null> {
-  const [header, payload, signature] = token.split(".");
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [header, payload, signature] = parts;
   if (!header || !payload || !signature) return null;
   let head: Record<string, unknown>;
   let claims: Record<string, unknown>;
+  let signatureBytes: Uint8Array<ArrayBuffer>;
   try {
     head = json(header);
     claims = json(payload);
+    signatureBytes = fromBase64url(signature);
   } catch {
     return null;
   }
@@ -52,7 +64,7 @@ export async function verifyGoogleOidc(token: string, expected: { audience: stri
   const jwk = await googleKey(head.kid);
   if (!jwk) return null;
   const key = await crypto.subtle.importKey("jwk", { ...jwk, alg: "RS256", ext: true }, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
-  const signed = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, fromBase64url(signature), new TextEncoder().encode(`${header}.${payload}`));
+  const signed = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signatureBytes, new TextEncoder().encode(`${header}.${payload}`));
   if (!signed) return null;
   const exp = typeof claims.exp === "number" ? claims.exp : 0;
   const iat = typeof claims.iat === "number" ? claims.iat : Infinity;

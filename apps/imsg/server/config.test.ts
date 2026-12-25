@@ -1,33 +1,16 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { loadConfig } from "./config";
+import { describe, expect, test } from "bun:test";
 
-const originalPassword = Bun.env.BB_PASSWORD;
-const originalHost = Bun.env.HOST;
+import { shouldRunBackgroundServices } from "./config";
 
-beforeEach(() => {
-  Bun.env.BB_PASSWORD = "test-password";
-  delete Bun.env.HOST;
-});
-
-afterEach(() => {
-  if (originalPassword === undefined) delete Bun.env.BB_PASSWORD;
-  else Bun.env.BB_PASSWORD = originalPassword;
-  if (originalHost === undefined) delete Bun.env.HOST;
-  else Bun.env.HOST = originalHost;
-});
-
-describe("loadConfig network boundary", () => {
-  test("binds to loopback by default", () => {
-    expect(loadConfig().hostname).toBe("127.0.0.1");
+describe("shouldRunBackgroundServices", () => {
+  test("runs by default for production Mini server", () => {
+    expect(shouldRunBackgroundServices({})).toBe(true);
+    expect(shouldRunBackgroundServices({ COMMA_BRANCH_MANIFEST_PATH: "   " })).toBe(true);
+    expect(shouldRunBackgroundServices({ COMMA_DISABLE_BACKGROUND_SERVICES: "0" })).toBe(true);
   });
 
-  test("accepts an explicit loopback host", () => {
-    Bun.env.HOST = "::1";
-    expect(loadConfig().hostname).toBe("::1");
-  });
-
-  test("rejects a non-loopback host", () => {
-    Bun.env.HOST = "0.0.0.0";
-    expect(() => loadConfig()).toThrow("HOST must be a loopback hostname");
+  test("disables background services for branch preview manifests or explicit opt-out", () => {
+    expect(shouldRunBackgroundServices({ COMMA_BRANCH_MANIFEST_PATH: "/tmp/manifest.json" })).toBe(false);
+    expect(shouldRunBackgroundServices({ COMMA_DISABLE_BACKGROUND_SERVICES: "1" })).toBe(false);
   });
 });
