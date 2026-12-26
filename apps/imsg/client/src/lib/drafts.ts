@@ -9,6 +9,7 @@ import type { ConversationId } from "@shared/types";
 const memory = new Map<ConversationId, string>();
 const confirmed = new Map<ConversationId, string>();
 let hydration: Promise<void> | undefined;
+let open = false;
 const touched = new Set<ConversationId>();
 const listeners = new Set<(conversationId: ConversationId, text: string) => void>();
 // v1 was keyed by chat GUID; v2 entries are plain strings (legacy) or `{ text, confirmed? }`.
@@ -44,7 +45,18 @@ export function hydrateDrafts(): Promise<void> {
     } catch {
       // Storage unavailable, drafts remain in memory this session.
     }
+    open = true;
   })();
+}
+
+/** Whether the stored drafts have been read. Until then `getDraft` knows only what this page wrote. */
+export function draftsOpen(): boolean {
+  return open;
+}
+
+/** The draft as it was stored, or nothing once this page has changed it. */
+export function storedDraft(conversationId: ConversationId): string {
+  return touched.has(conversationId) ? "" : getDraft(conversationId);
 }
 
 export function getDraft(conversationId: ConversationId): string {
