@@ -9,11 +9,11 @@ describe("deploy verification entrypoint", () => {
     await expect(import("./deploy-verify")).resolves.toBeDefined();
   });
 
-  test("default expected visual text matches a current sidebar view label", () => {
+  test("default expected visual text matches the default landing view label", () => {
     const source = readFileSync(join(import.meta.dir, "../client/src/lib/inbox-model.ts"), "utf8");
     const viewsBlock = source.match(/export const VIEWS:[\s\S]*?=\s*\[([\s\S]*?)\];/)?.[1] ?? "";
     const labels = [...viewsBlock.matchAll(/label:\s*"([^"]+)"/g)].map((match) => match[1]!);
     expect(labels.length).toBeGreaterThan(0);
-    expect(labels).toContain(DEFAULT_EXPECTED_VISUAL_TEXT);
+    expect(labels[0]).toBe(DEFAULT_EXPECTED_VISUAL_TEXT);
   });
 });
