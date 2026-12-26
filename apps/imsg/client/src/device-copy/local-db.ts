@@ -58,7 +58,7 @@ function comparator(fields: readonly string[]) {
   };
 }
 
-const keyOf = (values: readonly unknown[]) => JSON.stringify(values.map((value) => value === undefined ? ["u"] : value));
+export const keyOf = (values: readonly unknown[]) => JSON.stringify(values.map((value) => value === undefined ? ["u"] : value));
 
 /** Rows of one table, with the lookups that have been asked for so far kept up to date. */
 export class Table {

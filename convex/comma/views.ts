@@ -168,8 +168,8 @@ async function listed(read: ListReader, conversation: CommaConversationDoc): Pro
   return flags.unresponded || flags.unread || flags.pinned;
 }
 
-/** The Messages list, newest first. */
-export async function conversationsPage(ctx: QueryCtx, paginationOpts: PaginationOptions) {
+/** The conversations of the Messages list, newest first, before anything is read for their lines. */
+export async function conversationsListed(ctx: QueryCtx, paginationOpts: PaginationOptions, read = listReader(ctx)) {
   const result = await ctx.db
     .query("comma_conversations")
     .withIndex("by_unlisted_lastMessageAt", (q) => q.eq("unlisted", undefined))
@@ -177,24 +177,31 @@ export async function conversationsPage(ctx: QueryCtx, paginationOpts: Paginatio
     // Email threads list in the Mail workspace, not in Messages. The index skips them once the unlisted backfill has run.
     .filter((q) => q.and(q.neq(q.field("lastMessage"), undefined), q.neq(q.field("kind"), "emailThread")))
     .paginate(paginationOpts);
-  const read = listReader(ctx);
-  const shown = (await Promise.all(result.page.map(async (conversation) => (await listed(read, conversation) ? conversation : null))))
-    .filter((conversation) => conversation !== null);
-  return {
-    ...result,
-    page: await Promise.all(shown.map((conversation) => withConversationState(ctx, conversation, read))),
-  };
+  const shown = await Promise.all(result.page.map(async (conversation) => (await listed(read, conversation) ? conversation : null)));
+  return { ...result, page: shown.filter((conversation) => conversation !== null) };
 }
 
-/** Email threads in the inbox, newest first. */
-export async function emailThreadsPage(ctx: QueryCtx, paginationOpts: PaginationOptions) {
-  const result = await ctx.db
+/** The Messages list, newest first. */
+export async function conversationsPage(ctx: QueryCtx, paginationOpts: PaginationOptions) {
+  const read = listReader(ctx);
+  const result = await conversationsListed(ctx, paginationOpts, read);
+  return { ...result, page: await Promise.all(result.page.map((conversation) => withConversationState(ctx, conversation, read))) };
+}
+
+/** The email threads in the inbox, newest first, before anything is read for their lines. */
+export async function emailThreadsListed(ctx: QueryCtx, paginationOpts: PaginationOptions) {
+  return await ctx.db
     .query("comma_conversations")
     .withIndex("by_gmailInbox_lastMessageAt", (q) => q.eq("gmail.inInbox", true))
     .order("desc")
     .filter((q) => q.neq(q.field("lastMessage"), undefined))
     .paginate(paginationOpts);
+}
+
+/** Email threads in the inbox, newest first. */
+export async function emailThreadsPage(ctx: QueryCtx, paginationOpts: PaginationOptions) {
   const read = listReader(ctx);
+  const result = await emailThreadsListed(ctx, paginationOpts);
   return { ...result, page: await Promise.all(result.page.map((conversation) => withConversationState(ctx, conversation, read))) };
 }
 

@@ -8,6 +8,8 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createDeviceCopy } from "../../apps/imsg/client/src/device-copy";
+import { Lines } from "../../apps/imsg/client/src/device-copy/lines";
+import { Table } from "../../apps/imsg/client/src/device-copy/local-db";
 import type { DeviceCopy, DeviceServer, DeviceStorage, Question, StoredWrite } from "../../apps/imsg/client/src/device-copy/port";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -159,6 +161,37 @@ function disk() {
   return { data, open };
 }
 
+function frozen<Value>(value: Value): Value {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    Object.values(value).forEach(frozen);
+  }
+  return value;
+}
+
+/**
+ * Every time a list uses a line it remembered, makes that line from nothing as well, and says which differ. Nobody may
+ * change a remembered line either, so all of them are frozen.
+ */
+function checkedLines() {
+  const wrong: string[] = [];
+  const checks: Promise<void>[] = [];
+  let used = 0;
+  const real = Lines.prototype.get;
+  const spy = vi.spyOn(Lines.prototype, "get").mockImplementation(function (this: Lines, id, source, make) {
+    const had = this.has(id);
+    const line = real.call(this, id, source, make).then(frozen) as ReturnType<typeof make>;
+    if (had) checks.push(Promise.all([line, make(source)]).then(([kept, made]) => {
+      // Forgotten meanwhile: a change landed, and the list that asked is not used.
+      if (!this.has(id)) return;
+      used++;
+      if (textOf(kept) !== textOf(made)) wrong.push(`${id}: ${textOf(kept)} is now ${textOf(made)}`);
+    }, () => {}));
+    return line;
+  });
+  return { settle: async () => { while (checks.length) await Promise.all(checks.splice(0)); return { wrong, used }; }, stop: () => spy.mockRestore() };
+}
+
 const plain = { seal: async (bytes: Uint8Array) => bytes, open: async (bytes: Uint8Array) => bytes };
 /** Waits are cut short: a test's ten seconds pass in a few milliseconds. */
 const after = (ms: number, run: () => void) => { const timer = realTimeout(run, ms / 500); return () => clearTimeout(timer); };
@@ -280,6 +313,22 @@ function life({ t, me }: World, random: () => number) {
     async unsettle() { if (chats.length) await me.mutation(api.comma.triage.unsettle, { conversationId: pick(chats).id }).catch(() => undefined); },
     async pin() { if (chats.length) await me.mutation(api.comma.triage.setPinned, { conversationId: pick(chats).id, pinned: random() < 0.5 }).catch(() => undefined); },
     async unread() { if (chats.length) await me.mutation(api.comma.triage.markUnread, { conversationId: pick(chats).id }).catch(() => undefined); },
+    /** What Milad keeps of a person or a group. */
+    async crm() {
+      if (!chats.length) return;
+      const chat = pick(chats);
+      const tag = pick(["vip", "venue"]);
+      const people = await t.run(async (ctx) => (await ctx.db.query("people").collect()).filter((row) => !row.merged_into).map((row) => row._id));
+      const personId = people.length ? pick(people) : null;
+      const what = random();
+      if (chat.group) {
+        if (what < 0.6) await me.mutation(api.identity.crm.setChatFavorite, { conversationId: chat.id, is_favorite: random() < 0.6 } as never).catch(() => undefined);
+        else await me.mutation(random() < 0.6 ? api.identity.crm.addChatTag : api.identity.crm.removeChatTag, { conversationId: chat.id, tag } as never).catch(() => undefined);
+      } else if (personId) {
+        if (what < 0.6) await me.mutation(api.identity.crm.setFavorite, { personId, is_favorite: random() < 0.6 });
+        else await me.mutation(random() < 0.6 ? api.identity.crm.addTag : api.identity.crm.removeTag, { personId, tag });
+      }
+    },
     /** Two one-to-one chats turn out to be one person's. */
     async merge() {
       const singles = chats.filter((chat) => !chat.group);
@@ -333,7 +382,7 @@ function life({ t, me }: World, random: () => number) {
     },
   };
   const names = Object.keys(does) as (keyof typeof does)[];
-  const weights: Partial<Record<keyof typeof does, number>> = { message: 6, react: 3, edit: 2, mail: 2, slack: 4 };
+  const weights: Partial<Record<keyof typeof does, number>> = { message: 6, react: 3, edit: 2, mail: 2, slack: 4, crm: 3 };
   const bag = names.flatMap((name) => Array.from({ length: weights[name] ?? 1 }, () => name));
   const done: Partial<Record<keyof typeof does, number>> = {};
   return { done, chats, sent, does, moved: () => moves, step: async () => { const name = pick(bag); done[name] = (done[name] ?? 0) + 1; await does[name](); } };
@@ -370,12 +419,16 @@ const FIRST_SEED = Number(process.env.COPY_SEED ?? 1);
 describe("the device copy ends where the server is", () => {
   test(`${HISTORIES} random histories, with the connection, the disk and the app failing`, async () => {
     const done: Record<string, number> = {};
+    const lines = checkedLines();
+    let used = 0;
     for (let seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
       const random = rng(seed);
       const w = world(random);
-      const { step, done: did, chats, moved } = life(w, random);
+      const { step, done: did, does, chats, moved } = life(w, random);
       for (let i = 0; i < 6; i++) await step();
       if (!chats.length) { await step(); }
+      // In every other history there are enough conversations for a change to leave most of the lists alone.
+      if (seed % 2) for (let i = 0; i < 7; i++) await does.chat();
       for (const chat of chats.slice(0, 2)) w.tracked.push({ ask: "messages", conversationId: chat.id, count: 100_000 });
       const stored = disk();
       const windows = [0, 1].slice(0, random() < 0.4 ? 2 : 1).map(() => ({ disk: stored.open(), net: w.connect(true) }));
@@ -401,8 +454,12 @@ describe("the device copy ends where the server is", () => {
             disks.push(windows[at]!.disk);
           }
           if (random() < 0.6) await Promise.all(windows.map(({ net }) => net.push()));
-          // A copy that has nothing left to do when the end comes has to have stored it all by itself.
-          if (seed % 2) await Promise.race([tick(40), Promise.all(copies.map((copy) => copy.idle()))]);
+          // Both lists after every step, so that a remembered line that should have gone is used, and found. A copy that has
+          // nothing left to do when the end comes has to have stored it all by itself.
+          if (seed % 2) await Promise.race([tick(40), Promise.all(copies.map(async (copy) => {
+            await copy.idle();
+            await Promise.all([copy.ask({ ask: "conversations" }), copy.ask({ ask: "emailThreads" })]);
+          }))]);
         }
         for (const [i, { disk, net }] of windows.entries()) {
           disk.full = false;
@@ -414,6 +471,9 @@ describe("the device copy ends where the server is", () => {
           await quiet(copies[i]!);
         }
         for (const copy of copies) await expectSame(w, copy);
+        const kept = await lines.settle();
+        expect(kept.wrong).toEqual([]);
+        used = kept.used;
         expect(screens.flatMap(({ wrong }) => wrong)).toEqual([]);
         // Nothing here damages the disk or resets the server, so no window may ever throw the copy away.
         expect(disks.reduce((sum, disk) => sum + disk.cleared, 0)).toBe(0);
@@ -432,9 +492,12 @@ describe("the device copy ends where the server is", () => {
       done.moved = (done.moved ?? 0) + moved();
       for (const [name, count] of Object.entries(did)) done[name] = (done[name] ?? 0) + count;
     }
+    lines.stop();
+    done.linesUsedAgain = used;
     if (process.env.COPY_SAY) console.log(JSON.stringify(done));
     // A history that never did something proves nothing about it.
-    if (HISTORIES >= 25) for (const name of ["message", "edit", "unsend", "react", "attach", "rename", "settle", "merge", "remove", "mail", "slack", "moved"]) expect(done[name] ?? 0, name).toBeGreaterThan(0);
+    if (HISTORIES >= 25) expect(used).toBeGreaterThan(HISTORIES);
+    if (HISTORIES >= 25) for (const name of ["message", "edit", "unsend", "react", "attach", "rename", "settle", "merge", "remove", "mail", "slack", "moved", "crm"]) expect(done[name] ?? 0, name).toBeGreaterThan(0);
   }, 600_000);
 
   test("a device whose access was taken away keeps nothing, and one that is only offline keeps everything", async () => {
@@ -667,6 +730,89 @@ describe("the device copy ends where the server is", () => {
     await quiet(copy);
     await expectSame(w, copy);
     expect(window.cleared).toBe(0);
+    copy.stop();
+  }, 30_000);
+
+  test("changes that come while the list is being saved are never saved as part of the older place", async () => {
+    const w = world(rng(9));
+    const { does, chats } = life(w, rng(9));
+    for (let i = 0; i < 120; i++) await does.chat();
+    const stored = disk();
+    const first = await start(w, stored.open().storage, w.connect().server);
+    await quiet(first);
+    await until(() => String(placeOnDisk(stored, "views")) === String(placeOnDisk(stored)));
+    first.stop();
+    // Without a saved list, the start works one out and saves it.
+    stored.data.delete("meta\nviews");
+    const { storage } = stored.open();
+    const saved: { place: number[]; conversations: unknown[] }[] = [];
+    const net = w.connect();
+    // No line has been made after a start, so the first list takes several turns, and each waits until it is let go.
+    const turns: (() => void)[] = [];
+    const copy = createDeviceCopy({ server: net.server, cipher: plain, now: () => Date.now(),
+      after: (ms, run) => { if (ms > 0) return after(ms, run); turns.push(run); return () => {}; },
+      storage: { ...storage, commit: async (writes, only) => {
+        for (const { key, value } of writes) if (key === "views" && value) saved.push(JSON.parse(new TextDecoder().decode(value)) as (typeof saved)[number]);
+        return await storage.commit(writes, only);
+      } } });
+    await copy.start();
+    await until(() => turns.length > 0);
+    await tick(50);
+    const listed = await serverSays(w, { ask: "conversations" }) as { _id: string }[];
+    const last = chats.find(({ id }) => id === listed.filter(({ _id }) => chats.some((chat) => chat.id === _id && !chat.group)).pop()!._id)!;
+    // A message for a line that may be made already, and a name for one that is made last.
+    await does.message();
+    await net.push();
+    await w.me.mutation(api.identity.mutations.createPerson, { handle: last.people[0]!, display_name: "Named meanwhile" });
+    await net.push();
+    await tick(50);
+    expect(saved).toEqual([]);
+    // Every list that was held is made to its end, the older ones too.
+    for (let quietFor = 0; quietFor < 50; quietFor++) {
+      if (turns.length > 0) quietFor = 0;
+      for (const turn of turns.splice(0)) turn();
+      await tick(1);
+    }
+    expect(saved[saved.length - 1]!.place).toEqual(placeOnDisk(stored));
+    expect(textOf(saved[saved.length - 1]!.conversations)).toContain("Named meanwhile");
+    copy.stop();
+    expect(saved.length).toBeGreaterThan(1);
+    const conversations = JSON.stringify({ ask: "conversations" });
+    for (const { place, conversations: list } of saved) {
+      const at = place.reduce((sum, seq) => sum + seq, 0);
+      expect(w.moments.filter((moment) => moment.at === at).map((moment) => moment.said[conversations])).toContain(textOf(list));
+    }
+  }, 30_000);
+
+  test("a change makes only the lines it touches again, also the first one after a start", async () => {
+    const w = world(rng(8));
+    const { does } = life(w, rng(8));
+    for (let i = 0; i < 170; i++) await does.chat();
+    const stored = disk();
+    const first = await start(w, stored.open().storage, w.connect().server);
+    await quiet(first);
+    await tick(30);
+    first.stop();
+    const net = w.connect();
+    const copy = await start(w, stored.open().storage, net.server);
+    let lists = 0;
+    const stop = copy.follow({ ask: "conversations" }, () => { lists++; });
+    await quiet(copy);
+    await tick(60);
+    const lookups = vi.spyOn(Table.prototype, "find");
+    for (let i = 0; i < 3; i++) {
+      lookups.mockClear();
+      const before = lists;
+      await does.message();
+      await net.push();
+      await quiet(copy);
+      await tick(30);
+      expect(lists).toBeGreaterThan(before);
+      expect(lookups.mock.calls.length, "with 170 conversations").toBeLessThan(60);
+    }
+    lookups.mockRestore();
+    expect(seen((await copy.ask({ ask: "conversations" })).value)).toEqual(seen(await serverSays(w, { ask: "conversations" })));
+    stop();
     copy.stop();
   }, 30_000);
 

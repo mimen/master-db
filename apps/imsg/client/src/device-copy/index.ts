@@ -18,6 +18,7 @@ import * as views from "../../../../../convex/comma/views";
 import { VIEWS_VERSION } from "../../../shared/views-version";
 import { rowAfter } from "../lib/row-after";
 
+import { Lines } from "./lines";
 import { localContext, Table, type LocalTable, type Row, type RowSource } from "./local-db";
 import type { Act, Answer, CopyStatus, CreateDeviceCopy, DeviceCopy, DeviceDeps, Question, StoredWrite } from "./port";
 import { fold, SearchIndex } from "./search";
@@ -33,6 +34,9 @@ const FILL_STALL_MS = 10_000;
 const RETRY_MS = 1_000;
 /** A disk that stays full is tried less and less often, down to this. */
 const SAVE_AGAIN_MS = 60_000;
+/** Lines made in one go, a few milliseconds of work. A list that lacks more, as after a start, lets others go first in between. */
+const LINES_AT_ONCE = 50;
+const EVERYTHING: PaginationOptions = { numItems: Number.MAX_SAFE_INTEGER - 1, cursor: null };
 /** A sign-in being renewed can be refused for a moment. Refused this often, this far apart, access is gone. */
 const DENIED_AFTER = 3;
 const DENIED_EVERY_MS = 60_000;
@@ -79,6 +83,10 @@ const STORAGE_FIELDS = ["photoStorageId", "groupPhotoStorageId", "thumbStorageId
 /** What must be done before anything is built on the copy, from the least to the most thorough. */
 const [NOTHING, READ, ERASE, GIVE_UP] = [0, 1, 2, 3];
 
+type ListName = "conversations" | "emailThreads";
+type ViewCtx = Parameters<typeof views.conversationsPage>[0];
+type ListLine = Awaited<ReturnType<typeof views.withConversationState>>;
+
 class Damaged extends Error {}
 /** The disk moved on under this copy: another window wrote it. What is in memory no longer matches, so read it again. */
 class Replaced extends Error {
@@ -122,6 +130,10 @@ class Copy implements DeviceCopy {
   private readonly facts = new Map<string, Row & { conversationId: string }>();
   private readonly byGuid = new Map<string, Set<string>>();
   private readonly index = new SearchIndex();
+  /** The lines of both lists, changed in the same step as the rows they were made from. */
+  private readonly lines = new Lines();
+  /** Each list as of one generation, so that whoever else asks, or saves it, doesn't work it out again. */
+  private readonly lists = new Map<ListName, { generation: number; list: Promise<ListLine[] | null> }>();
 
   private meta: Meta | null = null;
   /** The stored bytes this copy last read or wrote, which its next commit replaces. */
@@ -181,7 +193,10 @@ class Copy implements DeviceCopy {
     }));
     const early = this.load(true);
     // Every step waits until the disk has been read, so nothing is applied over rows that are still coming in.
-    void this.enqueue(async () => { this.changed(); });
+    void this.enqueue(async () => {
+      this.changed();
+      void this.makeLines();
+    });
     this.fillSoon();
     await early;
   }
@@ -549,6 +564,8 @@ class Copy implements DeviceCopy {
     for (const map of [this.buckets, this.open, this.counts, this.facts, this.byGuid, this.unsaved]) map.clear();
     this.index.clear();
     this.diskIsLevel();
+    this.lines.clear();
+    this.lists.clear();
     this.saved = null;
     this.damaged = false;
     this.filling = false;
@@ -627,10 +644,15 @@ class Copy implements DeviceCopy {
     this.meta = next;
     this.saved = null;
     for (const [key, bucket] of buckets) this.buckets.set(key, bucket);
-    for (const { table, id, row } of small) if (row) this.tables.get(table)!.put(row); else this.tables.get(table)!.remove(id);
+    for (const { table, id, row } of small) {
+      const rows = this.tables.get(table)!;
+      this.lines.changed(id, table === URLS ? null : table, rows.rows.get(id), row);
+      if (row) rows.put(row); else rows.remove(id);
+    }
     for (const [key, bucket] of counts) this.counts.set(key, bucket);
     for (const change of changes) {
       if (change.table !== "comma_messages") continue;
+      this.lines.changed(change.id, "comma_messages", this.facts.get(change.id), change.row);
       this.lose(change.id);
       if (change.row) this.locate(change.row as MessageRow, (entry) => this.index.put(entry), change.id);
     }
@@ -825,20 +847,52 @@ class Copy implements DeviceCopy {
 
   /* ---------------------------------------------------------------- answering */
 
-  private readonly ctx = localContext(this.source) as unknown as Parameters<typeof views.conversationsPage>[0];
-  private readonly listCtx = localContext(this.listSource) as unknown as Parameters<typeof views.conversationsPage>[0];
+  private readonly ctx = localContext(this.source) as unknown as ViewCtx;
+  private readonly listCtx = localContext(this.listSource) as unknown as ViewCtx;
+
+  /**
+   * A list as of `generation`, or null when something changed meanwhile. Which conversations it holds, and in what order,
+   * is read again every time. Only their lines are remembered.
+   */
+  private list(name: ListName, generation: number): Promise<ListLine[] | null> {
+    const known = this.lists.get(name);
+    if (known?.generation === generation) return known.list;
+    const list = this.makeList(name, generation);
+    this.lists.set(name, { generation, list });
+    list.catch(() => { if (this.lists.get(name)?.list === list) this.lists.delete(name); });
+    return list;
+  }
+
+  private async makeList(name: ListName, generation: number): Promise<ListLine[] | null> {
+    const { page } = await (name === "conversations" ? views.conversationsListed : views.emailThreadsListed)(this.listCtx, EVERYTHING);
+    const lineOf = (conversation: (typeof page)[number]) => this.lines.get(conversation._id, this.listSource,
+      (source) => views.withConversationState(localContext(source) as unknown as ViewCtx, conversation));
+    const missing = page.filter(({ _id }) => !this.lines.has(_id));
+    for (let from = 0; ; from += LINES_AT_ONCE) {
+      // The rows moved on, or are being read again: a line made now from the conversation as it was would stay.
+      if (generation !== this.generation) return null;
+      if (from + LINES_AT_ONCE >= missing.length) return await Promise.all(page.map(lineOf));
+      await Promise.all(missing.slice(from, from + LINES_AT_ONCE).map(lineOf));
+      await new Promise<void>((resolve) => { this.deps.after(0, resolve); });
+    }
+  }
+
+  /** After a start the saved lists are shown, and the first change would find no line made. */
+  private async makeLines(): Promise<void> {
+    for (const name of ["conversations", "emailThreads"] as const) await this.list(name, this.generation).catch(() => null);
+  }
 
   async ask(question: Question): Promise<Answer> {
     for (;;) {
       const generation = this.generation;
       try {
-        const value = await this.answer(question);
+        const value = await this.answer(question, generation);
         if (generation === this.generation) return { value, complete: this.isCurrent() };
       } catch (error) {
         if (!(error instanceof Replaced) && !(error instanceof Damaged)) throw error;
         // While this window stores a change, the disk is a step ahead of memory. In the queue nothing is being stored, so
         // if it fails there too, the copy is put right first.
-        await this.enqueue(async () => { await this.answer(question); });
+        await this.enqueue(async () => { await this.answer(question, this.generation); });
         if (!this.stopped) continue;
         const nothing = question.ask === "messages" ? { rows: [], done: false }
           : question.ask === "search" ? { rows: [], total: 0, conversationIds: [] } : question.ask === "conversation" ? null : [];
@@ -847,20 +901,19 @@ class Copy implements DeviceCopy {
     }
   }
 
-  private async answer(question: Question): Promise<unknown> {
-    const all: PaginationOptions = { numItems: Number.MAX_SAFE_INTEGER - 1, cursor: null };
+  private async answer(question: Question, generation: number): Promise<unknown> {
     if (this.saved && question.ask === "conversations") return this.overlaid(this.saved.conversations);
     if (this.saved && question.ask === "emailThreads") return this.overlaid(this.saved.emailThreads);
     await this.loaded;
     switch (question.ask) {
-      case "conversations": return this.overlaid((await views.conversationsPage(this.listCtx, all)).page);
-      case "emailThreads": return this.overlaid((await views.emailThreadsPage(this.listCtx, all)).page);
+      case "conversations":
+      case "emailThreads": return this.overlaid(await this.list(question.ask, generation) ?? []);
       case "conversation": {
         const row = await views.conversationById(this.listCtx, question.conversationId);
         return row && this.overlaid([row])[0];
       }
       case "messages": {
-        const { page, isDone } = await views.messagesPage(this.ctx, question.conversationId, { ...all, numItems: question.count });
+        const { page, isDone } = await views.messagesPage(this.ctx, question.conversationId, { ...EVERYTHING, numItems: question.count });
         return { rows: await this.withHtml(page), done: isDone };
       }
       case "window": {
@@ -929,9 +982,12 @@ class Copy implements DeviceCopy {
     this.saveViewsSoon = null;
     // Beside a place the disk hasn't reached, a start would not read it. It is saved once the disk is level.
     if (!this.meta?.filled || this.diskBehind || this.saved) return;
-    const all: PaginationOptions = { numItems: Number.MAX_SAFE_INTEGER - 1, cursor: null };
-    const [conversations, emailThreads] = [await views.conversationsPage(this.listCtx, all), await views.emailThreadsPage(this.listCtx, all)];
-    const write = await this.write("meta", "views", { place: this.meta.place, code: VIEWS_VERSION, conversations: conversations.page, emailThreads: emailThreads.page });
+    // In the queue, so no change lands between these lists and the place they are saved under. After an instant update they
+    // may be null, and it has asked for another save.
+    const { generation, meta: { place } } = this;
+    const [conversations, emailThreads] = [await this.list("conversations", generation), await this.list("emailThreads", generation)];
+    if (!conversations || !emailThreads) return;
+    const write = await this.write("meta", "views", { place, code: VIEWS_VERSION, conversations, emailThreads });
     await this.deps.storage.commit([write], { store: "meta", key: "meta", value: this.metaBytes }).catch(() => false);
   }
 
