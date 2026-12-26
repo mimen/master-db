@@ -378,6 +378,8 @@ describe("the device copy ends where the server is", () => {
             disks.push(windows[at]!.disk);
           }
           if (random() < 0.6) await Promise.all(windows.map(({ net }) => net.push()));
+          // A copy that has nothing left to do when the end comes has to have stored it all by itself.
+          if (seed % 2) await Promise.race([tick(40), Promise.all(copies.map((copy) => copy.idle()))]);
         }
         for (const [i, { disk, net }] of windows.entries()) {
           disk.full = false;
@@ -917,6 +919,224 @@ describe("the device copy ends where the server is", () => {
     await quiet(copy);
     await expectSame(w, copy);
     copy.stop();
+  }, 30_000);
+
+  const placeOnDisk = (stored: ReturnType<typeof disk>, record = "meta") => {
+    const bytes = stored.data.get(`meta\n${record}`);
+    return bytes ? (JSON.parse(new TextDecoder().decode(bytes)) as { place: number[] }).place : null;
+  };
+  const until = async (done: () => boolean | Promise<boolean>) => {
+    for (let i = 0; i < 2_000; i++) { if (await done()) return; await tick(1); }
+    throw new Error("It never happened");
+  };
+  /** A few conversations on the server, and how to unsend the last message of the first one. */
+  const unsendable = async (seed: number) => {
+    const w = world(rng(seed));
+    const { does, chats } = life(w, rng(seed));
+    for (let i = 0; i < 4; i++) await does.chat();
+    const rows = async () => await w.t.run(async (ctx) => await ctx.db.query("comma_messages").collect());
+    const gone = (await rows())[0]!;
+    const question: Question = { ask: "messages", conversationId: gone.conversationId, count: 100 };
+    const unsend = async () => {
+      await w.t.mutation(internal.comma.internal.upsertMessages, { messages: [{ guid: gone.guid, conversationId: gone.conversationId, dateCreated: gone.dateCreated, isFromMe: gone.isFromMe,
+        text: "", edited: false, retracted: true, isGroupEvent: false, mentions: [], attachmentGuids: [], sourceVersion: 1_000, imessage: gone.imessage } as never] });
+    };
+    /** Whether an answer to `question` still shows the message's text. */
+    const shows = (value: unknown) => JSON.stringify(value).includes(gone.text);
+    return { w, does, chats, question, unsend, shows };
+  };
+
+  test("a message unsent while the disk was full stays gone after a restart without a connection", async () => {
+    const { w, question, unsend, shows } = await unsendable(51);
+    const stored = disk();
+    const window = stored.open();
+    const net = w.connect();
+    const copy = await start(w, window.storage, net.server);
+    await net.push();
+    await quiet(copy);
+    expect(shows((await copy.ask(question)).value)).toBe(true);
+    window.full = true;
+    await unsend();
+    await net.push();
+    await until(async () => !shows((await copy.ask(question)).value));
+    // There is room again, and the server has nothing more to say.
+    window.full = false;
+    await copy.idle();
+    await until(() => String(placeOnDisk(stored, "views")) === String(placeOnDisk(stored)));
+    copy.stop();
+
+    const offline = w.connect();
+    offline.up = false;
+    const cold = await start(w, stored.open().storage, offline.server);
+    expect(shows((await cold.ask(question)).value)).toBe(false);
+    await expectSame(w, cold);
+    cold.stop();
+  }, 30_000);
+
+  test("a place that moved without a row while the disk was full is stored too", async () => {
+    const { w, unsend } = await unsendable(52);
+    const stored = disk();
+    const window = stored.open();
+    const net = w.connect();
+    let bare = false;
+    const copy = await start(w, window.storage, { ...net.server, watch: (name, args, onValue, onError) =>
+      net.server.watch(name, args, (value) => { onValue(bare ? { ...value as object, rows: [], urls: {} } : value); }, onError) });
+    await net.push();
+    await quiet(copy);
+    const before = String(placeOnDisk(stored));
+    [bare, window.full] = [true, true];
+    await unsend();
+    await net.push();
+    await tick(20);
+    expect(String(placeOnDisk(stored))).toBe(before);
+    window.full = false;
+    await copy.idle();
+    copy.stop();
+    const { place } = await w.me.query(api.comma.copy.follow, {});
+    expect(placeOnDisk(stored)).toEqual(place);
+  }, 30_000);
+
+  test("a window whose disk was full takes over what another one stored since", async () => {
+    const { w, does, unsend } = await unsendable(53);
+    const stored = disk();
+    const windows = [stored.open(), stored.open()] as const;
+    const nets = [w.connect(), w.connect()] as const;
+    const late = await start(w, windows[0].storage, nets[0].server);
+    await quiet(late);
+    const other = await start(w, windows[1].storage, nets[1].server);
+    await quiet(other);
+    windows[0].full = true;
+    await unsend();
+    await nets[0].push();
+    await tick(20);
+    // From here on only the other window hears of anything.
+    nets[0].up = false;
+    await does.message();
+    await nets[1].push();
+    await quiet(other);
+    windows[0].full = false;
+    await late.idle();
+    await expectSame(w, late);
+    expect(placeOnDisk(stored)).toEqual((await w.me.query(api.comma.copy.follow, {})).place);
+    late.stop();
+    other.stop();
+  }, 30_000);
+
+  /** One window shows an unsent message as gone, the disk holds what another window stored before that, and nobody is connected. */
+  const aheadOfTheDisk = async (seed: number) => {
+    const world = await unsendable(seed);
+    const { w, does, question, unsend, shows } = world;
+    const stored = disk();
+    const windows = [stored.open(), stored.open()] as const;
+    const nets = [w.connect(), w.connect()] as const;
+    const copy = await start(w, windows[0].storage, nets[0].server);
+    await quiet(copy);
+    const other = await start(w, windows[1].storage, nets[1].server);
+    await quiet(other);
+    await copy.ask(question);
+    windows[0].full = true;
+    await does.message();
+    await nets[1].push();
+    await quiet(other);
+    other.stop();
+    await unsend();
+    await nets[0].push();
+    await until(async () => !shows((await copy.ask(question)).value));
+    await nets[0].set(false);
+    expect(placeOnDisk(stored)).not.toEqual((await w.me.query(api.comma.copy.follow, {})).place);
+    const wrong: unknown[] = [];
+    copy.follow(question, ({ value, complete }) => { if (complete && shows(value)) wrong.push(value); });
+    return { ...world, stored, window: windows[0], net: nets[0], copy, wrong };
+  };
+  const endsLevel = async ({ w, copy, net, stored, wrong }: Awaited<ReturnType<typeof aheadOfTheDisk>>) => {
+    await net.set(true);
+    await quiet(copy);
+    await expectSame(w, copy);
+    expect(wrong).toEqual([]);
+    expect(placeOnDisk(stored)).toEqual((await w.me.query(api.comma.copy.follow, {})).place);
+    copy.stop();
+  };
+
+  test("a window ahead of what another one stored keeps what it shows until it has a connection", async () => {
+    const all = await aheadOfTheDisk(54);
+    const { copy, question, shows, window } = all;
+    window.full = false;
+    await copy.idle();
+    await tick(50);
+    const { value, complete } = await copy.ask(question);
+    expect({ shows: shows(value), complete }).toEqual({ shows: false, complete: true });
+    await endsLevel(all);
+  }, 30_000);
+
+  test("a change that finds an older disk from another window never brings an unsent message back", async () => {
+    const all = await aheadOfTheDisk(59);
+    // No other try comes first, so storing the change is what finds the other window's place.
+    vi.spyOn(all.copy as unknown as { saveAgain: () => Promise<void> }, "saveAgain").mockResolvedValue();
+    all.window.full = false;
+    await all.does.message();
+    await endsLevel(all);
+  }, 30_000);
+
+  test("reading the older disk again for another conversation never shows an unsent message as the whole answer", async () => {
+    const all = await aheadOfTheDisk(55);
+    const { copy, question, shows, chats } = all;
+    for (const { id } of chats.slice(1)) expect((await copy.ask({ ask: "messages", conversationId: id, count: 100 })).complete).toBe(false);
+    const { value, complete } = await copy.ask(question);
+    // This is the older disk, and the answer says so.
+    expect({ shows: shows(value), complete }).toEqual({ shows: true, complete: false });
+    all.window.full = false;
+    await endsLevel(all);
+  }, 30_000);
+
+  test("a disk that is ahead in one part and behind in another is read again and never shown as whole", async () => {
+    const all = await aheadOfTheDisk(56);
+    const { copy, question, stored, window, w } = all;
+    const { place } = await w.me.query(api.comma.copy.follow, {});
+    const meta = JSON.parse(new TextDecoder().decode(stored.data.get("meta\nmeta"))) as { place: number[] };
+    const even = meta.place.findIndex((seq, shard) => seq === place[shard]);
+    meta.place[even]!++;
+    stored.data.set("meta\nmeta", new TextEncoder().encode(JSON.stringify(meta)));
+    window.full = false;
+    await copy.idle();
+    expect((await copy.ask(question)).complete).toBe(false);
+    await endsLevel(all);
+  }, 30_000);
+
+  test("a full disk is tried less and less often, and not at all once the copy is closed or erased", async () => {
+    const { w, unsend } = await unsendable(57);
+    for (const end of ["closed", "erased"] as const) {
+      const stored = disk();
+      const window = stored.open();
+      let tries = 0;
+      const net = w.connect();
+      const copy = await start(w, { ...window.storage, commit: async (writes, only) => {
+        if (window.full) tries++;
+        return await window.storage.commit(writes, only);
+      } }, net.server);
+      await net.push();
+      await quiet(copy);
+      window.full = true;
+      await unsend();
+      await w.me.mutation(api.comma.triage.markUnread, { conversationId: (await w.t.run(async (ctx) => await ctx.db.query("comma_conversations").first()))!._id });
+      await net.push();
+      await tick(600);
+      expect(tries).toBeGreaterThan(4);
+      expect(tries).toBeLessThan(16);
+      if (end === "closed") copy.stop();
+      else {
+        net.denied = true;
+        for (let i = 0; i < 9; i++) { await net.push(); await tick(100); }
+        expect(stored.data.size).toBe(0);
+      }
+      const before = [...stored.data.values()];
+      const tried = tries;
+      await tick(300);
+      expect(tries).toBe(tried);
+      window.full = false;
+      await tick(300);
+      expect([...stored.data.values()]).toEqual(before);
+      copy.stop();
+    }
   }, 30_000);
 
   test("a damaged copy that could not be erased at once is never built upon", async () => {

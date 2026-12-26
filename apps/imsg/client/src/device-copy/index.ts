@@ -4,7 +4,8 @@
  *
  * The rules that keep it right:
  * - A change and the copy's new place in the log are stored in one commit, and only then shown. After a crash the copy
- *   is at a moment the server was in, never behind something the user already saw.
+ *   is at a moment the server was in, never behind something the user already saw. Only a disk without room breaks this
+ *   (see `commit`).
  * - An answer from the server is applied whole or not at all, and never when it is older than what the copy has.
  * - The copy knows what it should hold. Anything missing or unreadable makes the answers say so and the copy fill again.
  *
@@ -30,6 +31,8 @@ const OPEN_CONVERSATIONS = 40;
 /** How long another window's fill may stand still before this one takes it over. */
 const FILL_STALL_MS = 10_000;
 const RETRY_MS = 1_000;
+/** A disk that stays full is tried less and less often, down to this. */
+const SAVE_AGAIN_MS = 60_000;
 /** A sign-in being renewed can be refused for a moment. Refused this often, this far apart, access is gone. */
 const DENIED_AFTER = 3;
 const DENIED_EVERY_MS = 60_000;
@@ -78,7 +81,10 @@ const [NOTHING, READ, ERASE, GIVE_UP] = [0, 1, 2, 3];
 
 class Damaged extends Error {}
 /** The disk moved on under this copy: another window wrote it. What is in memory no longer matches, so read it again. */
-class Replaced extends Error {}
+class Replaced extends Error {
+  /** `older`: this window has everything the other one stored, and more. */
+  constructor(readonly older = false) { super(); }
+}
 
 const isRefusal = (error: unknown) => error instanceof Error && /unauthorized/i.test(error.message);
 
@@ -122,6 +128,10 @@ class Copy implements DeviceCopy {
   private metaBytes: Uint8Array | null = null;
   /** Records changed in memory whose commit failed; the next one carries them. */
   private readonly unsaved = new Map<string, StoredWrite>();
+  /** The last commit failed, so the disk is behind memory. `unsaved` can't tell: a place also moves without a record. */
+  private diskBehind = false;
+  private saveAgainSoon: (() => void) | null = null;
+  private saveAgainMs = RETRY_MS;
 
   /** The list as last shown, read first so a launch doesn't wait for the rows. */
   private saved: { conversations: unknown[]; emailThreads: unknown[] } | null = null;
@@ -164,6 +174,10 @@ class Copy implements DeviceCopy {
   async start(): Promise<void> {
     this.cleanups.push(this.deps.server.onConnection(() => {
       if (!this.deps.server.connected()) this.setCaughtUp(false);
+      else if (this.diskBehind) {
+        this.saveAgainMs = RETRY_MS;
+        this.saveAgainLater();
+      }
     }));
     const early = this.load(true);
     // Every step waits until the disk has been read, so nothing is applied over rows that are still coming in.
@@ -292,6 +306,7 @@ class Copy implements DeviceCopy {
     this.stopped = true;
     this.stopWatch?.();
     this.saveViewsSoon?.();
+    this.saveAgainSoon?.();
     for (const cleanup of this.cleanups) cleanup();
     this.followers.clear();
     this.statusListeners.clear();
@@ -533,6 +548,7 @@ class Copy implements DeviceCopy {
     for (const table of this.tables.keys()) this.tables.set(table, new Table());
     for (const map of [this.buckets, this.open, this.counts, this.facts, this.byGuid, this.unsaved]) map.clear();
     this.index.clear();
+    this.diskIsLevel();
     this.saved = null;
     this.damaged = false;
     this.filling = false;
@@ -628,7 +644,11 @@ class Copy implements DeviceCopy {
     this.changed();
   }
 
-  /** Writes the records and the new place together, unless another window got there first. */
+  /**
+   * Writes the records and the new place together, unless another window got there first. A change the disk has no room
+   * for is stored later (`saveAgain`). Closed before that, the next start has the older copy, and without a connection
+   * it shows what this window had already seen go. While the disk stays full, nothing can be stored to prevent that.
+   */
   private async commit(writes: readonly StoredWrite[], meta: Meta): Promise<void> {
     // Kept apart until the disk has answered: `unsaved` is read as what memory is at, and memory hasn't moved yet.
     const all = new Map(this.unsaved);
@@ -643,11 +663,14 @@ class Copy implements DeviceCopy {
       // whole copy until a commit goes through with everything it missed.
       if (!meta.filled) throw error;
       for (const [key, write] of all) this.unsaved.set(key, write);
+      this.diskBehind = true;
+      this.saveAgainLater();
       return;
     }
     if (done) {
       this.metaBytes = bytes;
       this.unsaved.clear();
+      this.diskIsLevel();
       this.deps.storage.tellOthers();
       return;
     }
@@ -657,9 +680,40 @@ class Copy implements DeviceCopy {
     // The other window follows the same log, so at the same place it stored the same. At any other place memory has to
     // be read again. If the disk is ahead, `metaBytes` still says so. If it is behind, that window may have stored a
     // message that is gone since and that this one never heard of, and writing over it would leave it there.
-    if (!reaches(theirs.place, meta.place) || !reaches(meta.place, theirs.place)) throw new Replaced();
+    const older = reaches(meta.place, theirs.place);
+    if (!older || !reaches(theirs.place, meta.place)) throw new Replaced(older);
     this.metaBytes = current;
     this.unsaved.clear();
+    this.diskIsLevel();
+  }
+
+  private diskIsLevel(): void {
+    this.diskBehind = false;
+    this.saveAgainSoon?.();
+    this.saveAgainSoon = null;
+    this.saveAgainMs = RETRY_MS;
+  }
+
+  private saveAgainLater(): void {
+    if (this.stopped || this.saveAgainSoon) return;
+    this.saveAgainSoon = this.deps.after(this.saveAgainMs, () => {
+      this.saveAgainSoon = null;
+      void this.enqueue(() => this.saveAgain());
+    });
+    this.saveAgainMs = Math.min(this.saveAgainMs * 2, SAVE_AGAIN_MS);
+  }
+
+  /** Brings the disk up to memory after a commit that failed, also when the server has nothing new to say. */
+  private async saveAgain(): Promise<void> {
+    if (!this.diskBehind || !this.meta?.filled) return;
+    try {
+      await this.commit([], this.meta);
+    } catch (error) {
+      // Reading the disk again would take this window back to what another one stored, where a message that is gone may
+      // still be. Without a connection it would stay there, so it keeps what it shows until there is one.
+      if (!(error instanceof Replaced) || !error.older || this.deps.server.connected()) throw error;
+    }
+    if (!this.diskBehind) this.saveViewsLater();
   }
 
   /* ---------------------------------------------------------------- finding messages */
@@ -862,6 +916,10 @@ class Copy implements DeviceCopy {
     if (this.stopped) return;
     for (const follower of this.followers) void this.tell(follower);
     this.statusChanged();
+    this.saveViewsLater();
+  }
+
+  private saveViewsLater(): void {
     this.saveViewsSoon?.();
     this.saveViewsSoon = this.deps.after(500, () => { void this.enqueue(() => this.saveViews()); });
   }
@@ -869,7 +927,8 @@ class Copy implements DeviceCopy {
   /** Keeps the list as shown, so the next launch paints it without reading the rows. */
   private async saveViews(): Promise<void> {
     this.saveViewsSoon = null;
-    if (!this.meta?.filled || this.unsaved.size > 0 || this.saved) return;
+    // Beside a place the disk hasn't reached, a start would not read it. It is saved once the disk is level.
+    if (!this.meta?.filled || this.diskBehind || this.saved) return;
     const all: PaginationOptions = { numItems: Number.MAX_SAFE_INTEGER - 1, cursor: null };
     const [conversations, emailThreads] = [await views.conversationsPage(this.listCtx, all), await views.emailThreadsPage(this.listCtx, all)];
     const write = await this.write("meta", "views", { place: this.meta.place, code: VIEWS_VERSION, conversations: conversations.page, emailThreads: emailThreads.page });
@@ -935,7 +994,7 @@ class Copy implements DeviceCopy {
       const queue = this.queue;
       await queue;
       if (queue !== this.queue) continue;
-      if (this.retrying === 0 || !this.deps.server.connected()) return;
+      if ((this.retrying === 0 || !this.deps.server.connected()) && !this.saveAgainSoon) return;
       await this.wait(RETRY_MS);
     }
   }
