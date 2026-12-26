@@ -47,6 +47,9 @@ if (process.env.COMMA_DRAFT_HOOK_CHILD !== "1") {
     if (source === "local") for (const listener of listeners) listener(guid, text);
   };
   mock.module("@/lib/drafts", () => ({
+    draftsOpen: () => true,
+    hydrateDrafts: async () => {},
+    storedDraft: () => "",
     getDraft: (guid: string) => local.get(guid) ?? "",
     getConfirmedDraft: (guid: string) => confirmed.get(guid),
     confirmDraft: (guid: string, text: string) => {

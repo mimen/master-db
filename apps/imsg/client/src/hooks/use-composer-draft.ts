@@ -1,13 +1,13 @@
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import type { GenericId } from "convex/values";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ConversationId } from "@shared/types";
 import { commaApi, commaDraftsApi } from "@/lib/convex-api";
 import { useConvexAuth } from "@/lib/convex-auth";
 import { createDraftSync } from "@/lib/draft-sync";
 import { optimisticDraft } from "@/lib/draft-optimistic";
-import { confirmDraft, getConfirmedDraft, getDraft, setDraft, subscribeDrafts } from "@/lib/drafts";
+import { confirmDraft, draftsOpen, getConfirmedDraft, getDraft, hydrateDrafts, setDraft, storedDraft, subscribeDrafts } from "@/lib/drafts";
 import { convexClient } from "@/lib/identity";
 import { showToast } from "@/lib/toast";
 
@@ -25,8 +25,24 @@ export function useComposerDraft(
   const remote = useQuery(commaApi.getDraft, enabled ? { conversationId } : "skip");
   const sync = useRef<ReturnType<typeof createDraftSync> | null>(null);
   const focused = useRef(false);
+  const [opened, setOpened] = useState(draftsOpen);
+  const editingNow = useRef(editing);
+  editingNow.current = editing;
 
   useEffect(() => {
+    if (!opened) {
+      // After a reload a composer can be there before the stored drafts are, and it began empty. The session waits for
+      // them too: without them it would take Convex's text over a newer one that was never sent up.
+      let active = true;
+      void hydrateDrafts().then(() => {
+        if (!active) return;
+        const stored = storedDraft(conversationId);
+        // A message being edited has the field; the composer reads the draft when that ends.
+        if (stored && !editingNow.current) onRemote(stored);
+        setOpened(true);
+      });
+      return () => { active = false; };
+    }
     if (!enabled) return;
     const session = createDraftSync({
       text: getDraft(conversationId),
@@ -51,14 +67,14 @@ export function useComposerDraft(
       void session.flush();
       sync.current = null;
     };
-  }, [conversationId, enabled, onRemote]);
+  }, [conversationId, enabled, onRemote, opened]);
 
   useEffect(() => {
-    if (enabled && !editing && remote !== undefined) sync.current?.receive(remote);
+    if (enabled && opened && !editing && remote !== undefined) sync.current?.receive(remote);
     if (remote && remote.conversationId === conversationId && remote.attachments?.length) {
       onRemoteAttachments?.(remote.attachments);
     }
-  }, [conversationId, enabled, editing, remote, onRemoteAttachments]);
+  }, [conversationId, enabled, editing, opened, remote, onRemoteAttachments]);
 
   return {
     /** The conversation's stored draft, for its note and attachments. The text flows through onRemote. */
