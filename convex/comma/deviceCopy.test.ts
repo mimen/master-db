@@ -773,8 +773,11 @@ describe("the device copy ends where the server is", () => {
       for (const turn of turns.splice(0)) turn();
       await tick(1);
     }
-    expect(saved[saved.length - 1]!.place).toEqual(placeOnDisk(stored));
-    expect(textOf(saved[saved.length - 1]!.conversations)).toContain("Named meanwhile");
+    await until(() => {
+      for (const turn of turns.splice(0)) turn();
+      const last = saved[saved.length - 1];
+      return !!last && String(last.place) === String(placeOnDisk(stored)) && textOf(last.conversations).includes("Named meanwhile");
+    });
     copy.stop();
     expect(saved.length).toBeGreaterThan(1);
     const conversations = JSON.stringify({ ask: "conversations" });
@@ -782,6 +785,50 @@ describe("the device copy ends where the server is", () => {
       const at = place.reduce((sum, seq) => sum + seq, 0);
       expect(w.moments.filter((moment) => moment.at === at).map((moment) => moment.said[conversations])).toContain(textOf(list));
     }
+  }, 30_000);
+
+  test("a change that lands between two parts of a list leaves no line from before it", async () => {
+    const w = world(rng(10));
+    const { does } = life(w, rng(10));
+    for (let i = 0; i < 200; i++) await does.chat();
+    const stored = disk();
+    const first = await start(w, stored.open().storage, w.connect().server);
+    await quiet(first);
+    first.stop();
+    const net = w.connect();
+    // The pauses within a list are held, and so is the save after a change, which would ask for a newer list meanwhile.
+    const turns: (() => void)[] = [];
+    const saves: (() => void)[] = [];
+    let held = true;
+    const copy = createDeviceCopy({ server: net.server, cipher: plain, now: () => Date.now(), storage: stored.open().storage,
+      after: (ms, run) => {
+        if (held && (ms === 0 || ms === 500)) { (ms === 0 ? turns : saves).push(run); return () => {}; }
+        return after(ms, run);
+      } });
+    await copy.start();
+    await until(() => turns.length > 0);
+    const list = async () => await serverSays(w, { ask: "conversations" }) as { _id: string }[];
+    const before = new Map((await list()).map((row) => [row._id, textOf(row)]));
+    expect(before.size).toBeGreaterThan(100);
+    // An edit of the newest message changes the conversation itself, and leaves it where it is on the list.
+    for (let i = 0; i < 25; i++) await does.edit();
+    const edited = (await list()).filter((row) => before.get(row._id) !== textOf(row));
+    expect(edited.length).toBeGreaterThan(5);
+    await net.push();
+    for (const row of edited) await until(async () => textOf((await copy.ask({ ask: "conversation", conversationId: row._id })).value) === textOf(row));
+    // The change is in, its save is asked for, and the only list in the making is the one from before the edits.
+    expect(saves.length).toBeGreaterThan(0);
+    expect(turns.length).toBe(1);
+    // It goes on first, then a new one is asked for.
+    for (let quietFor = 0; quietFor < 20; quietFor++) {
+      if (turns.length > 0) quietFor = 0;
+      for (const turn of turns.splice(0)) turn();
+      await tick(1);
+    }
+    held = false;
+    for (const turn of turns.splice(0)) turn();
+    expect(seen((await copy.ask({ ask: "conversations" })).value)).toEqual(seen(await list()));
+    copy.stop();
   }, 30_000);
 
   test("a change makes only the lines it touches again, also the first one after a start", async () => {
