@@ -3724,6 +3724,50 @@ export declare const api: {
           splitCursor?: string | null;
         }
       >;
+      listByTag: FunctionReference<
+        "query",
+        "public",
+        {
+          limit?: number;
+          status?: "new" | "kept" | "done" | "dropped";
+          tag: string;
+        },
+        {
+          hasMore: boolean;
+          items: Array<{
+            _creationTime: number;
+            _id: Id<"saved_items">;
+            author?: string;
+            collections: Array<string>;
+            links: Array<string>;
+            media: Array<{
+              height?: number;
+              src: string;
+              storage_id?: Id<"_storage">;
+              type: "image" | "video";
+              url: string;
+              width?: number;
+            }>;
+            notes?: string;
+            platform: "x" | "instagram";
+            platform_id: string;
+            posted_at?: string;
+            processed_at?: string;
+            saved_at: string;
+            status: "new" | "kept" | "done" | "dropped";
+            suggestion?:
+              | "read later"
+              | "try this tool"
+              | "add to a project"
+              | "drop";
+            summary?: string;
+            tags: Array<string>;
+            text?: string;
+            triaged_at?: string;
+            url: string;
+          }>;
+        }
+      >;
       setNotes: FunctionReference<
         "mutation",
         "public",
@@ -3739,7 +3783,7 @@ export declare const api: {
       tagCounts: FunctionReference<
         "query",
         "public",
-        {},
+        { status?: "new" | "kept" | "done" | "dropped" },
         Array<{ count: number; tag: string }>
       >;
     };
@@ -5419,7 +5463,7 @@ export declare const internal: {
       needsReconnect: FunctionReference<
         "mutation",
         "internal",
-        { accountId: Id<"comma_accounts">; code: string },
+        { accountId: Id<"comma_accounts">; code: string; expectedIv: string },
         null
       >;
       saveCredentials: FunctionReference<
@@ -5428,6 +5472,7 @@ export declare const internal: {
         {
           accountId: Id<"comma_accounts">;
           credentials: { ciphertext: string; iv: string; keyVersion: number };
+          expectedIv: string;
         },
         null
       >;
@@ -8994,6 +9039,7 @@ export declare const internal: {
             last_name?: string;
             nickname?: string;
             phones: Array<string>;
+            shared_handles?: Array<string>;
             source_contact_id?: string;
           }>;
           link_only?: boolean;
@@ -9004,7 +9050,7 @@ export declare const internal: {
       withdrawMissingHandles: FunctionReference<
         "mutation",
         "internal",
-        { values: Array<string> },
+        { cardHandles?: Array<string>; values: Array<string> },
         { remaining: number; withdrawn: number }
       >;
     };

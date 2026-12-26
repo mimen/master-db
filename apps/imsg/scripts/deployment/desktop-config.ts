@@ -48,7 +48,9 @@ const PREVIEW_IPC_PERMISSIONS = [
   "core:window:allow-start-dragging",
   "core:window:allow-minimize",
   "core:window:allow-toggle-maximize",
-  "opener:default",
+  "core:window:allow-set-badge-count",
+  "opener:allow-open-url",
+  "opener:allow-default-urls",
 ] as const;
 
 export function tauriConfig(identity: BranchIdentity, previewUrl: string, iconDirectory: string): object {

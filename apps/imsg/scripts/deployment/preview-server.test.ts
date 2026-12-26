@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { CONVEX_TOKEN_HEADERS } from "../../shared/convex-token-request";
 import { precompress } from "../precompress";
 import { createPreviewFetch } from "./preview-server";
 
@@ -58,9 +59,12 @@ describe("UI-only preview server", () => {
     const files = await fixture();
     const fetchPreview = createPreviewFetch({ staticRoot: files.root, upstreamUrl: `http://127.0.0.1:${upstream.port}`, manifestPath: files.manifestPath });
     for (const path of ["/api/health", "/api/convex-token", "/api/desktop-release", "/api/desktop-version"]) {
-      expect(await (await fetchPreview(new Request(`http://preview${path}?test=1`))).json())
+      expect(await (await fetchPreview(new Request(`http://127.0.0.1${path}?test=1`, { headers: CONVEX_TOKEN_HEADERS }))).json())
         .toEqual({ path, query: "?test=1", preview: "production-proxy" });
     }
+    for (const [origin, headers] of [
+      ["http://evil.example", CONVEX_TOKEN_HEADERS], ["http://127.0.0.1", { ...CONVEX_TOKEN_HEADERS, "Sec-Fetch-Site": "cross-site" }], ["http://127.0.0.1", {}],
+    ] as const) expect((await fetchPreview(new Request(`${origin}/api/convex-token`, { headers }))).status).toBe(403);
     const deployStatus = await fetchPreview(new Request("http://preview/api/deploy/status"));
     expect(await deployStatus.json()).toEqual({ environment: "preview", branch: "feat/test", webSha: "a".repeat(40) });
     const artifact = await fetchPreview(new Request("http://preview/api/desktop-release/artifact/shell.tar.gz"));

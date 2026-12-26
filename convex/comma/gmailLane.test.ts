@@ -386,6 +386,101 @@ describe("unknown sends", () => {
     expect(google.gmailCalls("/messages").filter((call) => call.url.searchParams.get("q") === "rfc822msgid:comma.n1@auf.test")).toHaveLength(1);
   });
 
+  const invoice = { text: "Invoice attached.", email: { to: ["Carlos <carlos@books.test>"], cc: ["Ana <ana@books.test>"], subject: "Invoice" } };
+
+  test("a new email whose answer is lost is found in Sent when Gmail gave it another Message-ID", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    google.replacesMessageId = true;
+    // The same words to someone else, and an older copy to the same people, are other emails.
+    const headers = { From: MAILBOX, To: "sam@books.test", Subject: "Invoice" };
+    google.deliver({ id: "other-1", threadId: "thread-other-1", labelIds: ["SENT"], text: invoice.text, headers });
+    google.deliver({ id: "older-1", threadId: "thread-older-1", labelIds: ["SENT"], text: invoice.text, internalDate: Date.now() - 3_600_000,
+      headers: { ...headers, To: "carlos@books.test", Cc: "ana@books.test" } });
+    loseSendAnswer(() => new DOMException("The operation timed out.", "TimeoutError"));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload: { kind: "sendEmail", accountId, ...invoice } });
+    await settle(t);
+    expect(await outbox("n1")).toMatchObject({ status: "sent", resultGuid: "sent-1" });
+    expect(google.sent).toHaveLength(1);
+  });
+
+  test("a reply that never left is not taken for the same words in another thread", async () => {
+    const { t, as, conversationId, outbox } = await connected();
+    google.replacesMessageId = true;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/messages/send")) throw new TypeError("fetch failed");
+      return await google.fetch(input, init);
+    });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "r1", conversationId, payload: reply("Thanks!") });
+    google.deliver({ id: "other-1", threadId: "thread-other-1", labelIds: ["SENT"], text: "Thanks!",
+      headers: { From: MAILBOX, To: SAM, Subject: "Re: Doors" } });
+    await settle(t);
+    expect(await outbox("r1")).toMatchObject({ status: "unknown" });
+  });
+
+  test("two emails with the same words and different files are never swapped", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    google.replacesMessageId = true;
+    const withFile = async (filename: string) => ({ kind: "sendEmail" as const, accountId, ...invoice, email: { ...invoice.email, attachments: [
+      { storageId: await t.run((ctx) => ctx.storage.store(new Blob([filename]))), filename, mimeType: "application/pdf" }] } });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes("/messages/send")) return await google.fetch(input, init);
+      if (String(init?.body).includes("february")) await google.fetch(input, init);
+      throw new DOMException("The operation timed out.", "TimeoutError");
+    });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "jan", payload: await withFile("january.pdf") });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "feb", payload: await withFile("february's \"final\" é.pdf") });
+    await settle(t);
+    expect(await outbox("jan")).toMatchObject({ status: "unknown" });
+    expect(await outbox("feb")).toMatchObject({ status: "sent", resultGuid: "sent-1" });
+  });
+
+  test("a new email from an address that looks like bulk mail is still found by its whole text", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    google.replacesMessageId = true;
+    await t.run((ctx) => ctx.db.patch(accountId, { selfHandles: ["marketing@auf.test"] }));
+    loseSendAnswer(() => new DOMException("The operation timed out.", "TimeoutError"));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload: { kind: "sendEmail", accountId, ...invoice, text: "The season's dates. ".repeat(40) } });
+    await settle(t);
+    expect(await outbox("n1")).toMatchObject({ status: "sent", resultGuid: "sent-1" });
+  });
+
+  test("one Sent message that can't be read does not hide the send", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    google.replacesMessageId = true;
+    google.deliver({ id: "other-1", threadId: "thread-other-1", labelIds: ["SENT"], text: "Hi", headers: { From: MAILBOX, To: "sam@books.test", Subject: "Hi" } });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/messages/other-1")) return new Response("{}", { status: 429 });
+      const response = await google.fetch(input, init);
+      if (String(input).endsWith("/messages/send")) throw new DOMException("The operation timed out.", "TimeoutError");
+      return response;
+    });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload: { kind: "sendEmail", accountId, ...invoice } });
+    await settle(t);
+    expect(await outbox("n1")).toMatchObject({ status: "sent", resultGuid: "sent-1" });
+  });
+
+  test("a long forward is found in Sent by the part of its text Comma keeps", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    google.replacesMessageId = true;
+    loseSendAnswer(() => new Response("upstream", { status: 503 }));
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload: { kind: "sendEmail", accountId, ...invoice, text: "All the dates\r\n".repeat(2_000) } });
+    await settle(t);
+    expect(await outbox("n1")).toMatchObject({ status: "sent", resultGuid: "sent-1" });
+  });
+
+  test("a new email that never reached Gmail stays unknown, whatever else was sent since", async () => {
+    const { t, as, accountId, outbox } = await connected();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/messages/send")) throw new TypeError("fetch failed");
+      return await google.fetch(input, init);
+    });
+    google.deliver({ id: "other-1", threadId: "thread-other-1", labelIds: ["SENT"], text: "Invoice attached, sorry for the wait.",
+      headers: { From: MAILBOX, To: "carlos@books.test", Cc: "ana@books.test", Subject: "Invoice" } });
+    await as.mutation(api.comma.outbox.enqueue, { clientKey: "n1", payload: { kind: "sendEmail", accountId, ...invoice } });
+    await settle(t);
+    expect(await outbox("n1")).toMatchObject({ status: "unknown" });
+  });
+
   test("a new email can't be sent again while the first one is still being looked for", async () => {
     const { t, as, accountId, outbox } = await connected();
     loseSendAnswer(() => new DOMException("The operation timed out.", "TimeoutError"));
@@ -468,7 +563,8 @@ describe("unknown sends", () => {
     });
     expect(await run("u3", reply("lost"))).toMatchObject({ status: "unknown" });
     expect((await messages()).map((row) => row.sendState)).toEqual([undefined, undefined, "failed"]);
-    expect(google.gmailCalls("/messages").filter((call) => call.url.searchParams.has("q"))).toHaveLength(2);
+    const searches = google.gmailCalls("/messages").flatMap((call) => call.url.searchParams.get("q") ?? []);
+    expect(searches.map((q) => q.split(":")[0])).toEqual(["rfc822msgid", "rfc822msgid"]);
     expect(google.sent).toEqual([]);
   });
 

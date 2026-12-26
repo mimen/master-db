@@ -1,5 +1,5 @@
 import { normalizeEmail } from "../../apps/imsg/shared/address";
-import { QUOTE_START } from "../../apps/imsg/shared/email-quote";
+import { INLINE_ANSWER, MARKED_ATTRIBUTION, QUOTE_START } from "../../apps/imsg/shared/email-quote";
 import type { ModelText, ToModelText } from "../../apps/imsg/shared/model-text";
 
 import { cleanEmailHtml, htmlToText } from "./emailHtml";
@@ -40,7 +40,7 @@ export type GmailAttachment = { partId: string; filename: string; mimeType: stri
 /** The headers bulk screening and the reader need; a metadata read asks for exactly these. */
 export const METADATA_HEADERS = ["From", "To", "Cc", "Reply-To", "Subject", "List-Unsubscribe", "List-Id", "Precedence", "Auto-Submitted"] as const;
 
-const TEXT_LIMIT = 20_000;
+export const TEXT_LIMIT = 20_000;
 /** Above this the reader shows the plain text; a Convex document holds at most 1 MiB. */
 const HTML_LIMIT = 300_000;
 /** The text up to the limit, never ending on half an emoji. */
@@ -165,11 +165,12 @@ function attachmentsOf(files: Part[], html: string | undefined): GmailAttachment
   });
 }
 
-export function parseGmailMessage(raw: RawGmailMessage): GmailMessage {
+/** `sent`: one of the user's own, looked for among Sent. It is never screened as bulk, so its whole text and files are kept. */
+export function parseGmailMessage(raw: RawGmailMessage, { sent = false }: { sent?: boolean } = {}): GmailMessage {
   const headers = new Map((raw.payload?.headers ?? []).map((header) => [header.name.toLowerCase(), header.value]));
   const labelIds = raw.labelIds ?? [];
   const from = parseAddresses(headers.get("from"))[0] ?? { address: "unknown@unknown.invalid", name: null };
-  const bulk = isBulk(headers, labelIds, from.address);
+  const bulk = !sent && isBulk(headers, labelIds, from.address);
   const found: Found = bulk ? { files: [] } : bodies(raw.payload);
   const subject = headers.get("subject")?.trim() ?? "";
   try {
@@ -209,9 +210,11 @@ function decodeEntities(text: string): string {
 /** A signature: the standard delimiter, or a phone's sign-off. */
 const SIGNATURE_START = [/^-- ?$/m, /^Sent from my (iPhone|iPad|Android|phone)/im, /^Get Outlook for /im];
 
-/** The new part of a plain-text email: quoted history, `>` lines and the signature gone. */
+/** The new part of a plain-text email: quoted history, `>` lines and the signature gone. Answers written between `>` lines stay. */
 export function newContent(text: string): string {
   let cut = text.replace(/\r\n/g, "\n");
+  // Only `>` lines tell the quote from an answer in it, so a quote without them is still cut whole.
+  if (INLINE_ANSWER.test(cut)) cut = cut.replaceAll(MARKED_ATTRIBUTION, "");
   for (const pattern of [...QUOTE_START, ...SIGNATURE_START]) {
     const match = pattern.exec(cut);
     if (match) cut = cut.slice(0, match.index);

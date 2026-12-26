@@ -25,8 +25,8 @@ const expireRef = makeFunctionReference<"mutation", { clientKey: string }, null>
 export const EXPIRING_KINDS = new Set<CommaOutboxPayload["kind"]>(["send", "sendAttachment", "sendContact", "createChat", "createFaceTimeLink", "sendScheduledNow", "sendEmail"]);
 
 /**
- * How long after a lost answer Slack or Gmail may still find the send: checks at 20 seconds and 2 minutes, each of which
- * can wait half a minute on every request it makes.
+ * How long after a lost answer the send may still be found. Slack and Gmail check at 20 seconds and 2 minutes, each of
+ * which can wait half a minute on every request it makes. For iMessage the Mini rereads Messages every two minutes.
  */
 const UNKNOWN_CHECK_WINDOW_MS = 3.5 * 60_000;
 export const STILL_CHECKING = "Still checking whether this send went through. Wait a moment before trying again.";

@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Read-only snapshot capture. Default is Master only; --complete needs lane release."""
-import argparse, datetime, hashlib, json, os, pathlib, subprocess, sys, urllib.request
+import argparse, datetime, hashlib, json, os, pathlib, subprocess, sys, urllib.parse, urllib.request
 
 ARCHIVE = pathlib.Path('/Users/mimen/.local/state/migration-deletions/final-20261018/C')
-# Deployment names come from the caller's environment so they stay out of the repository.
-if 'CONVEX_DEPLOYMENT' not in os.environ:
-    sys.exit('Set CONVEX_DEPLOYMENT to the Master DB deployment')
-ENV = dict(os.environ)
-ENDPOINT = os.environ['AUF_CANONICAL_CONTACT_READ_URL']
 HUMANS = pathlib.Path(__file__).with_name('auf-humans.ts')
 
 
+def validate_https_endpoint(url):
+    endpoint = (url or '').strip()
+    parsed = urllib.parse.urlparse(endpoint)
+    if parsed.scheme != 'https' or not parsed.netloc:
+        raise RuntimeError('Read URL must be an https:// endpoint')
+    return endpoint
+
+
 def cli(args):
-    result = subprocess.run(['bunx', 'convex', *args], env=ENV, capture_output=True, text=True)
+    result = subprocess.run(['bunx', 'convex', *args], env=dict(os.environ), capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError('Read-only Convex command failed; raw output withheld')
     return result.stdout
@@ -43,8 +46,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise RuntimeError('Redirect denied')
 
 
-def request(url, token, body=None):
-    if url != ENDPOINT:
+def request(url, endpoint, token, body=None):
+    expected = validate_https_endpoint(endpoint)
+    if url != expected:
         raise RuntimeError('Read URL denied')
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}, method='POST' if data else 'GET')
@@ -57,8 +61,16 @@ def main():
     parser.add_argument('--complete', action='store_true')
     parser.add_argument('--airtable-lane-released', action='store_true')
     args = parser.parse_args()
+    # Deployment names come from the caller's environment so they stay out of the repository.
+    if 'CONVEX_DEPLOYMENT' not in os.environ:
+        sys.exit('Set CONVEX_DEPLOYMENT to the Master DB deployment')
     if args.complete and not args.airtable_lane_released:
         raise RuntimeError('Airtable lane release required')
+    endpoint = None
+    if args.complete:
+        if 'AUF_CANONICAL_CONTACT_READ_URL' not in os.environ:
+            sys.exit('Set AUF_CANONICAL_CONTACT_READ_URL to the https:// canonical contact read endpoint')
+        endpoint = validate_https_endpoint(os.environ['AUF_CANONICAL_CONTACT_READ_URL'])
     started = datetime.datetime.now(datetime.timezone.utc).isoformat()
     root = ARCHIVE / ('master-preview-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'))
     root.mkdir(mode=0o700)
@@ -76,7 +88,7 @@ def main():
         human_ids = list(dict.fromkeys([r['id'] for r in records] + [p['airtable_human_id'] for p in data['people'] if p.get('airtable_human_id')] + [r['source_contact_id'] for r in data['identities'] if r['source'] == 'airtable_human' and r.get('source_contact_id')]))
         snapshot = {'contacts': [], 'resolutions': []}
         for start in range(0, len(human_ids), 100):
-            page = request(ENDPOINT, token, {'humanIds': human_ids[start:start + 100]})
+            page = request(endpoint, endpoint, token, {'humanIds': human_ids[start:start + 100]})
             for key in snapshot:
                 snapshot[key].extend(page[key])
         data.update(records=records, canonical=snapshot, complete=True)

@@ -195,6 +195,34 @@ describe("BlueBubblesClient slow sends", () => {
   });
 });
 
+describe("BlueBubblesClient sends Messages already has", () => {
+  /** What a send returns when BlueBubbles answers 500 with this error. */
+  async function answered(error: string, send: (client: BlueBubblesClient) => Promise<unknown>) {
+    const transport = spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({ status: 500, message: "Message Send Error", error: { type: "iMessage Error", message: error } }, { status: 500 })) as unknown as typeof fetch);
+    try {
+      return await send(new BlueBubblesClient("http://127.0.0.1:1234", "test-password"));
+    } finally {
+      transport.mockRestore();
+    }
+  }
+  const file = (client: BlueBubblesClient) => client.sendAttachment("iMessage;-;+15550001111", "a.txt", new Uint8Array([1, 2]));
+  const newChat = (client: BlueBubblesClient) => client.createChat(["+15550001111"], "Hello");
+
+  test("a file or new chat BlueBubbles handed over and then lost sight of is unknown, not failed", async () => {
+    expect(await answered("Failed to send attachment! Attachment not found in database after 60 seconds!", file)).toMatchObject({ ok: false, unknown: true });
+    expect(await answered("Message send timeout", newChat)).toMatchObject({ ok: false, unknown: true });
+    expect(await answered("Failed to create new chat! Message not found after 30 seconds!", newChat)).toMatchObject({ ok: false, unknown: true });
+    expect(await answered("Failed to create new chat! Chat not found!", newChat)).toMatchObject({ ok: false, unknown: true });
+  });
+
+  test("a send Messages refused is still failed", async () => {
+    for (const error of ["Failed to send attachment!", "Failed to send message! See attached message error code."]) {
+      expect(await answered(error, file)).not.toHaveProperty("unknown");
+    }
+  });
+});
+
 describe("BlueBubblesClient password redaction", () => {
   const secret = "s3cr3t!p@ss+9";
   const encoded = encodeURIComponent(secret);

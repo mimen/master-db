@@ -64,6 +64,7 @@ if (process.env.COMMA_MAIL_WORKSPACE_CHILD !== "1") {
   mock.module("@/components/desktop-shell-context", () => ({ useDesktopShellContext: () => ({}), useDesktopShellState: () => ({}) }));
   mock.module("@/components/desktop-split", () => ({ DesktopSplit: nothing }));
   mock.module("@/components/empty-state", () => ({ SelectionEmpty: nothing }));
+  mock.module("@/components/mail-health-banner", () => ({ MailHealthBanner: nothing }));
   mock.module("@/components/media", () => ({ FileCard: nothing }));
   mock.module("@/components/message-meta", () => ({ formatFileSize: String }));
   mock.module("@/components/motion/liquid-tabs", () => ({ LiquidTabs: nothing }));

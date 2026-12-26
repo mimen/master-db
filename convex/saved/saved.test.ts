@@ -166,6 +166,26 @@ describe("saved items", () => {
     expect((await call("/saved/ingest", "Bearer s3cret", { items: [{ platform: "tiktok" }] })).status).toBe(400);
   });
 
+  test("listByTag finds matches beyond the first 25 rows and tagCounts scopes to the requested status", async () => {
+    const t = convexTest(schema, modules);
+    const authed = t.withIdentity({ email: ALLOWED_EMAIL });
+    const batch = Array.from({ length: 30 }, (_, i) => ({
+      ...post(`p-${i}`, `item ${i}`),
+      collections: i === 0 || i === 1 ? ["deep-tag"] : ["other"],
+    }));
+    await t.mutation(internal.saved.ingest.upsertItems, { items: batch });
+    const allNew = await authed.query(api.saved.public.listByTag, { status: "new", tag: "deep-tag", limit: 1 });
+    expect(allNew.items.map((row) => row.platform_id)).toEqual(["p-1"]);
+    expect(allNew.hasMore).toBe(true);
+    const more = await authed.query(api.saved.public.listByTag, { status: "new", tag: "deep-tag", limit: 5 });
+    expect(more.items.map((row) => row.platform_id)).toEqual(["p-1", "p-0"]);
+    expect(more.hasMore).toBe(false);
+
+    await authed.mutation(api.saved.public.setStatus, { id: more.items[0]!._id, status: "done" });
+    expect(await authed.query(api.saved.public.tagCounts, { status: "done" })).toEqual([{ tag: "deep-tag", count: 1 }]);
+    expect(await authed.query(api.saved.public.tagCounts, { status: "new" })).toContainEqual({ tag: "deep-tag", count: 1 });
+  });
+
   test("list rejects an unauthenticated caller", async () => {
     const t = convexTest(schema, modules);
     await expect(t.query(api.saved.public.list, firstPage)).rejects.toThrow(/Unauthorized/);

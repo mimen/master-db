@@ -31,13 +31,25 @@ const ATTRIBUTES = new Set([
 const LINK_SCHEMES = /^(https?:|mailto:|tel:)/i;
 const DATA_IMAGE = /^data:image\/(png|gif|jpe?g|webp);base64,/i;
 
+/** Decodes CSS backslash escapes per CSS Syntax Level 3 §4.3.7 so escaped keywords (`\75rl`, `@\69mport`) cannot bypass filters. */
+function decodeCssEscapes(css: string): string {
+  return css
+    .replace(/\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?/g, (_, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "\uFFFD";
+      return String.fromCodePoint(code);
+    })
+    .replace(/\\([^\r\n\f0-9a-fA-F])/g, "$1")
+    .replace(/\\/g, "");
+}
+
 /** CSS that fetches or runs something. A remote image through CSS would be a tracking pixel too. */
 function cleanCss(css: string): string {
-  return css
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/@import[^;]*;?/gi, "")
-    .replace(/(?:-webkit-)?image-set\s*\([^)]*\)/gi, "none")
-    .replace(/url\s*\([^)]*\)/gi, "none")
+  return decodeCssEscapes(css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ""))
+    .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, "")
+    .replace(/@import[^;}]*;?/gi, "")
+    .replace(/(?:-webkit-)?image-set\s*\([^)}]*\)?/gi, "none")
+    .replace(/(?:url|src)\s*\([^)}]*\)?/gi, "none")
     .replace(/expression\s*\(/gi, "(")
     .replace(/(behavior|-moz-binding)\s*:/gi, "x-blocked:")
     .replace(/javascript:/gi, "");
@@ -46,10 +58,10 @@ function cleanCss(css: string): string {
 const attr = (element: Element, name: string) => element.attrs.find((candidate) => candidate.name === name)?.value;
 
 /** A 1×1 or hidden image, the shape tracking pixels take. */
-function isPixel(element: Element): boolean {
+function isPixel(element: Element, cleanedStyle?: string): boolean {
   const tiny = (value: string | undefined) => value !== undefined && /^\s*0*[0-2](\.\d+)?(px|em|%)?\s*$/.test(value);
   // `!important` sits where the declaration boundary was, so width:1px !important used to load.
-  const style = (attr(element, "style") ?? "").toLowerCase().replace(/\s|!important/g, "");
+  const style = (cleanedStyle ?? cleanCss(attr(element, "style") ?? "")).toLowerCase().replace(/\s|!important/g, "");
   return tiny(attr(element, "width")) || tiny(attr(element, "height")) ||
     /(^|;)(width|height|max-width|max-height):0*[0-2](\.\d+)?(px|em|%)?(;|$)/.test(style) ||
     /display:none|visibility:hidden|opacity:0(\.0+)?(;|$)|(^|;)(left|top):-\d{4,}(px)?(;|$)/.test(style);
@@ -59,15 +71,20 @@ type Counts = { blockedImages: number };
 
 /** Rewrites one element's attributes in place; false when the element should go entirely. */
 function cleanElement(element: Element, counts: Counts): boolean {
+  let cleanedStyle: string | undefined;
   const kept = element.attrs.filter((candidate) => ATTRIBUTES.has(candidate.name))
-    .map((candidate) => candidate.name === "style" ? { ...candidate, value: cleanCss(candidate.value) } : candidate);
+    .map((candidate) => {
+      if (candidate.name !== "style") return candidate;
+      cleanedStyle = cleanCss(candidate.value);
+      return { ...candidate, value: cleanedStyle };
+    });
   if (element.tagName === "a") {
     const href = attr(element, "href")?.trim();
     if (href && LINK_SCHEMES.test(href)) kept.push({ name: "href", value: href }, { name: "target", value: "_blank" }, { name: "rel", value: "noopener noreferrer" });
   }
   if (element.tagName === "img") {
     const src = attr(element, "src")?.trim() ?? "";
-    if (isPixel(element)) return false;
+    if (isPixel(element, cleanedStyle ?? "")) return false;
     if (DATA_IMAGE.test(src)) kept.push({ name: "src", value: src });
     // An inline attachment. The reader swaps in its stored bytes as a data: URL, which the CSP already allows.
     else if (/^cid:/i.test(src)) kept.push({ name: "data-comma-cid", value: src.slice(4) });
@@ -164,6 +181,30 @@ function isQuoteOrSignature(element: Element): boolean {
     (element.tagName === "blockquote" && attr(element, "type") === "cite");
 }
 
+/** The first words inside, trimmed where they are found and not again at every level around them. */
+function firstText(node: Node): string {
+  if (defaultTreeAdapter.isTextNode(node)) return node.value.trimStart();
+  if (!defaultTreeAdapter.isElementNode(node)) return "";
+  for (const child of node.childNodes) {
+    const text = firstText(child);
+    if (text) return text;
+  }
+  return "";
+}
+
+/**
+ * What was written under a quoted part inside Gmail's quote: answering between the lines splits its blockquote, and
+ * leaves the answers beside the pieces.
+ */
+function answersIn(element: Element): Node[] {
+  if (element.tagName === "blockquote" || !/ gmail_quote /.test(` ${attr(element, "class") ?? ""} `)) return [];
+  const quoted = (node: Node) => defaultTreeAdapter.isElementNode(node) && node.tagName === "blockquote";
+  // A forward's dashes head the same wrapper, and everything under them is somebody else's.
+  if (firstText(element).startsWith("-----")) return [];
+  const first = element.childNodes.findIndex(quoted);
+  return first < 0 ? [] : element.childNodes.slice(first).filter((node) => !quoted(node));
+}
+
 /** HTML as plain text, block by block. With `newOnly`, quoted history and signatures are left out. */
 export function htmlToText(html: string, { newOnly = false }: { newOnly?: boolean } = {}): string {
   const parts: string[] = [];
@@ -174,7 +215,10 @@ export function htmlToText(html: string, { newOnly = false }: { newOnly?: boolea
     }
     if (!defaultTreeAdapter.isElementNode(node) && node.nodeName !== "#document") return;
     const element = defaultTreeAdapter.isElementNode(node) ? node : null;
-    if (element && (SKIPPED.has(element.tagName) || (newOnly && isQuoteOrSignature(element)))) return;
+    if (element && (SKIPPED.has(element.tagName) || (newOnly && isQuoteOrSignature(element)))) {
+      if (newOnly) for (const answer of answersIn(element)) walk(answer);
+      return;
+    }
     const block = element !== null && BLOCKS.has(element.tagName);
     if (block) parts.push("\n");
     for (const child of (node as ParentNode).childNodes) walk(child);

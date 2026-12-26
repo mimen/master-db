@@ -11,6 +11,7 @@ import { normalizeModules } from "../test-utils.vitest";
 import { ALIAS, FakeGmail, MAILBOX, PUSH_TOPIC, pushBody, stubGmailEnv, type FakeMail } from "./fakeGmail.vitest";
 import { decodeGmailAttachment } from "./gmailFileDownload";
 import { parseGmailMessage, type RawGmailMessage } from "./gmailMessage";
+import { resetGoogleCertsCache } from "./gmailPush";
 import { GMAIL_SCOPES } from "./googleAuth";
 
 // A wait inside a sync moves the clock and returns, so how far a sync gets never depends on how fast this machine is.
@@ -27,6 +28,7 @@ beforeEach(() => {
   google = new FakeGmail().install();
 });
 afterEach(() => {
+  resetGoogleCertsCache();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -324,7 +326,7 @@ describe("archive in both directions, from Gmail", () => {
     expect(sam.gmail!.inInbox).toBe(false);
 
     await t.mutation(internal.comma.gmailSync.ingestThread, { accountId: account._id, threadId: "t-sam", historyId: before.historyId, quiet: false,
-      messages: before.messages.map(parseGmailMessage) });
+      messages: before.messages.map((raw) => parseGmailMessage(raw)) });
     expect((await thread(t, "t-sam"))!.gmail!.inInbox).toBe(false);
     expect((await stateOf(t, sam._id))?.dismissedUnrespondedGuid).toBe("m1");
   });

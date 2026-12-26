@@ -5,12 +5,16 @@ import { fetchAccessToken } from "./convex-token";
 for (const forceRefreshToken of [false, true]) {
   test(`fetches the Mini session token, forced=${forceRefreshToken}`, async () => {
     const urls: string[] = [];
-    const fetcher = Object.assign(async (input: RequestInfo | URL) => {
+    const named: boolean[] = [];
+    const fetcher = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
       urls.push(String(input));
+      named.push(new Headers(init?.headers).has("X-Comma-Client"));
       return Response.json({ token: "access-token" });
     }, { preconnect: fetch.preconnect });
     expect(await fetchAccessToken("http://localhost:8399", { forceRefreshToken }, fetcher)).toBe("access-token");
     expect(urls).toEqual([`http://localhost:8399/api/convex-token${forceRefreshToken ? "?refresh=1" : ""}`]);
+    // The Mini refuses a request that doesn't say it is Comma's, and the iPhone sends no Sec-Fetch-Site.
+    expect(named).toEqual([true]);
   });
 }
 

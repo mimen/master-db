@@ -21,7 +21,7 @@ import { imessage, isGroupKind, PLATFORM_IDENTITY } from "./conversationIdentity
 import { findAlias, findAttachment, findByChatGuid, findByKey, findMessage } from "./conversationLookup";
 import { resurfaceOnMessages } from "./later";
 import { FLAT_ATTACHMENT_UNSET, FLAT_MESSAGE_UNSET, inScope, MODEL_TEXT_UNSET, postedAttachment, postedMessage, type AccountScope } from "./messageShape";
-import { landEcho, refreshLastMessage } from "./pendingSends";
+import { landEcho, landUnkeyedCopy, refreshLastMessage } from "./pendingSends";
 import { schedulePersonSummaries } from "./personSummaries";
 import { fromTapback } from "./reactions";
 import { applyReaction } from "./reactionStore";
@@ -158,6 +158,7 @@ export const upsertMessages = internalMutation({
       if (existing) await ctx.db.patch(existing._id, { ...MODEL_TEXT_UNSET, ...message, ...FLAT_MESSAGE_UNSET });
       else await ctx.db.insert("comma_messages", message);
       await landEcho(ctx, message);
+      if (account.platform === "imessage") await landUnkeyedCopy(ctx, message);
       written++;
       if (!isPendingGuid(message.guid) && !imessage.isAssociatedMessage && !message.retracted && !message.isGroupEvent) real.push(message);
       touchedConversations.add(message.conversationId);

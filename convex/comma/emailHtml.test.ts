@@ -84,6 +84,24 @@ describe("cleanEmailHtml", () => {
     expect(html).not.toMatch(/<script|alert\(|image-set|track\.test/i);
     expect(html).toContain("<p>Safe</p>");
   });
+
+  test("CSS hex escapes, unclosed url()/image-set(), and comment-split tracking pixels are neutralized", () => {
+    const { html, blockedImages } = cleanEmailHtml(
+      `<style>@\\69mport "https://evil.test/x.css"; .b{background:\\75rl(https://track.test/a.gif)}</style>` +
+      `<style>\\3c /style><script>alert(1)</script></style>` +
+      `<div style="background-image: url(https://track.test/unclosed.gif"></div>` +
+      `<div style="background-image: \\69mage-set('https://track.test/set.gif' 1x"></div>` +
+      `<img src="https://track.test/p1.gif" style="width:/*c*/1px;height:/*c*/1px">` +
+      `<img src="https://track.test/p2.gif" style="display:/*c*/none">` +
+      `<img src="https://track.test/p3.gif" style="w\\69 dth:1px">` +
+      `<p>Clean</p>`,
+    );
+    expect(html).not.toContain("evil.test");
+    expect(html).not.toContain("track.test");
+    expect(html).not.toMatch(/<script|alert\(/i);
+    expect(blockedImages).toBe(0);
+    expect(html).toContain("<p>Clean</p>");
+  });
 });
 
 describe("htmlToText", () => {
@@ -97,5 +115,24 @@ describe("htmlToText", () => {
   test("newOnly leaves out Gmail's quote and signature", () => {
     expect(htmlToText(reply, { newOnly: true })).toBe("Sounds good, see you at 8.");
     expect(htmlToText(reply)).toContain("Doors at 8?");
+  });
+
+  test("newOnly keeps answers written between the lines of Gmail's quote, and only those", () => {
+    const quote = (inside: string) => `<div dir="ltr">Answers below.</div><br><div class="gmail_quote gmail_quote_container"><div class="gmail_attr">On Fri, Nov 6, 2026 at 9:00 AM Milad wrote:<br></div>${inside}</div>`;
+    const answered = quote(`<blockquote class="gmail_quote"><div>Doors at 8?</div></blockquote><div><br></div><div>Yes, 8.</div><blockquote class="gmail_quote">Parking?<div class="gmail_quote"><blockquote>Older</blockquote>Older answer</div></blockquote><div>Behind the venue.</div>`);
+    expect(htmlToText(answered, { newOnly: true })).toBe("Answers below.\n\nYes, 8.\n\nBehind the venue.");
+    // A signature under the quote is no answer.
+    expect(htmlToText(quote(`<blockquote>Doors?</blockquote><br><div class="gmail_signature">Sam</div>`), { newOnly: true })).toBe("Answers below.");
+    // Nobody wrote anything in a forward.
+    const forward = `<div>FYI</div><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: Sam</div><blockquote>Terms?</blockquote><div>I agree to pay 4000.</div></div>`;
+    expect(htmlToText(forward, { newOnly: true })).toBe("FYI");
+    const nested = "<div class=gmail_quote><blockquote>q</blockquote>".repeat(200);
+    expect(htmlToText(`${nested}Deep answer`, { newOnly: true })).toBe("Deep answer");
+  });
+
+  test("a deep quote around a huge blank stretch is read in moments, so no email can hold up its mailbox", () => {
+    const depth = 400;
+    const html = `${"<div class=gmail_quote><blockquote></blockquote>".repeat(depth)}${" ".repeat(500_000)}Deep answer`;
+    expect(htmlToText(html, { newOnly: true })).toBe("Deep answer");
   });
 });

@@ -34,4 +34,20 @@ describe("splitQuote", () => {
     const withAttr = "Inline:\n\nOn Sun, Mar 1, Sam wrote:\n> Question 1?\n\n  Answer 1.\n> Question 2?\nAnswer 2.";
     expect(splitQuote(withAttr)).toBeNull();
   });
+
+  test("a line to sign on does not start the quote, and Outlook's line above its headers does", () => {
+    expect(splitQuote("Terms:\n____________________\nPay 50% up front.")).toBeNull();
+    expect(splitQuote("Please sign.\n____________________\nName:\nDate:\n\nThen send the deposit by Friday.")).toBeNull();
+    expect(splitQuote("Please sign.\n____________________\nTenant: Sam\n\nThen send the deposit by Friday.")).toBeNull();
+    for (const below of ["From: Sam\nSent: Friday", "*From:* Sam", "De : Sam", "Od: Sam", "\nVon: Sam", "Microsoft Teams meeting", "crew mailing list"]) {
+      expect(splitQuote(`Done.\n\n________________________________\n${below}`)?.fresh).toBe("Done.");
+    }
+  });
+
+  test("a hostile run of blank lines or spaces is read at once", () => {
+    const started = performance.now();
+    expect(splitQuote(`Hi\n${"_".repeat(10)}\n${"\n".repeat(20_000)}x`)).toBeNull();
+    expect(splitQuote(`Hi\n${"_".repeat(10)}\n${" ".repeat(20_000)}x`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(200);
+  });
 });

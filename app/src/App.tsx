@@ -22,24 +22,24 @@ export function App() {
       <ConvexAuthProvider client={convex}>
         <AuthGate>
           <Router>
-            <CountProvider>
-              <OptimisticUpdatesProvider>
-                <DialogProvider>
-                  <SidebarProvider defaultOpen>
-                    <Switch>
-                      <Route path="/saved" component={SavedInboxView} />
-                      <Route>
+            <Switch>
+              <Route path="/saved" component={SavedInboxView} />
+              <Route>
+                <CountProvider>
+                  <OptimisticUpdatesProvider>
+                    <DialogProvider>
+                      <SidebarProvider defaultOpen>
                         <HeaderSlotProvider>
                           <Layout />
                         </HeaderSlotProvider>
-                      </Route>
-                    </Switch>
-                    <DialogManager />
-                    <Toaster />
-                  </SidebarProvider>
-                </DialogProvider>
-              </OptimisticUpdatesProvider>
-            </CountProvider>
+                        <DialogManager />
+                      </SidebarProvider>
+                    </DialogProvider>
+                  </OptimisticUpdatesProvider>
+                </CountProvider>
+              </Route>
+            </Switch>
+            <Toaster />
           </Router>
         </AuthGate>
       </ConvexAuthProvider>

@@ -1,13 +1,18 @@
 import { createApp } from "./app";
 import { withBranchManifest } from "./branch-manifest";
 import { BlueBubblesClient } from "./bluebubbles";
-import { loadConfig } from "./config";
+import { loadConfig, shouldRunBackgroundServices } from "./config";
 import { OverlayDb } from "./db";
 
 const config = loadConfig();
 const bb = new BlueBubblesClient(config.bbUrl, config.bbPassword);
 const db = new OverlayDb(config.dbPath);
-const { app } = await createApp({ config, bb, db });
+const { app } = await createApp({
+  config,
+  bb,
+  db,
+  backgroundServices: shouldRunBackgroundServices(Bun.env),
+});
 
 console.log(`imsg server on ${config.hostname}:${config.port}`);
 
