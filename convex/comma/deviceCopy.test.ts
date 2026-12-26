@@ -33,6 +33,9 @@ const rng = (seed: number) => () => {
 
 const tick = (ms = 0) => new Promise((resolve) => realTimeout(resolve, ms));
 
+/** Answers the server was asked for on a watch, and how many of them have come back. */
+const asks = { begun: 0, over: 0 };
+
 function world(random: () => number = () => 0.5) {
   const t = convexTest(schema, modules);
   const me = t.withIdentity({ subject: "me", email: ALLOWED_EMAIL });
@@ -43,12 +46,15 @@ function world(random: () => number = () => 0.5) {
   const tracked: Question[] = [{ ask: "conversations" }];
   const moment = async () => Object.fromEntries(await Promise.all(tracked.map(async (question) => [JSON.stringify(question), textOf(await serverSays({ me }, question))] as const)));
 
+  /** How many lines the server's log has. */
+  const written = async () => (await me.query(api.comma.copy.follow, {})).place.reduce((sum, seq) => sum + seq, 0);
+
   /** One device's connection. `late` keeps some answers back and delivers them after newer ones. */
   const connect = (late = false) => {
     const watches = new Map<number, { name: string; args: Record<string, unknown>; onValue: (value: unknown) => void; onError: (error: Error) => void; last: string | null }>();
     const listeners = new Set<() => void>();
     let next = 0;
-    const state = { late, fills: 0, up: true, fail: 0, refuse: null as string | null, denied: false, held: [] as (() => void)[], push: async () => {} };
+    const state = { late, fills: 0, up: true, fail: 0, refuse: null as string | null, denied: false, slow: null as Promise<void> | null, held: [] as (() => void)[], push: async () => {} };
     const query = async (name: string, args: Record<string, unknown>) => {
       if (!state.up || state.fail-- > 0) throw new Error("no connection");
       if (state.denied) throw new Error("Unauthorized");
@@ -57,19 +63,26 @@ function world(random: () => number = () => 0.5) {
       const ask = async () => JSON.parse(JSON.stringify(await me.query(makeFunctionReference(name) as FunctionReference<"query">, args))) as unknown;
       if (name !== "comma/copy:follow") return await ask();
       for (;;) {
-        // The answer counts only if nothing was written while this looked.
-        const before = await moment();
+        // The answer counts only if nothing was written while this looked. The log tells: a message that came and was
+        // unsent meanwhile leaves the lists as they were.
+        const before = await written();
+        const said = await moment();
         const answer = await ask();
-        if (JSON.stringify(await moment()) !== JSON.stringify(before)) continue;
+        if (await written() !== before) continue;
         // Two devices can ask at once and be answered out of turn, so a moment is filed by its place in the log.
         const at = (answer as { place: number[] }).place.reduce((sum, seq) => sum + seq, 0);
         const after = moments.findIndex((moment) => moment.at > at);
-        moments.splice(after < 0 ? moments.length : after, 0, { at, said: before });
+        moments.splice(after < 0 ? moments.length : after, 0, { at, said });
         if (after >= 0) misfiled.count++;
         return answer;
       }
     };
     const answer = async (id: number) => {
+      asks.begun++;
+      try { await tell(id); } finally { asks.over++; }
+    };
+    const tell = async (id: number) => {
+      if (state.slow) await state.slow;
       const watch = watches.get(id);
       if (!watch || !state.up) return;
       if (state.denied) return watch.onError(new Error("Unauthorized"));
@@ -172,10 +185,12 @@ const seen = (value: unknown) => JSON.parse(JSON.stringify(value, (key, inner: u
 const textOf = (value: unknown) => JSON.stringify(seen(value), (_, inner: unknown) => inner !== null && typeof inner === "object" && !Array.isArray(inner)
   ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1))) : inner);
 
+/** An older answer also makes a copy say that it has caught up, and it then asks again from there. So no answer may be on its way. */
 async function quiet(copy: DeviceCopy) {
   for (let i = 0; i < 2_000; i++) {
+    const { begun, over } = asks;
     await copy.idle();
-    if (copy.status().caughtUp && copy.status().filled) return;
+    if (begun === over && begun === asks.begun && copy.status().caughtUp && copy.status().filled) return;
     await tick(1);
   }
   throw new Error(`The copy never caught up: ${JSON.stringify(copy.status())}`);
@@ -880,6 +895,28 @@ describe("the device copy ends where the server is", () => {
     };
     expect(await listed(saved)).toEqual(seen(saved.conversations));
     expect(await listed({ ...saved, code: "older" })).toEqual(seen(await serverSays(w, { ask: "conversations" })));
+  }, 30_000);
+
+  test("a copy is only quiet once the answer it asked for after an older one has come back", async () => {
+    const w = world(rng(58));
+    const { does } = life(w, rng(58));
+    for (let i = 0; i < 3; i++) await does.chat();
+    const net = w.connect();
+    const copy = await start(w, disk().open().storage, net.server);
+    await quiet(copy);
+    await does.message();
+    await net.push();
+    // The copy applies that, asks again from there, and is not answered while the server hears of one more message.
+    let release = () => {};
+    net.slow = new Promise((resolve) => { release = resolve; });
+    await does.message();
+    const early = await Promise.race([quiet(copy).then(() => true), tick(100).then(() => false)]);
+    net.slow = null;
+    release();
+    expect(early).toBe(false);
+    await quiet(copy);
+    await expectSame(w, copy);
+    copy.stop();
   }, 30_000);
 
   test("a damaged copy that could not be erased at once is never built upon", async () => {
