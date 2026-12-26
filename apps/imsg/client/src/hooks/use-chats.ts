@@ -1,18 +1,26 @@
-import { useConvexConnectionState, usePaginatedQuery, useQuery } from "convex/react";
-import { createElement, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import type { ConnectionState } from "convex/browser";
+import { usePaginatedQuery, useQuery } from "convex/react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Platform } from "react-native";
 import { bridgeSnapshot, getSealedChatSnapshot, saveChatSnapshot, subscribeSealedChatSnapshot } from "@/lib/chat-snapshot";
 import { agentApi } from "@/lib/agent-api";
-import { conversationToChat, withAgents, withDrafts, withTalk } from "@/lib/convex-adapters";
-import { startCopySoon } from "@/lib/copy-start";
+import { conversationToChat, type ConvexConversation, withAgents, withDrafts, withTalk } from "@/lib/convex-adapters";
+import { applyCopyOverlays, useCopyOverlays } from "@/lib/copy-overlays";
+import { shouldUseCopy, useCopyFollow, useOldOnScreen, useShowsCopy } from "@/lib/copy-start";
 import { commaApi, talkItemsApi } from "@/lib/convex-api";
 import { isCaughtUp } from "@/lib/live-socket";
+import type { Question } from "@/device-copy/port";
 import { usePendingRenames } from "@/lib/pending-renames";
 import { useDirectoryWithPendingSends } from "@/lib/pending-sends";
 import { useAgentSettings } from "@/lib/settings";
-import { computeCounts, matchesFilters } from "@shared/chat-state";
+import { signIn } from "@/lib/sign-in";
+import { listCounts } from "@/lib/list-counts";
+import { sharedBy } from "@/lib/same-rows";
+import { matchesFilters } from "@shared/chat-state";
 import type { ChatSummary, StateCounts, StateFilter, TypeFilter } from "@shared/types";
 import { ChatDirectoryContext, useChatDirectory } from "./use-chat-directory";
+import { useConnection } from "./use-connection";
+import { useSameList } from "./use-same-list";
 
 interface UseChatsResult {
   chats: ChatSummary[];
@@ -20,18 +28,26 @@ interface UseChatsResult {
   allChats: ChatSummary[];
   counts: StateCounts | null;
   loading: boolean;
-  error: string | null;
+  /** "behind": connected, but something on screen comes from a copy that is behind. Sending works. */
+  error: "offline" | "behind" | null;
   refresh: () => void;
 }
 
 /** Fills the tallest list on first paint; a smaller first page grows the list visibly as it loads. */
 const CONVERSATION_PAGE = 25;
+const CONVERSATIONS_QUESTION: Question = { ask: "conversations" };
 
 /**
- * Every conversation from Convex, live. Pages load one after another until the list is complete.
+ * Every conversation from the device copy when complete, with live Convex paginated queries beside
+ * it to feed the side-by-side comparator and correct on any mismatch.
  * Only ChatDirectoryProvider calls this; everything else reads useChatDirectory.
  */
 export function useConvexChats(): { chats: ChatSummary[] | null } {
+  const copyAnswer = useCopyFollow(CONVERSATIONS_QUESTION);
+  const overlays = useCopyOverlays();
+  const caughtUp = useConnection(isCaughtUp);
+  const browserOnline = useBrowserOnline();
+
   // A new message re-runs the page holding its conversation, and the busiest conversations sit
   // in the first page. Convex splits a page longer than twice initialNumItems and reads its rows
   // again for the halves, so loadMore asks for no more than that.
@@ -43,23 +59,33 @@ export function useConvexChats(): { chats: ChatSummary[] | null } {
   useEffect(() => {
     if (status === "CanLoadMore") loadMore(CONVERSATION_PAGE * 2);
   }, [status, loadMore]);
-  // An optimistic update hands back the untouched rows themselves, so they keep their summaries and rows skip rendering.
-  const summaries = useRef(new WeakMap<(typeof results)[number], ChatSummary>());
-  const chats = useMemo(() => results.map((row) => {
-    let chat = summaries.current.get(row);
-    if (!chat) summaries.current.set(row, chat = conversationToChat(row));
-    return chat;
-  }), [results]);
+  // The copy's rows and the server's are different objects that mostly say the same, and share their summaries.
+  const [summaryOf] = useState(() => sharedBy((row: ConvexConversation) => row._id, (row) => conversationToChat(row)));
+  const chats = useSameList(useMemo(() => results.map(summaryOf), [results, summaryOf]));
+  const rawCopyRows = copyAnswer?.complete ? (copyAnswer.value as ConvexConversation[]) : null;
+  const copyRows = useMemo(() => applyCopyOverlays(rawCopyRows, overlays), [rawCopyRows, overlays]);
+  const copyChats = useMemo(() => copyRows && copyRows.map(summaryOf), [copyRows, summaryOf]);
+
+  const useCopy = copyRows !== null && (status !== "Exhausted" || shouldUseCopy({
+    key: "conversations",
+    conversationIds: () => copyRows.map((row) => row._id),
+    copyValue: copyRows,
+    liveValue: results,
+    ready: caughtUp && browserOnline,
+  }));
+  useShowsCopy(useCopy);
+
   // Hydrated from sealed storage: bridges the gap until the live list is complete (never plaintext localStorage).
   const snapshot = useSyncExternalStore(subscribeSealedChatSnapshot, getSealedChatSnapshot, () => null);
   useEffect(() => {
     if (status !== "Exhausted") return;
     saveChatSnapshot(chats);
-    startCopySoon();
   }, [status, chats]);
   const bridged = useMemo(() => (snapshot && status !== "Exhausted" ? bridgeSnapshot(chats, snapshot) : chats), [snapshot, status, chats]);
-  return { chats: status === "LoadingFirstPage" ? snapshot : bridged };
+  return { chats: useSameList(useCopy && copyChats ? copyChats : status === "LoadingFirstPage" ? snapshot : bridged) };
 }
+
+const hasTried = (state: ConnectionState) => state.hasEverConnected || state.connectionRetries > 0;
 
 /**
  * Owns the app's one listConversations subscription. Each paginated query carries its own id,
@@ -73,15 +99,9 @@ export function ChatDirectoryProvider({ children }: { readonly children: ReactNo
   const talk = useQuery(talkItemsApi.listOpen, {});
   const { agentPane } = useAgentSettings();
   const agentChats = useQuery(agentApi.listAgentChats, agentPane ? {} : "skip");
-  // Two memos: withDrafts makes new rows, so rerunning it on an agent list update would cost every drafted row its identity.
   const drafted = useMemo(() => conversations && drafts ? withDrafts(conversations, drafts) : conversations, [conversations, drafts]);
   const talked = useMemo(() => drafted && talk ? withTalk(drafted, talk) : drafted, [drafted, talk]);
-  const joined = useRef<ChatSummary[]>([]);
-  const chats = useMemo(() => {
-    if (!talked || !agentChats) return talked;
-    joined.current = withAgents(talked, agentChats, joined.current);
-    return joined.current;
-  }, [talked, agentChats]);
+  const chats = useSameList(useMemo(() => talked && agentChats ? withAgents(talked, agentChats) : talked, [talked, agentChats]));
   const shown = usePendingRenames(useDirectoryWithPendingSends(chats));
   return createElement(ChatDirectoryContext.Provider, { value: shown }, children);
 }
@@ -97,9 +117,14 @@ export function useChats(state: StateFilter, type: TypeFilter, freezeMembership 
   const refresh = useCallback(() => undefined, []);
   // Convex reconnects on its own; this only surfaces the outage it is already riding out, until
   // the list has caught up. The browser notices a lost network first.
-  const connection = useConvexConnectionState();
+  const old = useOldOnScreen();
+  const away = useConnection((state) => (old || hasTried(state)) && !isCaughtUp(state));
   const browserOnline = useBrowserOnline();
-  const error = connection.hasEverConnected && (!isCaughtUp(connection) || !browserOnline) ? "offline" : null;
+  // Without a network the device copy still fills the screen, so a start on a plane says so too, and so does one on
+  // Wi-Fi that reaches nothing, once a first try to connect has failed.
+  const unreachable = useSyncExternalStore(signIn.subscribe, () => signIn.state() === "unreachable", () => false);
+  const offline = !browserOnline || unreachable || away;
+  const error = offline ? "offline" : old ? "behind" : null;
 
   // Passive review lenses (Unread, Settled) freeze membership so an item does
   // not jump while it is being inspected. The active triage queues enumerated
@@ -125,7 +150,7 @@ export function useChats(state: StateFilter, type: TypeFilter, freezeMembership 
     });
   }, [all, state, type, freezeMembership, held]);
   // Unknown, not zero, until the first list arrives: a zero would paint and then jump.
-  const counts = useMemo(() => (directory === null ? null : computeCounts(all, type)), [directory, all, type]);
+  const counts = useMemo(() => (directory === null ? null : listCounts(all, type)), [directory, all, type]);
 
   return { chats, allChats: all, counts, loading, error, refresh };
 }

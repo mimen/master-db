@@ -21,6 +21,8 @@ export type FromWorker =
   | { type: "failed"; id: number; message: string }
   /** A followed list: every row's id in order, and only the rows that changed. */
   | { type: "rows"; id: number; ids: string[]; changed: { _id: string }[]; rest: unknown; complete: boolean }
+  /** The copy is erasing itself, and what the page keeps beside it goes too. */
+  | { type: "erased" }
   /** The copy can't run here, so nothing should wait for it. */
   | { type: "unavailable"; message: string };
 

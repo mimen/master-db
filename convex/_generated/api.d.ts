@@ -465,6 +465,12 @@ export declare const api: {
           within?: { rows: number; shard: number };
         }
       >;
+      terms: FunctionReference<
+        "query",
+        "public",
+        {},
+        { version: number; views: string }
+      >;
     };
     drafts: {
       clearDraft: FunctionReference<

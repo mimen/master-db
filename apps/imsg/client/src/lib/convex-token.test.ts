@@ -18,20 +18,64 @@ for (const forceRefreshToken of [false, true]) {
   });
 }
 
-for (const response of [
-  () => Response.json({ error: "unavailable" }, { status: 503 }),
-  () => Response.json({ token: 7 }),
-  () => Response.json(null),
-  () => new Response("not json"),
-  () => { throw new Error("offline"); },
-]) {
-  test("token failure returns null without exposing an error or credentials", async () => {
+for (const [what, response] of [
+  ["answers 503", () => Response.json({ error: "unavailable" }, { status: 503 })],
+  ["answers without a token", () => Response.json({ token: 7 })],
+  ["answers null", () => Response.json(null)],
+  ["answers something else", () => new Response("not json")],
+  ["is out of reach", () => { throw new Error("offline"); }],
+] as const) {
+  test(`a Mini that ${what} has not refused the device, so it is asked until it gives a token`, async () => {
     let calls = 0;
-    const fetcher = Object.assign(async () => { calls++; return response(); }, { preconnect: fetch.preconnect });
-    expect(await fetchAccessToken("", { forceRefreshToken: false }, fetcher, async () => {})).toBeNull();
-    expect(calls).toBe(5);
+    const waits: number[] = [];
+    const fetcher = Object.assign(async () => (++calls > 40 ? Response.json({ token: "at-last" }) : response()), { preconnect: fetch.preconnect });
+    expect(await fetchAccessToken("", { forceRefreshToken: false }, fetcher, async (ms) => { waits.push(ms); })).toBe("at-last");
+    expect(waits.slice(0, 6)).toEqual([250, 750, 2000, 5000, 5000, 5000]);
   });
 }
+
+const failing = (calls: { count: number }) => Object.assign(async () => { calls.count++; throw new Error("offline"); }, { preconnect: fetch.preconnect });
+
+test("a device whose own session Convex refused is signed out once the Mini has had five tries", async () => {
+  const calls = { count: 0 };
+  const own = { renew: async () => null, keepFresh: async () => {} };
+  expect(await fetchAccessToken("", { forceRefreshToken: false }, failing(calls), async () => {}, () => undefined, own)).toBeNull();
+  expect(calls.count).toBe(5);
+});
+
+test("a device refused by Convex still signs in with the Mini's token", async () => {
+  let calls = 0;
+  const own = { renew: async () => null, keepFresh: async () => {} };
+  const back = Object.assign(async () => (++calls < 3 ? Response.json({}, { status: 503 }) : Response.json({ token: "mini-token" })), { preconnect: fetch.preconnect });
+  expect(await fetchAccessToken("", { forceRefreshToken: false }, back, async () => {}, () => undefined, own)).toBe("mini-token");
+});
+
+test("a device's own session is asked again once Convex can be reached, though the Mini can't", async () => {
+  const answers = [undefined, undefined, undefined, "own-token"];
+  const own = { renew: async () => answers.shift(), keepFresh: async () => {} };
+  expect(await fetchAccessToken("", { forceRefreshToken: true }, failing({ count: 0 }), async () => {}, () => undefined, own)).toBe("own-token");
+  expect(answers).toEqual([]);
+});
+
+test("a network that comes back ends the wait between tries", async () => {
+  let up = false;
+  const fetcher = Object.assign(async () => { if (!up) throw new Error("offline"); return Response.json({ token: "back" }); }, { preconnect: fetch.preconnect });
+  const page = new EventTarget();
+  const replaced = { addEventListener: globalThis.addEventListener, removeEventListener: globalThis.removeEventListener };
+  Object.assign(globalThis, { addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page) });
+  try {
+    const start = performance.now();
+    const asked = fetchAccessToken("", { forceRefreshToken: false }, fetcher, undefined, () => undefined);
+    // Past the quarter second and into the three quarters.
+    await Bun.sleep(400);
+    up = true;
+    page.dispatchEvent(new Event("online"));
+    expect(await asked).toBe("back");
+    expect(performance.now() - start).toBeLessThan(800);
+  } finally {
+    Object.assign(globalThis, replaced);
+  }
+});
 
 test("a Mini blip is retried instead of signing the client out", async () => {
   const replies = [503, 503, 200];

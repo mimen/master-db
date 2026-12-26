@@ -18,14 +18,12 @@ import { getPickRequest, subscribePickRequest } from "@/lib/later";
 import { ActionSheetProvider } from "@/lib/action-sheet";
 import { AppErrorBoundary } from "@/lib/app-error-boundary";
 import { guardWindowFileDrops } from "@/lib/attachments";
-import { fetchDeployedWebRelease, installWebReleaseMonitor } from "@/lib/deploy-reload";
 import { installShellReleaseBridge } from "@/lib/desktop-shell";
 import { hydrateDrafts } from "@/lib/drafts";
 import { ClientAuthProvider } from "@/lib/convex-auth";
 import { LightboxProvider } from "@/lib/lightbox";
 import { pendingSends } from "@/lib/pending-sends";
 import { releaseStatus } from "@/lib/release-status";
-import { installSendFailureToast } from "@/lib/send-failure-toast";
 import { hydrateSettings } from "@/lib/settings";
 import { hydrateSidebarWidth } from "@/lib/sidebar-width";
 import { ToastHost } from "@/lib/toast";
@@ -44,27 +42,39 @@ const backButton = () => <BackButton />;
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   useEffect(() => {
+    let active = true;
+    const cleanups: Array<() => void> = [];
     void hydrateDrafts();
-    const stopSendFailures = installSendFailureToast();
     void pendingSends.restore().catch(() => undefined);
     void hydrateSettings();
     void hydrateSidebarWidth();
-    const stopShell = installShellReleaseBridge(releaseStatus.setShell);
-    const stopFileDrops = Platform.OS === "web" ? guardWindowFileDrops(globalThis) : () => undefined;
-    const stopWeb = typeof globalThis.document === "undefined"
-      ? () => undefined
-      : installWebReleaseMonitor({
-          document: globalThis.document,
-          fetchRelease: () => fetchDeployedWebRelease(
-            (path) => fetch(path, { cache: "no-store" }),
-          ),
-          onRelease: releaseStatus.setDeployedWeb,
-        });
+    cleanups.push(installShellReleaseBridge(releaseStatus.setShell));
+    if (Platform.OS === "web") cleanups.push(guardWindowFileDrops(globalThis));
+    // Deferred out of entry.js: release polling and send-failure toasts are never needed before first paint.
+    void import("@/lib/send-failure-toast")
+      .then(({ installSendFailureToast }) => {
+        if (!active) return;
+        cleanups.push(installSendFailureToast());
+      })
+      .catch(() => undefined);
+    if (typeof globalThis.document !== "undefined") {
+      const doc = globalThis.document;
+      void import("@/lib/deploy-reload")
+        .then(({ fetchDeployedWebRelease, installWebReleaseMonitor }) => {
+          if (!active) return;
+          cleanups.push(
+            installWebReleaseMonitor({
+              document: doc,
+              fetchRelease: () => fetchDeployedWebRelease((path) => fetch(path, { cache: "no-store" })),
+              onRelease: releaseStatus.setDeployedWeb,
+            }),
+          );
+        })
+        .catch(() => undefined);
+    }
     return () => {
-      stopSendFailures();
-      stopWeb();
-      stopShell();
-      stopFileDrops();
+      active = false;
+      for (const stop of cleanups) stop();
     };
   }, []);
   // A render-phase throw anywhere below (a Convex query timing out, a deploy

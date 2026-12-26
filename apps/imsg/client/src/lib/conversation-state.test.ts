@@ -176,22 +176,23 @@ describe("optimistic", () => {
       lastMessage: { guid: "m1", text: "Earlier", dateCreated: 100 },
     });
     let detail: Row | null = archivedEmail;
-    let mailPage = { page: [otherEmail], isDone: true, continueCursor: "" };
+    // Mail and Today each hold a copy of the list; only patching the first found left the visible one unchanged.
+    const lists = new Map([1, 2].map((id) => [id, { page: [otherEmail], isDone: true, continueCursor: "" }]));
     type Ref = Parameters<typeof getFunctionName>[0];
     const store = {
       getQuery: (ref: Ref) => (getFunctionName(ref) === "comma/queries:getConversation" ? detail : undefined),
       getAllQueries: (ref: Ref) =>
         getFunctionName(ref) === "comma/queries:listEmailThreads"
-          ? [{ args: { paginationOpts: { numItems: 50, cursor: null } }, value: mailPage }]
+          ? [...lists].map(([id, value]) => ({ args: { paginationOpts: { numItems: 50, cursor: null, id } }, value }))
           : [],
-      setQuery: (ref: Ref, _args: unknown, value: unknown) => {
+      setQuery: (ref: Ref, args: { paginationOpts?: { id?: number } }, value: unknown) => {
         const name = getFunctionName(ref);
         if (name === "comma/queries:getConversation") detail = value as Row | null;
-        if (name === "comma/queries:listEmailThreads") mailPage = value as typeof mailPage;
+        if (name === "comma/queries:listEmailThreads") lists.set(args.paginationOpts!.id!, value as { page: Row[]; isDone: boolean; continueCursor: string });
       },
     };
     optimistic.unsettle(store as never, { conversationId: archivedEmail._id });
     expect(detail?.flags?.unresponded).toBe(true);
-    expect(mailPage.page.map((r) => r._id)).toEqual([archivedEmail._id, otherEmail._id]);
+    for (const list of lists.values()) expect(list.page.map((r) => r._id)).toEqual([archivedEmail._id, otherEmail._id]);
   });
 });

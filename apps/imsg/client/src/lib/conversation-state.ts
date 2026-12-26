@@ -1,10 +1,13 @@
 import type { OptimisticLocalStore, OptimisticUpdate } from "convex/browser";
-import { optimisticallyUpdateValueInPaginatedQuery } from "convex/react";
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
 import type { ConversationId } from "@shared/types";
 import { agentApi } from "./agent-api";
 import { commaApi, laterApi, todayApi, triageApi } from "./convex-api";
-import { watchCommandVia, type ResultCommandClient } from "./convex-commands";
+import { watchCommandVia } from "./convex-commands";
+import { withCopyOverlay } from "./copy-overlays";
+import { copyIsBehind } from "./copy-start";
+import { dropHeldRead, holdRead, type HeldReadClient } from "./held-reads";
+import { updateListRows } from "./list-rows";
 import { rowAfter } from "./row-after";
 
 /**
@@ -16,7 +19,7 @@ import { rowAfter } from "./row-after";
 type Row = FunctionReturnType<typeof commaApi.listConversations>["page"][number];
 type Mutation = FunctionReference<"mutation">;
 
-export interface ConversationStateClient extends Pick<ResultCommandClient, "watchQuery"> {
+export interface ConversationStateClient extends HeldReadClient {
   mutation<Ref extends Mutation>(ref: Ref, args: FunctionArgs<Ref>, options?: { optimisticUpdate?: OptimisticUpdate<FunctionArgs<Ref>> }): Promise<FunctionReturnType<Ref>>;
 }
 
@@ -26,17 +29,17 @@ function patchRow(store: OptimisticLocalStore, conversationId: ConversationId, u
   const nextDetail = detail ? update(detail) : null;
   if (nextDetail) store.setQuery(commaApi.getConversation, { conversationId }, nextDetail);
   for (const list of [commaApi.listConversations, commaApi.listEmailThreads]) {
-    optimisticallyUpdateValueInPaginatedQuery(store, list, {}, (row) => (row._id === conversationId ? update(row) : row));
+    updateListRows(store, list, (row) => (row._id === conversationId ? update(row) : row));
   }
-  if (restoreEmail && nextDetail?.platform === "gmail") {
-    const pages = store.getAllQueries(commaApi.listEmailThreads);
-    if (pages.length > 0 && !pages.some(({ value }) => value?.page.some((row) => row._id === conversationId))) {
-      const first = pages.find(({ args, value }) => value && args.paginationOpts.cursor === null) ?? pages[0]!;
-      if (first.value) {
-        const page = [nextDetail, ...first.value.page].sort((a, b) => (b.lastMessage?.dateCreated ?? 0) - (a.lastMessage?.dateCreated ?? 0));
-        store.setQuery(commaApi.listEmailThreads, first.args, { ...first.value, page });
-      }
-    }
+  if (!restoreEmail || nextDetail?.platform !== "gmail") return;
+  // Mail and Today each subscribe to the list, so the store holds one first page per subscriber, told apart by its id.
+  const pages = store.getAllQueries(commaApi.listEmailThreads);
+  for (const { args, value } of pages) {
+    const { cursor, id } = args.paginationOpts;
+    if (cursor !== null || !value) continue;
+    if (pages.some((other) => other.args.paginationOpts.id === id && other.value?.page.some((row) => row._id === conversationId))) continue;
+    const page = [nextDetail, ...value.page].sort((x, y) => (y.lastMessage?.dateCreated ?? 0) - (x.lastMessage?.dateCreated ?? 0));
+    store.setQuery(commaApi.listEmailThreads, args, { ...value, page });
   }
 }
 
@@ -80,11 +83,20 @@ export function conversationStateVia(client: ConversationStateClient) {
   return {
     /** An email thread's settle also archives it in Gmail: `archived` rejects when Gmail refused, which un-settled it again. */
     async settle(conversationId: ConversationId, anchor: string | undefined): Promise<{ archived: Promise<unknown> | null }> {
-      const archive = await client.mutation(triageApi.settle, { conversationId, ...(anchor !== undefined ? { anchor } : {}) }, { optimisticUpdate: optimistic.settle });
+      const archive = await withCopyOverlay(
+        conversationId,
+        (row) => rowAfter.settle(row, anchor),
+        () => client.mutation(triageApi.settle, { conversationId, ...(anchor !== undefined ? { anchor } : {}) }, { optimisticUpdate: optimistic.settle }),
+      );
       return { archived: archive ? watchCommandVia(client, archive, "archive") : null };
     },
     async unsettle(conversationId: ConversationId): Promise<void> {
-      await client.mutation(triageApi.unsettle, { conversationId }, { optimisticUpdate: optimistic.unsettle });
+      await withCopyOverlay(
+        conversationId,
+        rowAfter.unsettle,
+        () => client.mutation(triageApi.unsettle, { conversationId }, { optimisticUpdate: optimistic.unsettle }),
+        { restoreEmail: true },
+      );
     },
     async settleAgents(conversationId: ConversationId): Promise<void> {
       await client.mutation(agentApi.settleConversationAgents, { conversationId }, { optimisticUpdate: optimistic.settleAgents });
@@ -93,28 +105,67 @@ export function conversationStateVia(client: ConversationStateClient) {
       await client.mutation(agentApi.reopenConversationAgents, { conversationId });
     },
     async pin(conversationId: ConversationId, pinned: boolean): Promise<void> {
-      await client.mutation(triageApi.setPinned, { conversationId, pinned }, { optimisticUpdate: optimistic.pin });
+      await withCopyOverlay(
+        conversationId,
+        (row) => rowAfter.pin(row, pinned),
+        () => client.mutation(triageApi.setPinned, { conversationId, pinned }, { optimisticUpdate: optimistic.pin }),
+      );
     },
     async markUnread(conversationId: ConversationId): Promise<void> {
-      await client.mutation(triageApi.markUnread, { conversationId }, { optimisticUpdate: optimistic.markUnread });
+      dropHeldRead(conversationId);
+      await withCopyOverlay(
+        conversationId,
+        rowAfter.markUnread,
+        () => client.mutation(triageApi.markUnread, { conversationId }, { optimisticUpdate: optimistic.markUnread }),
+      );
     },
     /** Later: out of every queue until `until`, or back early on a new message. */
     async snooze(conversationId: ConversationId, until: number): Promise<void> {
-      await client.mutation(laterApi.snooze, { conversationId, until }, { optimisticUpdate: optimistic.snooze });
+      await withCopyOverlay(
+        conversationId,
+        (row) => rowAfter.snooze(row, until),
+        () => client.mutation(laterApi.snooze, { conversationId, until }, { optimisticUpdate: optimistic.snooze }),
+      );
     },
     async unsnooze(conversationId: ConversationId): Promise<void> {
-      await client.mutation(laterApi.unsnooze, { conversationId }, { optimisticUpdate: optimistic.unsnooze });
+      await withCopyOverlay(
+        conversationId,
+        rowAfter.unsnooze,
+        () => client.mutation(laterApi.unsnooze, { conversationId }, { optimisticUpdate: optimistic.unsnooze }),
+        { restoreEmail: true },
+      );
     },
     async followUp(conversationId: ConversationId, at: number): Promise<void> {
-      await client.mutation(laterApi.setFollowUp, { conversationId, at }, { optimisticUpdate: optimistic.followUp });
+      await withCopyOverlay(
+        conversationId,
+        (row) => rowAfter.followUp(row, at),
+        () => client.mutation(laterApi.setFollowUp, { conversationId, at }, { optimisticUpdate: optimistic.followUp }),
+      );
     },
     async clearFollowUp(conversationId: ConversationId): Promise<void> {
-      await client.mutation(laterApi.clearFollowUp, { conversationId }, { optimisticUpdate: optimistic.clearFollowUp });
+      await withCopyOverlay(
+        conversationId,
+        rowAfter.clearFollowUp,
+        () => client.mutation(laterApi.clearFollowUp, { conversationId }, { optimisticUpdate: optimistic.clearFollowUp }),
+      );
     },
-    /** Reads in Convex at once; resolves when the Mini has sent iMessage's read receipt, and rejects if it could not. */
-    async read(conversationId: ConversationId): Promise<void> {
-      const receipt = await client.mutation(triageApi.markRead, { conversationId, at: Date.now() }, { optimisticUpdate: optimistic.read });
-      await watchCommandVia(client, receipt, "markRead");
+    /**
+     * Reads in Convex at once; resolves when the Mini has sent iMessage's read receipt, and rejects if it could not.
+     * While the screen shows a copy that is behind, the read waits, and `shownUntil`, the date of the newest message
+     * shown, decides whether it may be sent (`holdRead`).
+     */
+    async read(conversationId: ConversationId, shownUntil: number): Promise<void> {
+      const send = async (at: number) => {
+        const receipt = await withCopyOverlay(
+          conversationId,
+          (row) => rowAfter.read(row, at),
+          () => client.mutation(triageApi.markRead, { conversationId, at }, { optimisticUpdate: optimistic.read }),
+        );
+        await watchCommandVia(client, receipt, "markRead");
+      };
+      if (copyIsBehind(client)) return await holdRead(client, conversationId, shownUntil, send);
+      dropHeldRead(conversationId);
+      await send(Date.now());
     },
   };
 }

@@ -1,11 +1,11 @@
 import type { OptimisticLocalStore, OptimisticUpdate } from "convex/browser";
-import { optimisticallyUpdateValueInPaginatedQuery } from "convex/react";
 import { makeFunctionReference, type FunctionReturnType } from "convex/server";
 import { matchesAnyAddress } from "@shared/address";
 import type { ConversationId } from "@shared/types";
 
 import { commaApi } from "./convex-api";
 import type { ChatCrm, ContactListRow, EventLink, IdentityRow, Priority, WhoIsResult } from "./identity";
+import { updateListRows } from "./list-rows";
 
 /**
  * Optimistic updaters for all identity and CRM Convex mutations (`whoIs`, `listPeople`,
@@ -111,7 +111,7 @@ function patchDmConversations(
 ): void {
   const handles = handlesForPerson(store, personId);
   if (handles.length === 0) return;
-  optimisticallyUpdateValueInPaginatedQuery(store, commaApi.listConversations, {}, (row) => {
+  updateListRows(store, commaApi.listConversations, (row) => {
     if (row.isGroup || row.participants.length !== 1) return row;
     const address = row.participants[0]?.address;
     return address && matchesAnyAddress(address, handles) ? update(row) : row;
@@ -131,7 +131,7 @@ function patchConversationCrm(
     const current = value[conversationId] ?? { tags: [], events: [] };
     store.setQuery(ref, args, { ...value, [conversationId]: updateCrm(current) });
   }
-  optimisticallyUpdateValueInPaginatedQuery(store, commaApi.listConversations, {}, (row) => {
+  updateListRows(store, commaApi.listConversations, (row) => {
     if (row._id !== conversationId) return row;
     const next = updateCrm({
       is_favorite: row.crm?.is_favorite,

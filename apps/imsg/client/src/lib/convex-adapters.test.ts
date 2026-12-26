@@ -127,25 +127,26 @@ describe("withAgents", () => {
       summary({ _id: "open" as never, updatedAt: 30 }),
       summary({ _id: "asking" as never, state: "waiting_input", updatedAt: 20, preview: { kind: "question", text: "Which list?" } }),
       summary({ _id: "closed" as never, state: "waiting_input", settledAt: 25, updatedAt: 40 }),
-    ], []);
+    ]);
     expect(joined?.agent).toEqual({ attention: "needs_you", chatId: "asking", title: "Guest list", preview: { kind: "question", text: "Which list?" }, openCount: 2, activityAt: 20 });
     expect(untouched).toBe(blake);
   });
 
   test("hands back the previous row when the same summaries arrive again, and a new row only where a chat moved", () => {
     const summaries = () => [summary({}), summary({ _id: "chat-2" as never, conversationId: "c2" as never })];
-    const first = withAgents([alex, blake], summaries(), []);
-    const again = withAgents([alex, blake], summaries(), first);
-    expect(again).toBe(first);
-    const moved = withAgents([alex, blake], [summary({}), summary({ _id: "chat-2" as never, conversationId: "c2" as never, state: "running" })], again);
+    const first = withAgents([alex, blake], summaries());
+    const again = withAgents([alex, blake], summaries());
+    expect(again[0]).toBe(first[0]!);
+    expect(again[1]).toBe(first[1]!);
+    const moved = withAgents([alex, blake], [summary({}), summary({ _id: "chat-2" as never, conversationId: "c2" as never, state: "running" })]);
     expect(moved[0]).toBe(first[0]!);
     expect(moved[1]?.agent?.attention).toBe("working");
   });
 
   test("a changed conversation row is not mistaken for its previous join", () => {
-    const first = withAgents([alex], [summary({})], []);
+    withAgents([alex], [summary({})]);
     const renamed = { ...alex, displayName: "Alex R" };
-    expect(withAgents([renamed], [summary({})], first)[0]?.displayName).toBe("Alex R");
+    expect(withAgents([renamed], [summary({})])[0]?.displayName).toBe("Alex R");
   });
 });
 

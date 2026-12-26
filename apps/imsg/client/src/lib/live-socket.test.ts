@@ -24,6 +24,7 @@ function world() {
   let back = () => {};
   let network = () => {};
   const log = { reconnects: 0, dropped: 0 };
+  let signedIn = true;
   const Live = liveWebSocket(FakeSocket as unknown as typeof WebSocket, {
     now: () => now,
     hidden: () => hidden,
@@ -32,6 +33,7 @@ function world() {
     onNetworkBack: (run) => { network = run; },
     reconnectNow: () => { log.reconnects++; },
     onDropped: () => { log.dropped++; },
+    mayOpen: () => signedIn,
   });
   const seen: string[] = [];
   const connect = () => {
@@ -46,6 +48,7 @@ function world() {
     sockets: () => FakeSocket.all,
     latest: () => FakeSocket.all.at(-1)!,
     hide: (value: boolean) => { hidden = value; },
+    signIn: (value: boolean) => { signedIn = value; },
     /** Awake: the timer fires every second. */
     run: (ms: number) => { for (let t = 0; t < ms; t += RETRY_MS) { now += RETRY_MS; tick(); } },
     /** Asleep: the clock moves and nothing runs. */
@@ -289,4 +292,23 @@ test("browserHost.reconnectNow does not consume the offline lost flag before rea
     if (realDocument) Object.defineProperty(globalThis, "document", realDocument);
     else Reflect.deleteProperty(globalThis, "document");
   }
+});
+
+describe("a page that has no sign-in yet", () => {
+  test("opens its first connection, which Convex holds back itself, and no second one until it is signed in", () => {
+    const w = world();
+    w.signIn(false);
+    w.connect();
+    expect(w.sockets()).toHaveLength(1);
+    // After a minute without a network Convex gives the first one up and asks for another.
+    w.connect();
+    w.run(5_000);
+    w.networkBack();
+    expect(w.sockets()).toHaveLength(1);
+    w.signIn(true);
+    w.run(RETRY_MS);
+    expect(w.sockets()).toHaveLength(2);
+    w.latest().onopen?.(new Event("open"));
+    expect(w.seen).toEqual(["open"]);
+  });
 });

@@ -7,6 +7,7 @@ import { bootWebSocket } from "./boot-handoff";
 import { identityOptimistic } from "./identity-optimistic";
 import { browserHost, isCaughtUp, liveWebSocket } from "./live-socket";
 import { requireConvexUrl } from "./public-env";
+import { signIn } from "./sign-in";
 import { startWait } from "./timings";
 
 /**
@@ -25,7 +26,7 @@ export const convexClient = new ConvexReactClient(
   {
     unsavedChangesWarning: false,
     webSocketConstructor: typeof document === "undefined" ? bootWebSocket()
-      : liveWebSocket(bootWebSocket(), browserHost(() => { caughtUp ??= startWait("wake"); })),
+      : liveWebSocket(bootWebSocket(), { ...browserHost(() => { caughtUp ??= startWait("wake"); }), mayOpen: () => signIn.state() === "answered" }),
   },
 );
 

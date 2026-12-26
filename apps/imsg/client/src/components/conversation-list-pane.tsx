@@ -13,6 +13,7 @@ import { ChatRow } from "./chat-row";
 import { FilterChipRow, ViewNav } from "./conversation-filters";
 import { ConversationFiltersPanel, EmptyLens, TalkPersonRow } from "./lazy-surfaces";
 import { Collapse } from "./motion/collapse";
+import { OfflineBar } from "./offline-bar";
 import { SkeletonList } from "./skeleton-list";
 
 import Menu08Icon from "@hugeicons/core-free-icons/Menu08Icon";
@@ -78,6 +79,8 @@ import { InfoTip, TodayHeaderCard } from "./today-header";
 import { isListMode, registerFocusTarget, requestFocus, subscribeListMode } from "@/lib/keyboard/controller";
 import { keyboardDriven, subscribeKeyboardDriven } from "@/components/ui/interaction";
 import { shortcutFor } from "@/lib/keyboard/registry";
+import { namingOf, sharedBy } from "@/lib/same-rows";
+import { useSameList } from "@/hooks/use-same-list";
 import { nextLeaving, withLeaving, withoutLeaving, type LeavingRow } from "@/lib/leaving-rows";
 
 // FlashList 2 RecyclerView commitLayout increments internal state until
@@ -97,8 +100,9 @@ interface ConversationListPaneProps {
   counts: StateCounts | null;
   filters: InboxFilters;
   loading: boolean;
-  /** The last chat-list fetch failed; the list is the saved copy. */
   offline: boolean;
+  /** Connected, but something on screen is older than what the server has. */
+  behind: boolean;
   wide: boolean;
   /** The Messages workspace is in front, so its lens chords are live. */
   active?: boolean;
@@ -125,6 +129,7 @@ export function ConversationListPane({
   filters,
   loading,
   offline,
+  behind,
   wide,
   active = true,
   selectedId,
@@ -363,7 +368,9 @@ export function ConversationListPane({
   // FlashList's cell memo compares renderItem by identity, so a fresh arrow here
   // re-renders every mounted row on every render of this pane.
   // One person's second number or email reads as a duplicate row without its handle.
-  const handles = useMemo(() => disambiguators(allChats), [allChats]);
+  const [naming] = useState(() => sharedBy((chat: ChatSummary) => chat.conversationId, namingOf));
+  const namings = useSameList(useMemo(() => allChats.map(naming), [allChats, naming]));
+  const handles = useMemo(() => disambiguators(namings), [namings]);
   const renderRow = useCallback(
     ({ item: row }: { item: InboxRow }) => (
       <InboxCell
@@ -506,15 +513,7 @@ export function ConversationListPane({
                 paddingTop: Platform.OS === "web" ? topBarH : 0,
               }}
             >
-              {/* Mounted empty so a screen reader announces the text when it arrives. */}
-              <View role="status" aria-live="polite">
-                {offline && (
-                  <View testID="offline-bar" style={[styles.offlineBar, { backgroundColor: theme.backgroundElement }]}>
-                    <Ionicons aria-hidden name="cloud-offline-outline" size={13} color={theme.textSecondary} />
-                    <Text style={[styles.offlineText, { color: theme.textSecondary }]}>{allChats.length > 0 ? "Offline. Messages send when you reconnect." : "Offline. Reconnecting…"}</Text>
-                  </View>
-                )}
-              </View>
+              <OfflineBar offline={offline} behind={behind} empty={allChats.length === 0} />
               {!wide && (
                 <View testID="phone-list-header">
                   <View style={styles.phoneLenses}>{viewNav}</View>
@@ -725,8 +724,6 @@ const styles = StyleSheet.create({
   foldPreview: { flexShrink: 1, fontSize: 12 },
   chev: { alignItems: "center", flexDirection: "row", gap: 4 },
   visuallyHidden: { height: 1, overflow: "hidden", position: "absolute", width: 1, opacity: 0 },
-  offlineBar: { alignItems: "center", borderRadius: 8, flexDirection: "row", gap: 6, marginHorizontal: 4, marginVertical: 6, paddingHorizontal: 10, paddingVertical: 5 },
-  offlineText: { flex: 1, fontSize: 12, minWidth: 0 },
   phoneLenses: { marginHorizontal: -TriageGeometry.listGutter, paddingTop: 8 },
   phoneSearch: { flexDirection: "row", paddingBottom: 6, paddingHorizontal: 8, paddingTop: 14 },
   lensNote: { fontWeight: "600", paddingHorizontal: 18, paddingTop: 10 },

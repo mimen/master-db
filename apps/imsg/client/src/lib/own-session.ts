@@ -10,8 +10,8 @@ import { makeFunctionReference } from "convex/server";
  * Convex, and a fresh one replaces it weekly, well inside the session's 30-day life.
  */
 export type OwnSession = {
-  /** A token from the stored session renewed against Convex, or null when there is none. */
-  renew: () => Promise<string | null>;
+  /** A token from the stored session, renewed against Convex. Null when Convex refused it, undefined when there is none or Convex couldn't be asked. */
+  renew: () => Promise<string | null | undefined>;
   /** Mints a replacement from the Mini when the stored session is missing or a week old. */
   keepFresh: () => Promise<void>;
 };
@@ -21,9 +21,11 @@ type Stored = { refreshToken: string; mintedAt: number };
 
 export const OWN_SESSION_KEY = "comma.convex.ownSession";
 const REPLACE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+/** On Wi-Fi that reaches nothing a request can hang for minutes, and would keep the next one waiting. */
+const RENEW_TIMEOUT_MS = 20_000;
 
 export type OwnSessionDeps = {
-  storage: { getItem: (key: string) => Promise<string | null>; setItem: (key: string, value: string) => Promise<void>; removeItem: (key: string) => Promise<void> };
+  storage: { getItem: (key: string) => Promise<string | null>; setItem: (key: string, value: string) => Promise<void> };
   /** The Mini's fresh session, or null. */
   mint: () => Promise<Tokens | null>;
   /** Convex's renewal; null means the session is gone, a throw means Convex was unreachable. */
@@ -51,7 +53,7 @@ function isTokens(value: unknown): value is Tokens {
 
 export function createOwnSession({ storage, mint, refresh, now, lock }: OwnSessionDeps): OwnSession {
   let minting: Promise<void> | null = null;
-  let renewing: Promise<string | null> | null = null;
+  let renewing: Promise<string | null | undefined> | null = null;
   let tail: Promise<unknown> = Promise.resolve();
   const read = async () => parse(await storage.getItem(OWN_SESSION_KEY));
   const save = (stored: Stored) => storage.setItem(OWN_SESSION_KEY, JSON.stringify(stored));
@@ -64,22 +66,18 @@ export function createOwnSession({ storage, mint, refresh, now, lock }: OwnSessi
 
   return {
     renew() {
+      // One at a time: whoever waited too long for an answer and asks again gets that same answer.
       renewing ??= exclusive(async () => {
         const stored = await read();
-        if (!stored) return null;
-        let tokens: Tokens | null;
-        try {
-          tokens = await refresh(stored.refreshToken);
-        } catch {
-          return null;
-        }
-        if (!tokens) {
-          await storage.removeItem(OWN_SESSION_KEY);
-          return null;
-        }
-        await save({ refreshToken: tokens.refreshToken, mintedAt: stored.mintedAt });
-        return tokens.token;
-      }).finally(() => { renewing = null; });
+        if (!stored) return undefined;
+        const tokens = await Promise.race([
+          refresh(stored.refreshToken),
+          new Promise<never>((_, reject) => { setTimeout(() => reject(new Error("Convex didn't answer")), RENEW_TIMEOUT_MS); }),
+        ]);
+        // A refused session is kept, so that Convex refuses it again after a reload, and dated so that the Mini replaces it.
+        await save(tokens ? { refreshToken: tokens.refreshToken, mintedAt: stored.mintedAt } : { ...stored, mintedAt: 0 }).catch(() => undefined);
+        return tokens ? tokens.token : null;
+      }).catch(() => undefined).finally(() => { renewing = null; });
       return renewing;
     },
     keepFresh() {
@@ -108,7 +106,6 @@ function sealedLater(): OwnSessionDeps["storage"] {
   return {
     getItem: async (key) => await (await load()).getItem(key),
     setItem: async (key, value) => await (await load()).setItem(key, value),
-    removeItem: async (key) => await (await load()).removeItem(key),
   };
 }
 

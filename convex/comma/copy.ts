@@ -1,5 +1,6 @@
 import { v, type Infer } from "convex/values";
 
+import { VIEWS_VERSION } from "../../apps/imsg/shared/views-version";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalQuery, query, type QueryCtx } from "../_generated/server";
@@ -24,6 +25,11 @@ const READ_TOGETHER = 4;
 const encoder = new TextEncoder();
 /** Rows one answer carries at most; with `more`, the device asks again before it applies anything. */
 const FOLLOW_ROWS = 400;
+/**
+ * Changes one answer looks at. A busy row fills the log without adding to an answer, so after weeks away the rows and
+ * bytes given would never end the read, and Convex refuses one that goes on too long. A line holds at most 1,000.
+ */
+const FOLLOW_LOOKS = 4_000;
 const TRIM_LINES = 500;
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -99,6 +105,7 @@ export const follow = query({
     // The rows as they are now: a line says which row changed, never what it held.
     const rows = new Map<string, Row>();
     let bytes = 0;
+    let looked = 0;
     let cut: { shard: number; rows: number } | undefined;
     let more = false;
     for (let shard = 0; shard < SHARDS && !more; shard++) {
@@ -119,7 +126,9 @@ export const follow = query({
           if ((bytes >= ANSWER_BYTES || rows.size >= FOLLOW_ROWS) && i + READ_TOGETHER < changes.length) cut = { shard, rows: i + READ_TOGETHER };
         }
         if (!cut) reached[shard] = line.seq;
-        if (cut || bytes >= ANSWER_BYTES || rows.size >= FOLLOW_ROWS) {
+        // The line itself counts too, and by enough that a thousand small ones also end the read.
+        looked += Math.max(changes.length, 4);
+        if (cut || bytes >= ANSWER_BYTES || rows.size >= FOLLOW_ROWS || looked >= FOLLOW_LOOKS) {
           more = cut !== undefined || reached.some((seq, at) => seq !== now[at]);
           break;
         }
@@ -169,7 +178,20 @@ export const trim = internalMutation({
   },
 });
 
-/** Makes every device throw its copy away and fill again. */
+/**
+ * What a device needs to judge a difference between its copy and an answer from here: which view code answers, and the
+ * copy version. A page carries its own view code and Convex is pushed apart from it, so the two can differ for a while.
+ */
+export const terms = query({
+  args: {},
+  returns: v.object({ views: v.string(), version: v.number() }),
+  handler: async (ctx) => {
+    await assertAllowed(ctx);
+    return { views: VIEWS_VERSION, version: await version(ctx) };
+  },
+});
+
+/** Makes every device throw its copy away and fill again, and lets one that fell back to the live queries read its copy again. */
 export const raiseVersion = internalMutation({
   args: {},
   returns: v.number(),

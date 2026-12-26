@@ -107,7 +107,9 @@ and what a message sends), `tool-summaries.ts`, `context.ts`, `tools.ts`, `attac
   Each device also holds its own session ([own-session.ts](client/src/lib/own-session.ts)), minted
   weekly by `GET /api/convex-token?session=1` and renewed against Convex directly, so an open client
   stays signed in while the Mini is down. Never share one refresh token between holders: Convex Auth
-  revokes the whole session when a used one is replayed.
+  revokes the whole session when a used one is replayed. While neither the Mini nor Convex can be asked, the page
+  waits, says that it is offline ([sign-in.ts](client/src/lib/sign-in.ts)) and sends Convex nothing. Only Convex
+  refusing the device's own session, with no token from the Mini either, signs it out; then the device copy erases itself.
 - The Mini's HTTP routes are session and release routes plus `GET /api/health` for deployment
   checks. Release routes include `/api/deploy/status`, `/api/deploy/ios`, `/api/desktop-release`,
   `/api/desktop-release/artifact/:filename`, and `/api/desktop-version`. It also serves static

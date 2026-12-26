@@ -2,9 +2,10 @@
 import type { ConvexReactClient } from "convex/react";
 import { makeFunctionReference } from "convex/server";
 
-import { clearPlaintextSnapshots } from "@/lib/chat-snapshot";
+import { clearPlaintextSnapshots, forgetChatSnapshot, keepChatSnapshot } from "@/lib/chat-snapshot";
 import { messageCopyKey } from "@/lib/desktop-shell";
 import { isCaughtUp } from "@/lib/live-socket";
+import { signIn } from "@/lib/sign-in";
 
 import type { Act, Answer, CopyStatus, Question } from "./port";
 import { joined, type FromWorker, type ToWorker } from "./wire";
@@ -19,6 +20,9 @@ export interface CopyLink {
 
 /** A page of the first fill is about a megabyte to parse, so typing gets a turn between them. */
 const FILL_PAUSE_MS = 40;
+
+/** What the copy is told of a failed read. It erases itself when refused often enough, and a missing sign-in is no refusal. */
+const reasonOf = (error: unknown) => signIn.state() !== "answered" ? "Not signed in yet" : error instanceof Error ? error.message : String(error);
 
 const IDLE: CopyStatus = { loaded: false, filled: false, caughtUp: false };
 
@@ -48,7 +52,7 @@ export async function startCopy(client: ConvexReactClient, WorkerClass = typeof 
         const { id, name, args } = message;
         const done = message.type === "query" ? client.query(makeFunctionReference<"query">(name), args) : client.mutation(makeFunctionReference<"mutation">(name), args);
         const reply = (value: unknown) => send({ type: "value", id, value });
-        done.then((value: unknown) => name === "comma/copy:fill" ? void setTimeout(reply, FILL_PAUSE_MS, value) : reply(value), (error: unknown) => send({ type: "error", id, message: error instanceof Error ? error.message : String(error) }));
+        done.then((value: unknown) => name === "comma/copy:fill" ? void setTimeout(reply, FILL_PAUSE_MS, value) : reply(value), (error: unknown) => send({ type: "error", id, message: reasonOf(error) }));
         return;
       }
       case "watch_log": {
@@ -58,7 +62,7 @@ export async function startCopy(client: ConvexReactClient, WorkerClass = typeof 
             const value: unknown = watch.localQueryResult();
             if (value !== undefined) send({ type: "value", id: message.id, value });
           } catch (error) {
-            send({ type: "error", id: message.id, message: String(error) });
+            send({ type: "error", id: message.id, message: reasonOf(error) });
           }
         };
         watches.set(message.id, { stop: watch.onUpdate(tell), tell });
@@ -69,6 +73,7 @@ export async function startCopy(client: ConvexReactClient, WorkerClass = typeof 
         watches.delete(message.id);
         return;
       case "status":
+        if (message.status.filled && !status.filled) keepChatSnapshot();
         status = message.status;
         for (const listener of listeners) listener();
         return;
@@ -90,6 +95,9 @@ export async function startCopy(client: ConvexReactClient, WorkerClass = typeof 
       case "failed":
         waiting.get(message.id)?.reject(new Error(message.message));
         waiting.delete(message.id);
+        return;
+      case "erased":
+        void forgetChatSnapshot();
         return;
       case "unavailable":
         console.warn(`[comma] no device copy: ${message.message}`);

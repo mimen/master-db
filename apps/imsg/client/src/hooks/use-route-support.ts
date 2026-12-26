@@ -3,9 +3,8 @@ import { support, type Feature, type Support } from "@shared/platform-profile";
 import type { ChatSummary } from "@shared/types";
 import { useCallback } from "react";
 
-import { useRouteStatus } from "@/lib/presence-api";
+import { bridgeSupport, useRouteStatus } from "@/lib/presence-api";
 
-import { bridgeSupport } from "./use-health";
 
 export type RouteSupport = (feature: Feature) => Support | null;
 
