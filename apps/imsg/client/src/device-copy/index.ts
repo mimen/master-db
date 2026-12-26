@@ -34,8 +34,11 @@ const FILL_STALL_MS = 10_000;
 const RETRY_MS = 1_000;
 /** A disk that stays full is tried less and less often, down to this. */
 const SAVE_AGAIN_MS = 60_000;
-/** Lines made in one go, a few milliseconds of work. A list that lacks more, as after a start, lets others go first in between. */
-const LINES_AT_ONCE = 50;
+/**
+ * Lines made in one go, a millisecond or two of work. A list that lacks more, as after a start, lets others go first in
+ * between. Opening a conversation takes several turns, and waits for one such go at each of them.
+ */
+const LINES_AT_ONCE = 20;
 const EVERYTHING: PaginationOptions = { numItems: Number.MAX_SAFE_INTEGER - 1, cursor: null };
 /** A sign-in being renewed can be refused for a moment. Refused this often, this far apart, access is gone. */
 const DENIED_AFTER = 3;
@@ -873,8 +876,28 @@ class Copy implements DeviceCopy {
       if (generation !== this.generation) return null;
       if (from + LINES_AT_ONCE >= missing.length) return await Promise.all(page.map(lineOf));
       await Promise.all(missing.slice(from, from + LINES_AT_ONCE).map(lineOf));
-      await new Promise<void>((resolve) => { this.deps.after(0, resolve); });
+      await this.letOthersGo();
     }
+  }
+
+  /**
+   * Gives whatever waits its turn, such as a conversation being opened. The queue can wait for a list, so this may not
+   * wait for a timer alone: those can be slowed down, or run only once the queue is empty. A message to itself needs no
+   * timer, but in WebKit it passes through the page, which can be busy. Whichever comes first ends the pause.
+   */
+  private letOthersGo(): Promise<void> {
+    return new Promise((resolve) => {
+      const cancel = this.deps.after(0, resolve);
+      // The iPhone app's engine has no such messages.
+      if (typeof MessageChannel === "undefined") return;
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        port1.close();
+        cancel();
+        resolve();
+      };
+      port2.postMessage(null);
+    });
   }
 
   /** After a start the saved lists are shown, and the first change would find no line made. */

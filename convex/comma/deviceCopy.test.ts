@@ -24,7 +24,7 @@ const SELF = "+15550009999";
 // convex-test runs scheduled functions on timers, outside any transaction of ours, so those timers never fire.
 const realTimeout = globalThis.setTimeout;
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: NOW }));
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const rng = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) >>> 0;
@@ -195,6 +195,19 @@ function checkedLines() {
 const plain = { seal: async (bytes: Uint8Array) => bytes, open: async (bytes: Uint8Array) => bytes };
 /** Waits are cut short: a test's ten seconds pass in a few milliseconds. */
 const after = (ms: number, run: () => void) => { const timer = realTimeout(run, ms / 500); return () => clearTimeout(timer); };
+
+/**
+ * Holds every pause within a list until the test lets it go on. A pause ends with a message the copy sends itself, which
+ * is held here, or with a timer of 0 ms, which the test's own `after` leaves out.
+ */
+function heldPauses() {
+  const turns: (() => void)[] = [];
+  vi.stubGlobal("MessageChannel", class {
+    port1 = { onmessage: null as (() => void) | null, close: () => {} };
+    port2 = { postMessage: () => { turns.push(() => this.port1.onmessage?.()); } };
+  });
+  return turns;
+}
 
 type World = ReturnType<typeof world>;
 
@@ -748,9 +761,9 @@ describe("the device copy ends where the server is", () => {
     const saved: { place: number[]; conversations: unknown[] }[] = [];
     const net = w.connect();
     // No line has been made after a start, so the first list takes several turns, and each waits until it is let go.
-    const turns: (() => void)[] = [];
+    const turns = heldPauses();
     const copy = createDeviceCopy({ server: net.server, cipher: plain, now: () => Date.now(),
-      after: (ms, run) => { if (ms > 0) return after(ms, run); turns.push(run); return () => {}; },
+      after: (ms, run) => ms > 0 ? after(ms, run) : () => {},
       storage: { ...storage, commit: async (writes, only) => {
         for (const { key, value } of writes) if (key === "views" && value) saved.push(JSON.parse(new TextDecoder().decode(value)) as (typeof saved)[number]);
         return await storage.commit(writes, only);
@@ -797,13 +810,13 @@ describe("the device copy ends where the server is", () => {
     first.stop();
     const net = w.connect();
     // The pauses within a list are held, and so is the save after a change, which would ask for a newer list meanwhile.
-    const turns: (() => void)[] = [];
+    const turns = heldPauses();
     const saves: (() => void)[] = [];
-    let held = true;
     const copy = createDeviceCopy({ server: net.server, cipher: plain, now: () => Date.now(), storage: stored.open().storage,
       after: (ms, run) => {
-        if (held && (ms === 0 || ms === 500)) { (ms === 0 ? turns : saves).push(run); return () => {}; }
-        return after(ms, run);
+        if (ms > 0 && ms !== 500) return after(ms, run);
+        if (ms === 500) saves.push(run);
+        return () => {};
       } });
     await copy.start();
     await until(() => turns.length > 0);
@@ -825,11 +838,104 @@ describe("the device copy ends where the server is", () => {
       for (const turn of turns.splice(0)) turn();
       await tick(1);
     }
-    held = false;
-    for (const turn of turns.splice(0)) turn();
+    vi.unstubAllGlobals();
     expect(seen((await copy.ask({ ask: "conversations" })).value)).toEqual(seen(await list()));
     copy.stop();
   }, 30_000);
+
+  test("a copy whose timers run only between its steps still starts, answers, saves and erases itself", async () => {
+    const w = world(rng(12));
+    const { does } = life(w, rng(12));
+    for (let i = 0; i < 130; i++) await does.chat();
+    const stored = disk();
+    const net = w.connect();
+    const timers = new Set<() => void>();
+    const runTimers = () => { for (const run of [...timers]) { timers.delete(run); run(); } };
+    const ends = async <T>(what: string, step: Promise<T>): Promise<T> => {
+      const late = Symbol();
+      const first = await Promise.race([step, tick(5_000).then(() => late)]);
+      expect(first === late, `${what} waits for a timer`).toBe(false);
+      return first as T;
+    };
+    const conversations = { ask: "conversations" } as const;
+    const truth = seen(await serverSays(w, conversations));
+    // The first copy fills. The second starts from what that one stored, without a saved list, so it makes every line.
+    for (const copyIs of ["filled", "started again"]) {
+      const copy = createDeviceCopy({ server: net.server, storage: stored.open().storage, cipher: plain, now: () => Date.now(),
+        after: (_, run) => { timers.add(run); return () => { timers.delete(run); }; } });
+      await ends(`${copyIs}: start`, copy.start());
+      await ends(`${copyIs}: idle`, copy.idle());
+      expect(seen((await ends(`${copyIs}: ask`, copy.ask(conversations))).value)).toEqual(truth);
+      expect(placeOnDisk(stored, "views")).toBeNull();
+      runTimers();
+      await ends(`${copyIs}: save`, copy.idle());
+      expect(String(placeOnDisk(stored, "views"))).toBe(String(placeOnDisk(stored)));
+      if (copyIs === "filled") {
+        copy.stop();
+        timers.clear();
+        stored.data.delete("meta\nviews");
+        continue;
+      }
+      net.denied = true;
+      for (let refusal = 0; refusal < 3; refusal++) {
+        expect(stored.data.size).toBeGreaterThan(5);
+        runTimers();
+        await net.push();
+        await tick(5);
+        await ends(`refusal ${refusal + 1}`, copy.idle());
+      }
+      expect(stored.data.size).toBe(0);
+      expect(await ends("ask after the erase", copy.ask(conversations))).toEqual({ value: [], complete: false });
+      copy.stop();
+    }
+  }, 60_000);
+
+  test("on an iPhone, a list that is being saved when the app goes to the background goes on when it is back", async () => {
+    const w = world(rng(13));
+    const { does, chats, sent } = life(w, rng(13));
+    for (let i = 0; i < 130; i++) await does.chat();
+    const stored = disk();
+    const first = await start(w, stored.open().storage, w.connect().server);
+    await quiet(first);
+    first.stop();
+    stored.data.delete("meta\nviews");
+    // Its engine can't send a message to itself, so a pause ends with a timer. In the background no timer runs.
+    vi.stubGlobal("MessageChannel", undefined);
+    const waiting = new Map<() => void, number>();
+    let away = true;
+    const net = w.connect();
+    const window = stored.open();
+    const copy = createDeviceCopy({ server: net.server, storage: window.storage, cipher: plain, now: () => Date.now(),
+      after: (ms, run) => { if (!away) return after(ms, run); waiting.set(run, ms); return () => { waiting.delete(run); }; } });
+    await copy.start();
+    const pauses = () => [...waiting.values()].filter((ms) => ms === 0).length;
+    await until(() => pauses() === 1);
+    // The save is the last thing that began, and a message comes behind it.
+    const save = [...waiting].find(([, ms]) => ms === 500)![0];
+    waiting.delete(save);
+    save();
+    await tick(20);
+    await does.message();
+    const { chat, text } = sent[sent.length - 1]!;
+    expect(chats).toContain(chat);
+    await net.push();
+    let idle = false;
+    void copy.idle().then(() => { idle = true; });
+    await tick(300);
+    const messages: Question = { ask: "messages", conversationId: chat.id, count: 5 };
+    expect({ idle, pauses: pauses(), saved: placeOnDisk(stored, "views") }).toEqual({ idle: false, pauses: 1, saved: null });
+    expect(textOf((await copy.ask(messages)).value)).not.toContain(text);
+    // The app is back, and so are its timers.
+    away = false;
+    for (const [run, ms] of waiting) after(ms, run);
+    await until(() => idle);
+    await quiet(copy);
+    expect(textOf((await copy.ask(messages)).value)).toContain(text);
+    await until(() => String(placeOnDisk(stored, "views")) === String(placeOnDisk(stored)));
+    expect({ cleared: window.cleared, fills: net.fills }).toEqual({ cleared: 0, fills: 0 });
+    expect(seen((await copy.ask({ ask: "conversations" })).value)).toEqual(seen(await serverSays(w, { ask: "conversations" })));
+    copy.stop();
+  }, 60_000);
 
   test("a change makes only the lines it touches again, also the first one after a start", async () => {
     const w = world(rng(8));
